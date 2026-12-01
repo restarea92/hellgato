@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.4.1
+
+### Patch Changes
+
+- 886a95b: Align the vibration controls and restore each device's saved vibration setting when it connects.
+
 ## 0.4.0
 
 ### Minor Changes
