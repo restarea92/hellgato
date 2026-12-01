@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#f8f9fb">
 <title>Hellgato — Unofficial hardware. Official software.</title>
 <link rel="icon" href="assets/hellgato.png"><link rel="stylesheet" href="style.css">
+<script type="module" src="latest-release.mjs"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -15,7 +16,7 @@
 </div></header>
 <main id="main">
 <section class="hero">
-<p class="eyebrow">Windows x64 · {{VERSION}}</p>
+<p class="eyebrow">Windows x64<span data-release-version></span></p>
 <h1>Unofficial hardware.<br>Official software.</h1>
 <p class="lede">Your controller. Your Stream Deck profiles and plugins.<br>Hellgato Stream Dog connects the two.</p>
 <p class="hero-note">No StreamDock app. No Python runtime. Node and Rust are bundled.</p>
@@ -24,9 +25,9 @@
 <img class="client-mascot" src="assets/stream-dog.png" alt="Stream Dog mascot holding a controller" width="112" height="112">
 <h2>Hellgato Stream Dog</h2>
 <p>Manage devices, adapters and per-device backups from one tray app.</p>
-<a class="download-button" href="{{INSTALLER_URL}}">Download {{VERSION}} for Windows</a>
+<a class="download-button" href="{{REPO_URL}}/releases/latest" data-release-installer>Download for Windows</a>
 <p class="client-meta">Windows x64 · Unsigned installer · Manual updates</p>
-<p><a href="{{RELEASE_URL}}">Release notes &amp; SHA-256</a> · <a href="{{REPO_URL}}/blob/main/docs/guide.md">User guide</a> · <a href="{{REPO_URL}}">Source on GitHub</a></p>
+<p><a href="{{REPO_URL}}/releases/latest" data-release-notes>Release notes &amp; SHA-256</a> · <a href="{{REPO_URL}}/blob/main/docs/guide.md">User guide</a> · <a href="{{REPO_URL}}">Source on GitHub</a></p>
 </section>
 <section id="get-started"><h2>Get started</h2>
 <ol>

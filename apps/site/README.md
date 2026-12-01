@@ -9,4 +9,4 @@ node scripts/sync-release-metadata.mjs
 node apps/site/build.mjs
 ```
 
-`release.json` is generated from the private Windows version marker. Deploy the static files in `dist` to the existing Vercel project **hellgato-streamdog**, verify a preview, then promote it to production. No package installation is required. For a Git-based Vercel build, use the repository root and `node apps/site/build.mjs`, with output directory `apps/site/dist`.
+Deploy `dist` to **hellgato-streamdog** after site changes. The page reads the latest stable Windows version and installer from GitHub, so publishing a release requires no Vercel deployment. If GitHub metadata is unavailable, the download button opens GitHub's latest release page.
