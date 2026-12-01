@@ -19,7 +19,10 @@ export class PersistentFrameAdapter extends EventEmitter {
     this.#metadata = metadata; return metadata;
   }
   async start() { return this.#launch(); }
-  #publish(capabilities, deviceId = null) { this.emit('physical', { connected: this.#online, error: this.#failure, capabilities, deviceId }); }
+  #publish(opened, device) {
+    this.emit('physical', { connected: this.#online, error: this.#failure, deviceId: device?.id ?? null,
+      capabilities: opened?.capabilities, firmware: opened?.firmware || device?.firmware, warnings: opened?.warnings ?? [] });
+  }
   async #offline(error) {
     if (this.#closed) return;
     this.#online = false; this.#failure = error?.message ?? 'USB device unavailable'; this.#publish();
@@ -48,7 +51,7 @@ export class PersistentFrameAdapter extends EventEmitter {
       if (this.#frame) await this.#worker.request('frame', this.#frame);
       if (this.#power?.control === 'sleep') await this.#worker.request('control', this.#power);
       if (this.#closed) { await this.#worker.close(); return; }
-      this.#online = true; this.#failure = null; this.#publish(opened.capabilities, device.id);
+      this.#online = true; this.#failure = null; this.#publish(opened, device);
     })().catch(error => this.#offline(error)).finally(() => { this.#restoring = false; this.#connecting = null; this.#schedule(); });
     await this.#connecting;
   }
@@ -61,10 +64,10 @@ export class PersistentFrameAdapter extends EventEmitter {
       return { devices };
     }
     if (method === 'open') {
-      this.#open = params; this.#device = params.virtualDevice;
+      this.#open = params; this.#device = params.virtualDevice ?? { id: params.deviceId };
       try {
         const result = await this.#worker.request(method, params);
-        this.#online = true; this.#failure = null; this.#publish(result.capabilities, params.deviceId); return result;
+        this.#online = true; this.#failure = null; this.#publish(result, this.#device); return result;
       } catch (error) {
         await this.#offline(error);
         return { layout: this.#metadata.layout, warnings: [] };

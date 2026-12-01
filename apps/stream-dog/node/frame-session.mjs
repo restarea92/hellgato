@@ -72,11 +72,12 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
   const sessionId = randomUUID(), generation = config.generation ?? 1;
+  const hostWarnings = [];
   const state = { mode: fake ? 'fake' : 'hardware', modelId: null, deviceConnected: false, hostConnected: false,
     networkListening: false, stopping: false, generation, adapterPid: null, ignoredHostUpdates: 0, touchUpdates: 0, keyUpdates: 0, keySurfaces: {}, lcdUpdates: 0,
     droppedSaverFrames: 0, screensaverActive: false, screensaverEntries: 0, screensaverRestores: 0,
     framesSubmitted: 0, inputObserved: 0, inputForwarded: 0, keyInputObserved: 0, keyInputForwarded: 0,
-    errors: [], warnings: [], fullFrameOnly: true, maxFps: config.maxFps ?? 60,
+    errors: [], warnings: hostWarnings, fullFrameOnly: true, maxFps: config.maxFps ?? 60,
     brightness: config.brightness ?? 52, knobBrightness: config.knobBrightness ?? config.brightness ?? 52,
     followDisplayBrightness: config.knobBrightness == null, knobBrightnessSupported: false,
     vibrationSupported: false, vibrationEnabled: null, physicalDeviceId: null,
@@ -124,6 +125,10 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     state.adapterPid = value.connected ? adapter.status().pid : null;
     state.vibrationSupported = value.connected && value.capabilities?.features?.vibration?.status === 'native';
     state.vibrationEnabled = null;
+    if (value.connected) {
+      state.firmware = value.firmware;
+      state.warnings = [...hostWarnings, ...value.warnings];
+    }
     publish();
     void restoreVibration();
   });
@@ -311,8 +316,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       if (!config.hostProbe || !isAbsolute(config.host?.executable ?? '')) throw new TypeError('An independent current host inspection is required');
       const report = await inspectHost(config, adapter);
       if (report.running !== true && report.ready !== true) throw new Error('Stream Deck application is not running');
-      if (report.tested === false) state.warnings.push({ code: 'HOST_BUILD_UNTESTED' });
-      if (report.ready !== true) state.warnings.push({ code: 'HOST_LAYOUT_UNPREPARED' });
+      if (report.tested === false) hostWarnings.push({ code: 'HOST_BUILD_UNTESTED' });
+      if (report.ready !== true) hostWarnings.push({ code: 'HOST_LAYOUT_UNPREPARED' });
       config = { ...config, host: { ...config.host, pid: report.pid ?? config.host.pid, created: report.created, activeSha256: report.executableSha256 } };
       log('host-ready', { pid: config.host.pid });
     }
@@ -329,7 +334,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     checkpoint();
     if (opened.firmware) device.firmware = opened.firmware;
     state.firmware = device.firmware;
-    state.warnings.push(...(opened.warnings ?? []));
+    state.warnings = [...hostWarnings, ...(opened.warnings ?? [])];
     state.knobBrightnessSupported = device.capabilities?.features?.knobBrightness?.status === 'native';
     if (!config.keepConnected) {
       state.deviceConnected = true; state.physicalDeviceId = device.id;
