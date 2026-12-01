@@ -11,6 +11,8 @@ import zipfile
 
 
 PROFILE_NAME = re.compile(r'^[0-9a-fA-F-]{36}\.sdProfile$')
+MAX_PROFILE_BYTES = 256 * 1024 * 1024
+MAX_PROFILE_FILES = 10000
 
 
 class ProfileError(ValueError):
@@ -39,16 +41,32 @@ def export_profiles(destination, profiles_root, identity):
         with zipfile.ZipFile(temporary_path, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.writestr('package.json', json.dumps({'FormatVersion': 1, 'HellgatoBundleVersion': 1,
                                                        'DeviceModel': '20GBD9901'}))
+            entries = total = 0
             for profile in selected:
                 for source in sorted(profile.rglob('*')):
                     if not source.is_file():
                         continue
-                    data = source.read_bytes()
+                    entries += 1
+                    if entries > MAX_PROFILE_FILES:
+                        raise ProfileError('profile.size_limit')
+                    name = 'Profiles/' + source.relative_to(profiles_root).as_posix()
                     if source == profile / 'manifest.json':
-                        manifest = json.loads(data.decode('utf-8-sig'))
+                        manifest = json.loads(source.read_text(encoding='utf-8-sig'))
                         manifest['AppIdentifier'] = '*'
                         data = json.dumps(manifest, ensure_ascii=False).encode('utf-8')
-                    archive.writestr('Profiles/' + source.relative_to(profiles_root).as_posix(), data)
+                        total += len(data)
+                        if total > MAX_PROFILE_BYTES:
+                            raise ProfileError('profile.size_limit')
+                        archive.writestr(name, data)
+                    else:
+                        if source.stat().st_size > MAX_PROFILE_BYTES - total:
+                            raise ProfileError('profile.size_limit')
+                        with source.open('rb') as reader, archive.open(name, 'w') as writer:
+                            while chunk := reader.read(1024 * 1024):
+                                total += len(chunk)
+                                if total > MAX_PROFILE_BYTES:
+                                    raise ProfileError('profile.size_limit')
+                                writer.write(chunk)
         os.replace(temporary_path, destination)
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -78,7 +96,7 @@ def read_profiles(sources):
                     raise ProfileError('profile.invalid_path')
                 total += entry.file_size
                 entries += 1
-                if total > 256 * 1024 * 1024 or entries > 10000:
+                if total > MAX_PROFILE_BYTES or entries > MAX_PROFILE_FILES:
                     raise ProfileError('profile.size_limit')
                 relative = Path(*path.parts[2:])
                 files = current.setdefault(path.parts[1], {})
