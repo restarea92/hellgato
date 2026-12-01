@@ -12,6 +12,7 @@ fn main() {
     };
     let fake = args.iter().any(|arg| arg == "--fake");
     let smoke = args.iter().any(|arg| arg == "--smoke");
+    let background = args.iter().any(|arg| arg == "--background");
     let state = value("--state-dir").unwrap_or_else(|| process::default_state_dir(fake));
     if args.iter().any(|arg| arg == "--stop") {
         tray::signal(&state, tray::Event::Quit);
@@ -26,14 +27,18 @@ fn main() {
     }
     if !smoke
         && !args.iter().any(|arg| arg == "--ui-qa")
-        && tray::signal(
-            &state,
-            if args.iter().any(|arg| arg == "--virtual-device") {
-                tray::Event::Virtual
-            } else {
-                tray::Event::Show
-            },
-        )
+        && if background {
+            tray::running(&state)
+        } else {
+            tray::signal(
+                &state,
+                if args.iter().any(|arg| arg == "--virtual-device") {
+                    tray::Event::Virtual
+                } else {
+                    tray::Event::Show
+                },
+            )
+        }
     {
         return;
     }
@@ -90,7 +95,7 @@ fn main() {
                 root,
                 state,
                 fake,
-                args.iter().any(|arg| arg == "--background"),
+                background,
                 args.iter().any(|arg| arg == "--virtual-device"),
             )))
         }),

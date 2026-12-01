@@ -1,4 +1,5 @@
 pub mod bundle;
+mod autostart;
 pub mod http;
 pub mod tray;
 pub mod chrome;

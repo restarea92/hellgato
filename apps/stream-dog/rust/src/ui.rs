@@ -15,6 +15,7 @@ pub enum Action {
     Api(&'static str, Value),
     Register,
     PrepareHost,
+    SetAutostart(bool),
     BackupElsewhere(Value),
     Close,
     Quit,
@@ -250,14 +251,16 @@ impl View {
         chrome::region(
             ui,
             "menus",
-            Rect::from_min_size(layout.title.min + vec2(7.0, 0.0), vec2(220.0, 34.0)),
+            Rect::from_min_size(layout.title.min + vec2(9.0, 0.0), vec2(220.0, TITLE_HEIGHT)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.spacing_mut().button_padding = vec2(7.0, 0.0);
+                ui.spacing_mut().button_padding = vec2(8.0, 0.0);
                 ui.style_mut()
                     .text_styles
-                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-                ui.spacing_mut().interact_size.y = 34.0;
+                    .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+                ui.spacing_mut().interact_size.y = TITLE_HEIGHT;
+                ui.visuals_mut().window_fill = FIELD;
+                ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(0x3c));
                 ui.visuals_mut().widgets.open.corner_radius = 0.into();
                 ui.visuals_mut().widgets.hovered.corner_radius = 0.into();
                 ui.visuals_mut().widgets.inactive.corner_radius = 0.into();
@@ -277,7 +280,7 @@ impl View {
                                 self.page = Page::Backups;
                                 ui.close();
                             }
-                            ui.separator();
+                            menu_separator(ui);
                             if menu_item(ui, "설정…", "", true) {
                                 self.page = Page::Settings;
                                 ui.close();
@@ -468,7 +471,7 @@ impl View {
                         ui.heading("기기 백업");ui.add_space(8.0);
                         ui.label(selected.map(|device|string(device,"displayName")).unwrap_or("기기를 선택하세요."));
                         ui.weak("선택한 기기의 프로필과 공용 플러그인·아이콘·설정을 함께 백업합니다.");
-                        ui.weak("정확한 백업을 위해 Stream Deck를 종료한 상태에서 진행하세요.");
+                        ui.weak("Stream Deck가 실행 중이어도 백업할 수 있습니다.");
                         let serial=string(&session["settings"]["identity"],"childSerial");
                         let params=json!({"adapterId":device["adapterId"],"deviceId":device["id"]});
                         let backups=&value["backups"];let busy=backups["busy"]==true;
@@ -485,6 +488,9 @@ impl View {
                         if busy{ui.horizontal(|ui|{ui.spinner();ui.label("백업 처리 중…");});}
                         if let Some(error)=backups["error"].as_str(){ui.colored_label(ERROR,format!("백업 처리 실패: {error}"));}
                         if let Some(path)=backups["lastPath"].as_str(){ui.colored_label(SUCCESS,"백업을 저장했습니다.");ui.weak(path);}
+                        if let Some(links)=backups["skippedLinks"].as_array().filter(|links| !links.is_empty()){
+                            ui.weak(format!("대상이 없는 링크 {}개를 건너뛰었습니다.",links.len()));
+                        }
                         if string(backups,"serial")==serial {
                             if let Some(path)=backups["directory"].as_str(){ui.add_space(8.0);ui.weak(format!("기본 위치  {path}"));}
                             for (index,entry) in backups["entries"].as_array().into_iter().flatten().enumerate(){ui.add_space(10.0);card(ui,string(entry,"name"),|ui|{
@@ -511,7 +517,22 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         });ui.add_space(10.0);}
                     }
                     Page::Settings=>{
-                        ui.heading("설정");ui.add_space(16.0);card(ui,"연결",|ui|{
+                        ui.heading("설정");ui.add_space(16.0);
+                        if let Some(autostart) = &state.autostart {
+                            card(ui, "Windows", |ui| {
+                                let mut enabled = autostart.as_ref().copied().unwrap_or(false);
+                                let response = ui.add_enabled(!closing && autostart.is_ok(), egui::Checkbox::new(&mut enabled, "Windows 로그인 시 트레이로 실행"));
+                                self.hitboxes.insert("autostart".into(), response.rect);
+                                if response.changed() {
+                                    actions.push(Action::SetAutostart(enabled));
+                                }
+                                if let Some(error) = state.autostart_error.as_ref().or(autostart.as_ref().err()) {
+                                    ui.colored_label(ERROR, error);
+                                }
+                            });
+                            ui.add_space(14.0);
+                        }
+                        card(ui,"연결",|ui|{
                             let mut keep=if session.is_null(){value["settings"]["keepConnected"].as_bool().unwrap_or(true)}else{session["settings"]["keepConnected"].as_bool().unwrap_or(true)};
                             let response=ui.add_enabled(available,egui::Checkbox::new(&mut keep,"기기 연결이 해제되어도 Stream Deck 연결 유지"));self.hitboxes.insert("keep-connected".into(),response.rect);
                             if response.changed(){if session.is_null(){actions.push(Action::Api("settings",json!({"keepConnected":keep})));}else{actions.push(Action::Api("device-settings",json!({"adapterId":device["adapterId"],"deviceId":device["id"],"keepConnected":keep})));}}
@@ -622,13 +643,17 @@ if self.button(ui,"trust-package","출처를 신뢰하며 설치",state.review["
     }
 }
 fn menu_style(ui: &mut egui::Ui) {
-    ui.set_width(300.0);
+    ui.set_width(MENU_WIDTH);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     ui.spacing_mut().button_padding = vec2(0.0, 0.0);
     ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_gray(0x37);
 }
+fn menu_separator(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 8.0), egui::Sense::hover());
+    ui.painter().hline(rect.x_range().shrink(4.0), rect.center().y, egui::Stroke::new(1.0, DIVIDER));
+}
 fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(300.0, 22.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 22.0), egui::Sense::hover());
     let response = ui.interact(
         rect,
         ui.id().with(label),
@@ -856,6 +881,7 @@ impl eframe::App for StreamDog {
                     }
                 }
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
+                Action::SetAutostart(enabled) => self.backend.send(Command::SetAutostart(enabled)),
                 Action::Register => {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Hellgato Adapter", &["hga"])

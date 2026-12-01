@@ -26,7 +26,7 @@ for (const [name, width, height, scale, scenario] of cases) {
   const { data, info } = await sharp(resolve(directory, 'window.png')).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   assert.equal(layout.pixelsPerPoint, scale);
   assert.deepEqual([info.width, info.height], [width * scale, height * scale]);
-  assert.ok(Math.abs(layout.content[2] - (width - 3)) < 1);
+  assert.ok(Math.abs(layout.content[2] - (width - 4)) < 1);
   const pixel = (x, y) => {
     const offset = (Math.floor(y * scale) * info.width + Math.floor(x * scale)) * info.channels;
     return [...data.subarray(offset, offset + 3)];
@@ -36,6 +36,11 @@ for (const [name, width, height, scale, scenario] of cases) {
   assert.deepEqual(pixel(width - 10, 90), [66, 66, 66], 'Tab strip color differs from the reference shell');
   assert.deepEqual(pixel(width - 10, height - 70), [48, 48, 48], 'Workspace color differs from the reference');
   assert.deepEqual(pixel(width / 2, height - 15), [83, 83, 83], 'Status bar color differs from the reference shell');
+  if (scale === 1) {
+    for (const [x, y] of [[3, 210], [width - 4, 210], [width / 2, height - 4]]) {
+      assert.deepEqual(pixel(x, y), [40, 40, 40], 'Workspace keyline should wrap around the sides and bottom');
+    }
+  }
   const [left, top] = layout.boundary;
   for (const [dx, gray] of [[0, 56], [1, 71], [2, 56]]) {
     const tolerance = dx === 1 && !Number.isInteger(scale) ? 4 : 0;

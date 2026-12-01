@@ -239,7 +239,7 @@ export class FrameRuntimeManager {
           ...(action === 'backup-create' ? { device: { id: device.id, adapterId: device.adapterId, modelId: device.modelId,
             name: device.displayName, serial }, streamDeckRoot: this.#config.streamDeckDataRoot ?? resolve(process.env.APPDATA, 'Elgato/StreamDeck'),
             settingsPath: owner.#config.settingsPath, destination: params.destination } : {}) };
-        this.#backups = { ...this.#backups, serial, busy: true, error: null, lastPath: null };
+        this.#backups = { ...this.#backups, serial, busy: true, error: null, lastPath: null, skippedLinks: [] };
         const worker = new Worker(new URL('./frame-device-backup-worker.mjs', import.meta.url), { workerData: task });
         this.#backupTask = new Promise((yes, no) => {
           let replied = false;
@@ -248,7 +248,7 @@ export class FrameRuntimeManager {
           worker.once('exit', () => { if (!replied) no(new Error('Backup worker stopped before completing')); });
         }).then(async result => {
           const listed = action === 'backup-create' ? await (await import('./frame-device-backups.mjs')).listDeviceBackups(task.root, serial) : result;
-          this.#backups = { serial, ...listed, busy: false, error: null, lastPath: result.path ?? null };
+          this.#backups = { serial, ...listed, busy: false, error: null, lastPath: result.path ?? null, skippedLinks: result.skippedLinks ?? [] };
         }).catch(error => { this.#backups = { ...this.#backups, busy: false, error: error.message }; });
         return { started: true };
       }
