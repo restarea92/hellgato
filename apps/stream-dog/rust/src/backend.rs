@@ -14,6 +14,7 @@ pub enum Command {
     Api(&'static str, Value),
     Shutdown,
     PrepareHost,
+    SetAutostart(bool),
     InspectPackage(PathBuf),
     DismissPackage,
     DismissError,
@@ -28,6 +29,8 @@ pub struct Status {
     pub review: Value,
     pub endpoint: String,
     pub token: String,
+    pub autostart: Option<Result<bool, String>>,
+    pub autostart_error: Option<String>,
 }
 pub struct Backend {
     pub commands: SyncSender<Command>,
@@ -65,6 +68,13 @@ fn run(
     state: Arc<Mutex<Status>>,
     context: egui::Context,
 ) {
+    if !fake {
+        let autostart = crate::autostart::configure(None);
+        if let Ok(mut value) = state.lock() {
+            value.autostart = Some(autostart);
+        }
+        context.request_repaint();
+    }
     loop {
         let mut core = match CoreProcess::start(&bundle, &state_dir, fake) {
             Ok(core) => core,
@@ -76,8 +86,10 @@ fn run(
                 context.request_repaint();
                 match commands.recv_timeout(Duration::from_secs(2)) {
                     Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    _ => continue,
+                    Ok(Command::SetAutostart(enabled)) if !fake => set_autostart(&state, enabled),
+                    _ => {}
                 }
+                continue;
             }
         };
         if let Ok(mut value) = state.lock() {
@@ -142,6 +154,11 @@ fn run(
                         }
                     }
                 }
+                Ok(Command::SetAutostart(enabled)) => {
+                    if !fake {
+                        set_autostart(&state, enabled);
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             match http::request(&core.endpoint, &core.token, None) {
@@ -175,4 +192,17 @@ fn run(
         value.stopped = true;
     }
     context.request_repaint();
+}
+
+fn set_autostart(state: &Mutex<Status>, enabled: bool) {
+    let result = crate::autostart::configure(Some(enabled));
+    if let Ok(mut status) = state.lock() {
+        match result {
+            Ok(enabled) => {
+                status.autostart = Some(Ok(enabled));
+                status.autostart_error = None;
+            }
+            Err(error) => status.autostart_error = Some(error),
+        }
+    }
 }

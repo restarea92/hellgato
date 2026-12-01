@@ -45,22 +45,31 @@ async function fileHash(path) {
   for await (const bytes of createReadStream(path)) hash.update(bytes);
   return hash.digest('hex');
 }
-async function copyTree(source, target, base, inventory, ancestors = new Set()) {
-  const info = await stat(source);
+async function copyTree(source, target, backup, ancestors = new Set()) {
+  const { base, inventory, skippedLinks } = backup;
+  let info;
+  try {
+    info = await stat(source);
+  } catch (error) {
+    if (!skippedLinks || !missing(error) || !(await lstat(source)).isSymbolicLink()) throw error;
+    skippedLinks.push(relative(base, target).replaceAll('\\', '/'));
+    return false;
+  }
   if (info.isDirectory()) {
     const actual = await realpath(source), back = relative(actual, base);
     requireValue(!ancestors.has(actual) && (back.startsWith('..') || isAbsolute(back)), 'Backup source contains a directory cycle');
     const parents = new Set([...ancestors, actual]);
     await mkdir(target, { recursive: true });
-    for (const name of await readdir(source)) await copyTree(join(source, name), join(target, name), base, inventory, parents);
-    return;
+    for (const name of await readdir(source)) await copyTree(join(source, name), join(target, name), backup, parents);
+    return true;
   }
   requireValue(info.isFile(), 'Backup source contains a special file');
   await mkdir(dirname(target), { recursive: true });
   await copyFile(source, target);
   const after = await stat(source);
-  requireValue(after.size === info.size && after.mtimeMs === info.mtimeMs, 'A source file changed during backup; retry after closing Stream Deck');
+  requireValue(after.size === info.size && after.mtimeMs === info.mtimeMs, '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.');
   inventory.push({ path: relative(base, target).replaceAll('\\', '/'), bytes: info.size, sha256: await fileHash(target) });
+  return true;
 }
 
 export async function createDeviceBackup({ root, device, streamDeckRoot, settingsPath, destination, includeRegistry = true }) {
@@ -75,7 +84,8 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
   const target = join(parent, destination ? `Hellgato-${device.serial}-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}` : id);
   const staging = target + '.partial';
   await mkdir(staging);
-  const files = [];
+  const files = [], skippedLinks = [];
+  const backup = { base: staging, inventory: files };
   try {
     let profiles = 0;
     const profileRoot = join(source, 'ProfilesV3');
@@ -86,7 +96,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       const manifest = await json(join(path, 'manifest.json'));
       const uuid = manifest.Device?.UUID;
       if (typeof uuid === 'string' && uuid.endsWith(`/${device.serial}]`)) {
-        await copyTree(path, join(staging, 'StreamDeck/ProfilesV3', name), staging, files); profiles++;
+        await copyTree(path, join(staging, 'StreamDeck/ProfilesV3', name), backup); profiles++;
       }
     }
     requireValue(profiles > 0, 'No Stream Deck profiles belong to the selected device');
@@ -94,9 +104,9 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
     const excluded = new Set(['ProfilesV3', 'BackupV3', 'logs', 'Dumps', 'Sentry', 'NodeJS']);
     for (const name of await readdir(source)) {
       if (excluded.has(name)) continue;
-      await copyTree(join(source, name), join(staging, 'StreamDeck', name), staging, files); shared.push(name);
+      if (await copyTree(join(source, name), join(staging, 'StreamDeck', name), { ...backup, skippedLinks })) shared.push(name);
     }
-    await copyTree(settingsPath, join(staging, 'Hellgato/settings.json'), staging, files);
+    await copyTree(settingsPath, join(staging, 'Hellgato/settings.json'), backup);
     if (process.platform === 'win32' && includeRegistry) {
       const registry = join(staging, 'StreamDeck.reg');
       try {
@@ -106,7 +116,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
     }
     const createdLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt));
     const entry = { id, name: createdLabel, createdAt, createdLabel, device,
-      profiles, shared, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
+      profiles, shared, skippedLinks, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
     await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, files });
     await rename(staging, target);
     if (!destination) await writeJson(join(folder, 'index.json'), [entry, ...entries]);

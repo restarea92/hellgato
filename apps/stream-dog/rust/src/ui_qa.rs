@@ -76,6 +76,9 @@ pub fn run(directory: PathBuf, args: &[String]) -> eframe::Result {
             if scenario == "error" {
                 state.error = "기기 연결이 끊겼습니다. USB 연결을 확인하세요.".into();
             }
+            if scenario == "settings" {
+                state.autostart = Some(Ok(true));
+            }
             Ok(Box::new(RenderQa {
                 view: View::new(&cc.egui_ctx),
                 state,
@@ -121,6 +124,11 @@ impl eframe::App for RenderQa {
                     pressed: self.frames == 2,
                     modifiers: egui::Modifiers::NONE,
                 });
+            }
+        }
+        if self.scenario == "menu-hover" {
+            if let Some(rect) = self.view.hitboxes.get("menu:help") {
+                input.events.push(egui::Event::PointerMoved(rect.center()));
             }
         }
     }
@@ -266,6 +274,22 @@ mod tests {
         assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
     }
     #[test]
+    fn windows_startup_checkbox_updates_the_shortcut_preference() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(true);
+        state.autostart = Some(Ok(false));
+        for _ in 0..3 {
+            draw(&context, &mut view, &state, vec![]);
+        }
+        view.open_settings();
+        draw(&context, &mut view, &state, vec![]);
+        assert_eq!(click(&context, &mut view, &state, "autostart"), vec![Action::SetAutostart(true)]);
+        state.autostart = Some(Ok(true));
+        assert_eq!(click(&context, &mut view, &state, "autostart"), vec![Action::SetAutostart(false)]);
+    }
+    #[test]
     fn backups_use_the_selected_device_and_keep_export_explicit() {
         let context=egui::Context::default();chrome::configure(&context);
         let mut view=View::new(&context);let mut state=fixture(true);
@@ -352,7 +376,11 @@ mod tests {
                 assert_eq!(layout.status.height(), 28.0);
                 assert!(layout.content.width() >= 460.0 && layout.content.height() >= 360.0);
                 assert!(layout.content.bottom() < layout.status.top());
-                assert_eq!(layout.frame.left(), if maximized { 0.0 } else { 3.0 });
+                let inset = if maximized { 0.0 } else { 4.0 };
+                assert_eq!(layout.workspace.left() - layout.frame.left(), inset);
+                assert_eq!(layout.frame.right() - layout.workspace.right(), inset);
+                assert_eq!(layout.frame.bottom() - layout.status.bottom(), inset);
+                assert_eq!(layout.toolbar.left(), layout.status.left());
             }
         }
     }

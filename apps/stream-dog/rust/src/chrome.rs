@@ -9,12 +9,16 @@ pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const MUTED: Color32 = Color32::from_rgb(0xb0, 0xb0, 0xb0);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x99, 0xd0, 0xaa);
 pub const ERROR: Color32 = Color32::from_rgb(0xf1, 0xaa, 0xa4);
+pub const TITLE_HEIGHT: f32 = 34.0;
+pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;
+pub const MENU_WIDTH: f32 = 208.0;
 pub const APP_ICON: &[u8] = include_bytes!("../../../../app/assets/icons/hellgato-app-64.png");
 pub const DOG_ICON: &[u8] = include_bytes!("../../../../app/assets/icons/stream-dog-64.png");
 
 #[derive(Clone, Copy)]
 pub struct Layout {
     pub frame: Rect,
+    pub workspace: Rect,
     pub title: Rect,
     pub toolbar: Rect,
     pub sidebar: Rect,
@@ -26,21 +30,21 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(rect: Rect, maximized: bool) -> Self {
-        let frame = if maximized {
-            rect
-        } else {
-            Rect::from_min_max(rect.min + vec2(3.0, 1.0), rect.max - vec2(3.0, 3.0))
-        };
-        let title = Rect::from_min_size(frame.min, vec2(frame.width(), 34.0));
-        let toolbar = Rect::from_min_size(
-            pos2(frame.left(), title.bottom() + 1.0),
-            vec2(frame.width(), 40.0),
+        let inset = if maximized { 0.0 } else { 4.0 };
+        let title = Rect::from_min_size(rect.min, vec2(rect.width(), TITLE_HEIGHT));
+        let workspace = Rect::from_min_max(
+            pos2(rect.left() + inset, title.bottom() + 1.0),
+            rect.max - vec2(inset, inset),
         );
-        let status = Rect::from_min_max(pos2(frame.left(), frame.bottom() - 28.0), frame.max);
+        let toolbar = Rect::from_min_size(workspace.min, vec2(workspace.width(), 40.0));
+        let status = Rect::from_min_max(
+            pos2(workspace.left(), workspace.bottom() - 28.0),
+            workspace.max,
+        );
         let body_top = toolbar.bottom() + 1.0;
         let sidebar = Rect::from_min_max(
-            pos2(frame.left(), body_top),
-            pos2(frame.left() + 244.0, status.top() - 1.0),
+            pos2(workspace.left(), body_top),
+            pos2(workspace.left() + 244.0, status.top() - 1.0),
         );
         let boundary = Rect::from_min_max(
             pos2(sidebar.right(), body_top),
@@ -48,14 +52,15 @@ impl Layout {
         );
         let tabs = Rect::from_min_size(
             pos2(boundary.right(), body_top),
-            vec2(frame.right() - boundary.right(), 28.0),
+            vec2(workspace.right() - boundary.right(), 28.0),
         );
         let content = Rect::from_min_max(
             pos2(tabs.left(), tabs.bottom() + 1.0),
-            pos2(frame.right(), status.top() - 1.0),
+            pos2(workspace.right(), status.top() - 1.0),
         );
         Self {
-            frame,
+            frame: rect,
+            workspace,
             title,
             toolbar,
             sidebar,
@@ -68,15 +73,31 @@ impl Layout {
 
     pub fn paint(self, ui: &egui::Ui) {
         let painter = ui.painter();
-        painter.rect_filled(ui.max_rect(), 6, SHELL);
-        painter.rect_stroke(
-            ui.max_rect(),
-            6,
-            Stroke::new(1.0, DIVIDER),
-            egui::StrokeKind::Inside,
-        );
-        painter.rect_filled(self.frame, 0, DIVIDER);
-        for rect in [self.title, self.toolbar, self.sidebar, self.status] {
+        let windowed = self.workspace.left() > self.frame.left();
+        let corners = if windowed { 6 } else { 0 };
+        painter.rect_filled(self.frame, corners, SHELL);
+        if windowed {
+            painter.rect_stroke(
+                self.frame,
+                corners,
+                Stroke::new(1.0, Color32::from_gray(0x63)),
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                self.workspace.expand(2.0).translate(vec2(0.0, 1.0)),
+                2,
+                Stroke::new(1.0, Color32::from_gray(0x60)),
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                self.workspace,
+                0,
+                Stroke::new(1.0, Color32::from_gray(0x28)),
+                egui::StrokeKind::Outside,
+            );
+        }
+        painter.rect_filled(self.workspace, 0, DIVIDER);
+        for rect in [self.toolbar, self.sidebar, self.status] {
             painter.rect_filled(rect, 0, SHELL);
         }
         painter.rect_filled(self.tabs, 0, TABS);
@@ -121,8 +142,8 @@ pub fn configure(context: &egui::Context) {
     style.visuals.widgets.active.weak_bg_fill = Color32::from_gray(0x6b);
     style.spacing.item_spacing = vec2(8.0, 8.0);
     style.spacing.button_padding = vec2(10.0, 5.0);
-    style.spacing.menu_margin = egui::Margin::same(4);
-    style.spacing.menu_width = 300.0;
+    style.spacing.menu_margin = egui::Margin::symmetric(6, 4);
+    style.spacing.menu_width = MENU_WIDTH;
     style.visuals.menu_corner_radius = 3.into();
     style.visuals.popup_shadow = egui::epaint::Shadow {
         offset: [0, 2],
@@ -191,7 +212,7 @@ pub fn region<R>(
 pub fn caption(ui: &mut egui::Ui, layout: Layout, maximized: bool, close: &mut bool) {
     let drag = Rect::from_min_max(
         layout.title.min + vec2(230.0, 0.0),
-        layout.title.max - vec2(138.0, 0.0),
+        layout.title.max - vec2(3.0 * CAPTION_BUTTON_WIDTH, 0.0),
     );
     let response = ui.interact(drag, ui.id().with("title-drag"), Sense::click_and_drag());
     if response.drag_started() {
@@ -211,10 +232,10 @@ pub fn caption(ui: &mut egui::Ui, layout: Layout, maximized: bool, close: &mut b
     for index in 0..3 {
         let rect = Rect::from_min_size(
             pos2(
-                layout.title.right() - (3 - index) as f32 * 46.0,
+                layout.title.right() - (3 - index) as f32 * CAPTION_BUTTON_WIDTH,
                 layout.title.top(),
             ),
-            vec2(46.0, 34.0),
+            vec2(CAPTION_BUTTON_WIDTH, TITLE_HEIGHT),
         );
         let response = ui.interact(rect, ui.id().with(("caption", index)), Sense::click());
         let response = response.on_hover_text(match index {
@@ -226,7 +247,14 @@ pub fn caption(ui: &mut egui::Ui, layout: Layout, maximized: bool, close: &mut b
         if response.hovered() {
             ui.painter().rect_filled(
                 rect,
-                0,
+                if index == 2 && !maximized {
+                    egui::CornerRadius {
+                        ne: 5,
+                        ..Default::default()
+                    }
+                } else {
+                    egui::CornerRadius::ZERO
+                },
                 if index == 2 {
                     Color32::from_rgb(0xe8, 0x11, 0x23)
                 } else {

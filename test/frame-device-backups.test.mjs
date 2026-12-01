@@ -22,6 +22,7 @@ test('device snapshots include matching profiles and shared data, preserve order
   const linked = join(temporary, 'plugin-source'); await mkdir(linked);
   await writeFile(join(linked, 'plugin.js'), 'linked plugin');
   await symlink(linked, join(source, 'Plugins/linked.sdPlugin'), process.platform === 'win32' ? 'junction' : 'dir');
+  await symlink(join(temporary, 'removed-plugin'), join(source, 'Plugins/removed.sdPlugin'), process.platform === 'win32' ? 'junction' : 'dir');
   const device = { serial: 'HGMOCK000003', id: 'one', adapterId: 'fixture', modelId: 'test' };
   const params = { root, device, streamDeckRoot: source, settingsPath: settings, includeRegistry: false };
   const first = await createDeviceBackup(params), second = await createDeviceBackup(params);
@@ -29,10 +30,13 @@ test('device snapshots include matching profiles and shared data, preserve order
   assert.equal(await readFile(join(first.path, 'StreamDeck/Plugins/file'), 'utf8'), 'Plugins');
   assert.equal(await readFile(join(first.path, 'StreamDeck/Plugins/linked.sdPlugin/plugin.js'), 'utf8'), 'linked plugin');
   assert.equal((await lstat(join(first.path, 'StreamDeck/Plugins/linked.sdPlugin'))).isSymbolicLink(), false);
+  assert.deepEqual(first.skippedLinks, ['StreamDeck/Plugins/removed.sdPlugin']);
+  await assert.rejects(access(join(first.path, 'StreamDeck/Plugins/removed.sdPlugin')));
   assert.equal(await readFile(join(first.path, 'Hellgato/settings.json'), 'utf8'), await readFile(settings, 'utf8'));
   await assert.rejects(access(join(first.path, 'StreamDeck/ProfilesV3/two.sdProfile')));
   await assert.rejects(access(join(first.path, 'StreamDeck/logs')));
-  const files = JSON.parse(await readFile(join(first.path, 'backup.json'), 'utf8')).files;
+  const { files, skippedLinks } = JSON.parse(await readFile(join(first.path, 'backup.json'), 'utf8'));
+  assert.deepEqual(skippedLinks, first.skippedLinks);
   assert.ok(files.every(file => /^[0-9a-f]{64}$/.test(file.sha256)));
   assert.deepEqual((await listDeviceBackups(root, device.serial)).entries.map(item => item.id), [second.id, first.id]);
   await manageDeviceBackup({ root, serial: device.serial, id: first.id, action: 'rename', name: 'Before update' });
