@@ -118,6 +118,9 @@ export class FrameRuntimeManager {
       this.#registry.register(path, { source: 'official' });
     }
     this.#adapters = this.#registry.list();
+    if (adapterRegistry && !this.#adapters.some(adapter => adapter.id === settings.selectedAdapterId)) {
+      settings.connectionDesired = false;
+    }
     this.#supervisor = new FrameSessionSupervisor({ start: context => this.#start(context), retryMs: config.retryMs });
     this.#supervisor.on('state', () => this.#publish());
     if (!config.fleetChild && settings.linkedSessions) {
@@ -381,12 +384,20 @@ export class FrameRuntimeManager {
         const adapter = this.#registry.register(params.path);
         this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }
-      case 'unregister':
-        if (params.adapterId === this.#settings.selectedAdapterId) {
-          await this.#supervisor.disconnect(); this.#settings.connectionDesired = false;
+      case 'unregister': {
+        const registered = this.#adapters.find(adapter => adapter.id === params.adapterId);
+        if (!registered) break;
+        if (registered.source === 'official') throw new Error('Bundled adapters are managed by the app');
+        for (const owner of [this, ...this.#children.values()]) {
+          if (owner.#settings.selectedAdapterId !== registered.id) continue;
+          await owner.#supervisor.disconnect();
+          owner.#settings.connectionDesired = false;
+        }
+        if (registered.id === this.#settings.selectedAdapterId) {
           this.#settings.selectedAdapterId = null; this.#settings.selectedDeviceId = null;
         }
-        this.#registry.unregister(params.adapterId); this.#saveAdapterRegistry(); break;
+        this.#registry.unregister(registered.id); this.#saveAdapterRegistry(); break;
+      }
       case 'discover':
         {
         const found = await this.#discoverAdapter(params.adapterId);
