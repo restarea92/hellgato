@@ -91,6 +91,7 @@ export function createSidecarAdapter(options: SidecarOptions): SidecarAdapter {
   let process: ChildProcessWithoutNullStreams | null = null, status = 'idle', starting: Promise<Hello> | null = null, stopping: Promise<void> | null = null, epoch = 0, counter = 0;
   let current: string | null = null, generation = 0, processGeneration = 0, lastInput = -1, hello: Hello | null = null, buffer = Buffer.alloc(0);
   let closing: Promise<unknown> | null = null;
+  let openOutcomeUnknown = false;
   const pending = new Map<string, PendingRequest>();
   let queue: PendingRequest[] = [], queuedBytes = 0, writing = false, stopRequested = false, tearingDown: Promise<void> | null = null;
   const closedProcesses = new WeakMap<ChildProcessWithoutNullStreams, Promise<void>>();
@@ -193,7 +194,7 @@ export function createSidecarAdapter(options: SidecarOptions): SidecarAdapter {
       if (!['input', 'state', 'diagnostic'].includes(message.method)) throw error('ERR_IPC_PROTOCOL', 'Unknown worker notification');
       const value = message.params;
       if (message.method === 'input') {
-        if (!current || value.generation !== generation || value.deviceId !== current) return;
+        if (!current || openOutcomeUnknown || value.generation !== generation || value.deviceId !== current) return;
         const event = validateInputEvent(value);
         if (event.sequence <= lastInput) throw error('ERR_INPUT_ORDER', 'Worker input sequence is not increasing');
         lastInput = event.sequence; emit('input', event);
@@ -315,16 +316,28 @@ export function createSidecarAdapter(options: SidecarOptions): SidecarAdapter {
     // Explicit generations belong to the caller's session. A fresh worker may be
     // reused by a new session starting at one; implicit opens still increment.
     integer(nextGeneration, processGeneration + 1, Number.MAX_SAFE_INTEGER, 'generation');
+    const openEpoch = epoch;
     generation = processGeneration = nextGeneration; lastInput = -1; current = deviceId;
+    openOutcomeUnknown = false;
     try { return await request('open', { deviceId, generation, ...(sessionId ? { sessionId } : {}) }, { signal }); }
-    catch (cause) { current = null; throw cause; }
+    catch (cause) {
+      if (epoch === openEpoch && generation === nextGeneration && current === deviceId) {
+        // A sent request can acquire the device after the caller stops waiting.
+        openOutcomeUnknown = cause instanceof SidecarError && plain(cause.details) && cause.details.outcome === 'unknown';
+        if (!openOutcomeUnknown) current = null;
+      }
+      throw cause;
+    }
   }
   function close(options: OperationContext & { releaseReason?: 'host-exit' } = {}): Promise<unknown> {
     if (options.releaseReason !== undefined && options.releaseReason !== 'host-exit') return Promise.reject(error('ERR_IPC_CONFIG', 'Invalid device release reason'));
     if (closing) return closing;
     if (!current) return Promise.resolve({ status: 'closed' });
     const deviceId = current, openGeneration = generation, processEpoch = epoch;
-    const promise = request('close', { deviceId, generation, ...(options.releaseReason ? { releaseReason: options.releaseReason } : {}) }, options).then(result => {
+    const promise = request('close', { deviceId, generation, ...(options.releaseReason ? { releaseReason: options.releaseReason } : {}) }, options).catch(cause => {
+      if (openOutcomeUnknown && cause instanceof SidecarError && cause.code === 'ERR_DEVICE_CLOSED') return { status: 'closed' };
+      throw cause;
+    }).then(result => {
       if (epoch === processEpoch && generation === openGeneration && current === deviceId) current = null;
       return result;
     }).finally(() => { if (closing === promise) closing = null; });
@@ -332,6 +345,7 @@ export function createSidecarAdapter(options: SidecarOptions): SidecarAdapter {
     return promise;
   }
   function active<T extends OutputEnvelope>(payload: T): T & { deviceId: string; generation: number } {
+    if (openOutcomeUnknown && current) throw error('ERR_DEVICE_BUSY', 'Close the device after an unconfirmed open before sending output');
     if (!current) throw error('ERR_DEVICE_CLOSED', 'Open a device before sending output');
     if (payload.deviceId !== undefined && payload.deviceId !== current) throw error('ERR_DEVICE_ID', 'Output device differs from open device');
     if (payload.generation !== undefined && payload.generation !== generation) throw error('ERR_STALE_GENERATION', 'Output generation is stale');

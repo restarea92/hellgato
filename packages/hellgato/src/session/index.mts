@@ -179,6 +179,7 @@ class Session extends EventEmitter {
 
   start() {
     if (this.#startPromise) return this.#startPromise;
+    if (this.#state === 'ready' && !this.#stopPromise && !this.#failurePending) return Promise.resolve(this);
     const controller = new AbortController();
     this.#controller = controller;
     const promise = this.#enqueue(() => this.#start(controller.signal));

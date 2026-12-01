@@ -136,7 +136,10 @@ class DeviceBridge extends EventEmitter implements Bridge {
         this.#primary = transport.primary; this.#child = transport.child; this.#disposeTransport = transport.dispose;
         this.#bind();
         await this.#child.start();
-        this.#primary.childPort = this.ports.child;
+        const childPort = this.ports.child;
+        if (childPort === null) throw new Error('Child transport did not bind a TCP port');
+        this.#child.port = childPort;
+        this.#primary.childPort = childPort;
         await this.#primary.start();
         this.#hasStarted = true;
         this.#setState('ready');
