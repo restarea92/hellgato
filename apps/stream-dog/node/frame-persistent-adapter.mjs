@@ -3,7 +3,8 @@ import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 
 // USB can disappear without destroying the host identity or retained canvas.
 export class PersistentFrameAdapter extends EventEmitter {
-  #create; #worker; #metadata; #device; #open; #frame; #controls = new Map();
+  #create; #worker; #metadata; #device; #open; #frame; #power; #controls = new Map();
+  #restoring = false;
   #online = false; #closed = false; #retry; #connecting; #failure;
   constructor(options, { create = value => new FrameAdapterProcess(value), retryMs = 1500 } = {}) {
     super(); this.#create = () => create(options); this.retryMs = retryMs;
@@ -41,11 +42,14 @@ export class PersistentFrameAdapter extends EventEmitter {
       const device = devices.find(item => item.id === this.#device.id) ?? (virtualSelection && devices.length === 1 ? devices[0] : null);
       if (!device) throw new Error('Waiting for the selected USB device');
       const opened = await this.#worker.request('open', { ...this.#open, deviceId: device.id });
+      this.#restoring = true;
+      if (this.#power?.control === 'wake') await this.#worker.request('control', this.#power);
       for (const params of this.#controls.values()) await this.#worker.request('control', params);
       if (this.#frame) await this.#worker.request('frame', this.#frame);
+      if (this.#power?.control === 'sleep') await this.#worker.request('control', this.#power);
       if (this.#closed) { await this.#worker.close(); return; }
       this.#online = true; this.#failure = null; this.#publish(opened.capabilities, device.id);
-    })().catch(error => this.#offline(error)).finally(() => { this.#connecting = null; this.#schedule(); });
+    })().catch(error => this.#offline(error)).finally(() => { this.#restoring = false; this.#connecting = null; this.#schedule(); });
     await this.#connecting;
   }
   async request(method, params = {}) {
@@ -70,9 +74,17 @@ export class PersistentFrameAdapter extends EventEmitter {
       if (!this.#online) throw new Error('Vibration requires a physical USB connection');
       return this.#worker.request(method, params);
     }
-    if (method === 'frame') this.#frame = structuredClone(params);
-    if (method === 'control') this.#controls.set(params.control, structuredClone(params));
     if (!['frame', 'control'].includes(method)) throw new Error('Unsupported virtual adapter operation');
+    // Keep new output ordered after the retained canvas and power state being restored.
+    if (this.#restoring) {
+      await this.#connecting;
+      if (this.#closed) throw new Error('Adapter is closed');
+    }
+    if (method === 'frame') this.#frame = structuredClone(params);
+    if (method === 'control') {
+      if (params.control === 'sleep' || params.control === 'wake') this.#power = structuredClone(params);
+      else this.#controls.set(params.control, structuredClone(params));
+    }
     if (this.#online) {
       try { return await this.#worker.request(method, params); }
       catch (error) { await this.#offline(error); }
