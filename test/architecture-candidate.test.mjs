@@ -442,8 +442,7 @@ test('supervised CLI does not read config before start and rejects malformed/ove
 test('detached candidate runs actual Python fake worker with manifested runtime and restoration', { skip: process.platform === 'win32' }, async () => {
   const value = config(); const folder = resolve(value.runtime.manifestPath, '..');
   const python = execFileSync(process.env.PYTHON ?? 'python', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
-  // Source-tree integration uses an inventoried launcher for the installed test
-  // Python. Windows artifact CI separately runs the actual frozen executable.
+  // Inventory the launcher and the Python worker sources together.
   const command = join(folder, 'worker-python');
   writeFileSync(command, `#!/bin/sh\nexec '${python.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o755 });
   const source = join(folder, 'python'); cpSync(join(root, 'adapters/mirabox-python/src'), source, { recursive: true, filter: path => !path.includes('__pycache__') });

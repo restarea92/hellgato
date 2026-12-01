@@ -9,4 +9,4 @@
 | Prepare reviewed native build inputs | `prepare-windows.py` and the host integration's native build scripts |
 | Build the website | `node apps/site/build.mjs` |
 
-Python remains a build dependency for native components, not a shipped runtime. Older release coordinators and Python packaging scripts are retained for legacy fixtures; they are not the current desktop release path. Use [Windows release operations](../docs/windows-releases.md), rather than running historical publication scripts directly.
+Windows uses Python to prepare native build inputs. Compatibility fixtures cover older releases. Follow [Windows release operations](../docs/windows-releases.md) to build and publish the current installer.

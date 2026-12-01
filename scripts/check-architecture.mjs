@@ -26,10 +26,10 @@ export function checkArchitecture() {
     const source = readFileSync(path, 'utf8');
     invariant(!/(?:packages\/core|packages\/hellgato|@hellgato\/core\/dist|hellgato\/src)/.test(source), 'Product must use public SDK exports');
   }
-  const spec = readFileSync(resolve(root, 'installer/hellgato.spec'), 'utf8');
-  invariant(!spec.includes("include_tree('app/cora'") && !spec.includes("include_tree('work/cora-runtime'"), 'Installer cannot bundle copied core sources');
-  invariant(spec.includes('work/stream-dog-sdk'), 'Installer must consume staged SDK artifacts');
-  invariant(!spec.includes('build-native-ui-test') && !spec.includes('/fixture/'), 'Native test executables cannot ship in the product');
+  const stage = readFileSync(resolve(root, 'scripts/stream-dog/stage.mjs'), 'utf8');
+  invariant(!stage.includes('app/cora') && !stage.includes('work/cora-runtime'), 'Installer cannot bundle copied core sources');
+  invariant(stage.includes('verifyWindowsSdkStage(sdk)') && stage.includes("resolve(sdk, 'node_modules')"), 'Installer must consume staged SDK artifacts');
+  invariant(!stage.includes('build-native-ui-test') && !stage.includes('/fixture/'), 'Native test executables cannot ship in the product');
   return true;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
