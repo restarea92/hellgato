@@ -87,6 +87,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 [Code]
 var
   CleanLegacy: Boolean;
+  AutostartInitialized, SilentAutostartError: Boolean;
   UserContext: String;
   StartupShortcut: String;
 function GetStartupShortcut(Param: String): String;
@@ -106,15 +107,64 @@ begin
   if Result then Result := Code = 0;
 end;
 
+function PrepareUserContext: Boolean;
+var Code: Integer;
+begin
+  if UserContext <> '' then begin Result := True; exit; end;
+  ExtractTemporaryFile('setup-user.ps1');
+  ExtractTemporaryFile('setup-rust-user.ps1');
+  UserContext := ExpandConstant('{tmp}\hellgato-user.ini');
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-user.ps1') + '" -Mode Initialize -ContextFile "' + UserContext + '"',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) and (Code = 0);
+  if not Result then UserContext := '';
+end;
+
+function HasAutostartOverride: Boolean;
+var I: Integer; Arg, Inf: String; Merged: TStringList;
+begin
+  Result := False;
+  Inf := '';
+  Merged := TStringList.Create;
+  try
+    for I := 1 to ParamCount do begin
+      Arg := ParamStr(I);
+      if Pos('/TASKS=', Uppercase(Arg)) = 1 then Result := True
+      else if Pos('/MERGETASKS=', Uppercase(Arg)) = 1 then begin
+        Merged.CommaText := Lowercase(Copy(Arg, Length('/MERGETASKS=') + 1, Length(Arg)));
+        Result := (Merged.IndexOf('autostart') >= 0) or (Merged.IndexOf('!autostart') >= 0) or (Merged.IndexOf('*autostart') >= 0);
+      end
+      else if Pos('/LOADINF=', Uppercase(Arg)) = 1 then Inf := Copy(Arg, Length('/LOADINF=') + 1, Length(Arg));
+    end;
+    if Inf <> '' then
+      if GetIniString('Setup', 'Tasks', '$', ExpandFileName(Inf)) <> '$' then Result := True;
+  finally
+    Merged.Free;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpSelectTasks) or AutostartInitialized then exit;
+  AutostartInitialized := True;
+  if HasAutostartOverride then exit;
+  if not PrepareUserContext or not UserSetup('ReadAutostart') then begin
+    SilentAutostartError := WizardSilent;
+    if not WizardSilent then
+      MsgBox('현재 사용자의 자동 실행 설정을 읽지 못했습니다. 원하는 옵션을 직접 선택해 주세요.', mbInformation, MB_OK);
+    exit;
+  end;
+  if GetIniString('User', 'Autostart', '0', UserContext) = '1' then
+    WizardSelectTasks('autostart')
+  else
+    WizardSelectTasks('!autostart');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var RegisteredDir: String; Code: Integer;
 begin
   Result := '';
-  ExtractTemporaryFile('setup-user.ps1');
-  ExtractTemporaryFile('setup-rust-user.ps1');
+  if SilentAutostartError then begin Result := '현재 사용자의 자동 실행 설정을 읽지 못했습니다.'; exit; end;
+  if not PrepareUserContext then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
   ExtractTemporaryFile('HellgatoStreamDog.exe');
-  UserContext := ExpandConstant('{tmp}\hellgato-user.ini');
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-user.ps1') + '" -Mode Initialize -ContextFile "' + UserContext + '"',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
   if not ExecAsOriginalUser(ExpandConstant('{tmp}\HellgatoStreamDog.exe'),'--stop',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '기존 Rust 앱을 종료하지 못했습니다.'; exit; end;
   CleanLegacy := DirExists(ExpandConstant('{app}\_internal')) or FileExists(ExpandConstant('{app}\Hellgato.exe')) or FileExists(ExpandConstant('{app}\HellgatoWorker.exe')) or FileExists(ExpandConstant('{app}\HellgatoMiraboxWorker.exe'));
   if CleanLegacy then begin
