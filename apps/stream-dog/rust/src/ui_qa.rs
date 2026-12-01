@@ -126,6 +126,11 @@ impl eframe::App for RenderQa {
                 });
             }
         }
+        if self.scenario == "menu-hover" {
+            if let Some(rect) = self.view.hitboxes.get("menu:help") {
+                input.events.push(egui::Event::PointerMoved(rect.center()));
+            }
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.frames += 1;

@@ -17,7 +17,8 @@ const run = args => new Promise((yes, no) => {
   child.once('exit', code => { clearTimeout(timer); code === 0 ? yes() : no(new Error(`Native renderer exited ${code}`)); });
 });
 const cases = [['normal', 960, 660, 1, 'connected'], ['minimum', 720, 500, 1, 'disconnected'],
-  ['scaled', 960, 660, 1.5, 'connected'], ['settings', 960, 660, 1, 'settings'], ['error', 960, 660, 1, 'error'], ['adapters',960,660,1,'adapters'], ['menu',960,660,1,'menu']];
+  ['scaled', 960, 660, 1.5, 'connected'], ['settings', 960, 660, 1, 'settings'], ['error', 960, 660, 1, 'error'], ['adapters',960,660,1,'adapters'], ['menu',960,660,1,'menu'],
+  ['menu-hover', 960, 660, 1, 'menu-hover']];
 const results = [];
 for (const [name, width, height, scale, scenario] of cases) {
   const directory = resolve(destination, name);
@@ -40,6 +41,14 @@ for (const [name, width, height, scale, scenario] of cases) {
     for (const [x, y] of [[3, 210], [width - 4, 210], [width / 2, height - 4]]) {
       assert.deepEqual(pixel(x, y), [40, 40, 40], 'Workspace keyline should wrap around the sides and bottom');
     }
+  }
+  if (name === 'menu' || name === 'menu-hover') {
+    const [left, top, right, bottom] = layout.hitboxes[name === 'menu' ? 'menu:file' : 'menu:help'];
+    assert.equal(bottom - top, 34);
+    for (const [x, y] of [[left + 1, top + 2], [right - 2, top + 2], [left + 1, bottom - 2]]) {
+      assert.deepEqual(pixel(x, y), [61, 61, 61], 'Title menu highlight should fill the button without a border');
+    }
+    assert.deepEqual(pixel(left - 2, top + 2), [83, 83, 83], 'Title menu highlight should stay inside the button');
   }
   const [left, top] = layout.boundary;
   for (const [dx, gray] of [[0, 56], [1, 71], [2, 56]]) {

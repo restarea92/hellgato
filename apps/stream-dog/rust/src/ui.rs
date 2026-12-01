@@ -251,21 +251,32 @@ impl View {
         chrome::region(
             ui,
             "menus",
-            Rect::from_min_size(layout.title.min + vec2(9.0, 0.0), vec2(220.0, TITLE_HEIGHT)),
+            Rect::from_min_size(layout.title.min + vec2(10.0, 0.0), vec2(220.0, TITLE_HEIGHT)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.spacing_mut().button_padding = vec2(8.0, 0.0);
+                ui.spacing_mut().button_padding = vec2(7.0, 0.0);
                 ui.style_mut()
                     .text_styles
-                    .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
                 ui.spacing_mut().interact_size.y = TITLE_HEIGHT;
-                ui.visuals_mut().window_fill = FIELD;
-                ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(0x3c));
-                ui.visuals_mut().widgets.open.corner_radius = 0.into();
-                ui.visuals_mut().widgets.hovered.corner_radius = 0.into();
-                ui.visuals_mut().widgets.inactive.corner_radius = 0.into();
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                let visuals = ui.visuals_mut();
+                visuals.window_fill = FIELD;
+                visuals.override_text_color = Some(Color32::from_gray(0xfa));
+                let widgets = &mut visuals.widgets;
+                widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(0x3c));
+                let highlight = Color32::from_gray(0x3d);
+                for (widget, fill) in [
+                    (&mut widgets.inactive, Color32::TRANSPARENT),
+                    (&mut widgets.hovered, highlight),
+                    (&mut widgets.active, highlight),
+                    (&mut widgets.open, highlight),
+                ] {
+                    widget.bg_fill = fill;
+                    widget.weak_bg_fill = fill;
+                    widget.bg_stroke = egui::Stroke::NONE;
+                    widget.corner_radius = egui::CornerRadius::ZERO;
+                    widget.expansion = 0.0;
+                }
                 ui.horizontal_centered(|ui| {
                     ui.add(egui::Image::new((self.app_icon.id(), vec2(16.0, 16.0))));
                     ui.add_space(8.0);
@@ -292,7 +303,7 @@ impl View {
                         })
                         .response;
                     self.hitboxes.insert("menu:file".into(), response.rect);
-                    ui.menu_button("보기", |ui| {
+                    let view = ui.menu_button("보기", |ui| {
                         menu_style(ui);
                         if menu_item(ui, "기기 관리", "", true) {
                             self.page = Page::Device;
@@ -303,13 +314,15 @@ impl View {
                             ui.close();
                         }
                     });
-                    ui.menu_button("도움말", |ui| {
+                    self.hitboxes.insert("menu:view".into(), view.response.rect);
+                    let help = ui.menu_button("도움말", |ui| {
                         menu_style(ui);
                         if menu_item(ui, "Stream Dog 정보", "", true) {
                             self.about = true;
                             ui.close();
                         }
                     });
+                    self.hitboxes.insert("menu:help".into(), help.response.rect);
                 });
             },
         );
@@ -644,6 +657,7 @@ if self.button(ui,"trust-package","출처를 신뢰하며 설치",state.review["
 }
 fn menu_style(ui: &mut egui::Ui) {
     ui.set_width(MENU_WIDTH);
+    ui.visuals_mut().override_text_color = Some(TEXT);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     ui.spacing_mut().button_padding = vec2(0.0, 0.0);
     ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_gray(0x37);
