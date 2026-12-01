@@ -312,7 +312,9 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     checkpoint();
     const devices = Array.isArray(discovered) ? discovered : discovered.devices;
     let device = config.deviceId ? devices.find(item => item.id === config.deviceId) : devices.length === 1 ? devices[0] : null;
-    if (!device && config.keepConnected) device = structuredClone(config.knownDevice ?? virtualFrameDevice(config.adapter.id ?? metadata.adapterId, config.target, metadata, config.deviceId));
+    if (!device && config.keepConnected && config.deviceId) {
+      device = structuredClone(config.knownDevice ?? virtualFrameDevice(config.adapter.id ?? metadata.adapterId, config.target, metadata, config.deviceId));
+    }
     if (!device) throw new Error('Select exactly one discovered device');
     const opened = await adapter.request('open', { deviceId: device.id, brightness: config.brightness ?? 52, generation, sessionId,
       ...(config.keepConnected ? { virtualDevice: device } : {}) });
