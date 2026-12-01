@@ -97,7 +97,10 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     files: inventory(simulator), hostTarget: simulatorTarget });
   cpSync(resolve(root, 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'), resolve(destination, 'native/HellgatoHostWorker.exe'));
   cpSync(nativeUi, resolve(destination, 'native/HellgatoNativeUiV2.dll'));
-  if (withGui) cpSync(resolve(root, 'apps/stream-dog/rust/target/release/HellgatoStreamDog.exe'), resolve(destination, 'HellgatoStreamDog.exe'));
+  if (withGui) {
+    cpSync(resolve(root, 'apps/stream-dog/rust/target/release/HellgatoStreamDog.exe'), resolve(destination, 'HellgatoStreamDog.exe'));
+    cpSync(resolve(root, 'apps/stream-dog/rust/assets/fonts/WantedSans-OFL.txt'), resolve(destination, 'WantedSans-OFL.txt'));
+  }
   cpSync(resolve(root, 'LICENSE'), resolve(destination, 'LICENSE'));
   cpSync(resolve(root, 'installer/THIRD-PARTY-NOTICES.txt'), resolve(destination, 'THIRD-PARTY-NOTICES.txt'));
   mkdirSync(resolve(destination,'tools'),{recursive:true});
