@@ -50,6 +50,10 @@ function initialSettings(config) {
     fastInputEnabled: true, identity, brightness: 52, vibrationByDevice: {}, maxFps: 60 };
 }
 
+function retiredBundledAdapter(record) {
+  return record.source === 'official' && (record.id === 'mirabox-n4-beta' || record.id === 'mirabox-293s-beta');
+}
+
 function validateSettings(value) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) || value.adapters.length > 64 ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
@@ -76,9 +80,9 @@ export class FrameRuntimeManager {
   #backupTask;
   #frame = null;
   #frameSequence = 0;
-  constructor(config, { preview, createSession, discover } = {}) {
+  constructor(config, { preview, createSession, discover } = {}, savedSettings) {
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
-    const settings = existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config);
+    const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
     settings.virtualDeviceScale ??= 0.5;
@@ -95,8 +99,18 @@ export class FrameRuntimeManager {
       }
     }
     this.#settings = validateSettings(settings);
-    this.#registry = new FrameAdapterRegistry(this.#settings.adapters);
-    this.#devices = structuredClone(this.#settings.knownDevices ?? []);
+    const retired = new Set(settings.adapters.filter(retiredBundledAdapter).map(record => record.id));
+    if (retired.size) {
+      settings.adapters = settings.adapters.filter(record => !retiredBundledAdapter(record));
+      if (settings.knownDevices) settings.knownDevices = settings.knownDevices.filter(device => !retired.has(device.adapterId));
+      if (retired.has(settings.selectedAdapterId)) {
+        settings.selectedAdapterId = null;
+        settings.selectedDeviceId = null;
+        settings.connectionDesired = false;
+      }
+    }
+    this.#registry = new FrameAdapterRegistry(settings.adapters);
+    this.#devices = structuredClone(settings.knownDevices ?? []);
     for (const path of config.builtInAdapters ?? []) {
       const inspected = new FrameAdapterRegistry();
       const entry = inspected.register(path);
@@ -106,15 +120,21 @@ export class FrameRuntimeManager {
     this.#adapters = this.#registry.list();
     this.#supervisor = new FrameSessionSupervisor({ start: context => this.#start(context), retryMs: config.retryMs });
     this.#supervisor.on('state', () => this.#publish());
-    if (!config.fleetChild) for (const record of this.#settings.linkedSessions ?? []) this.#link(record);
+    if (!config.fleetChild && settings.linkedSessions) {
+      settings.linkedSessions = settings.linkedSessions.filter(record => this.#link(record));
+    }
     this.#save();
   }
   #link(record) {
     if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isInteger(record.slot) || record.slot < 0 || record.slot > 15) throw new Error('Invalid saved device session');
     const stateDir = resolve(this.#config.stateDir, 'devices', record.id);
-    const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath: resolve(stateDir, 'settings.json'),
+    const settingsPath = resolve(stateDir, 'settings.json');
+    const saved = existsSync(settingsPath) ? readJson(settingsPath) : undefined;
+    // Release the fleet slot while retaining its identity, preferences and backups on disk.
+    if (saved?.adapters?.some(adapter => retiredBundledAdapter(adapter) && adapter.id === saved.selectedAdapterId)) return;
+    const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
-      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, { createSession: this.#createSession, discover: this.#discover });
+      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, { createSession: this.#createSession, discover: this.#discover }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
       const saved = this.#devices.find(device => device.id === child.#settings.selectedDeviceId &&

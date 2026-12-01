@@ -70,22 +70,6 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     id: 'mirabox', name: 'Mirabox N4 Pro', version: '0.1.0', license: 'MIT', platforms: ['win32'], architectures: ['x64'],
     entry: { command: 'HellgatoMiraboxRustWorker.exe', args: ['--dll', '${root}/vendor/transport.dll'], fakeArgs: ['--fake'] },
     files: inventory(adapterRoot), hostTarget: target });
-  const compatibility = [];
-  for (const model of ['n4', '293s']) {
-    const folder = resolve(destination, 'adapters', 'mirabox-' + model + '-beta'); mkdirSync(folder, { recursive: true });
-    cpSync(resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'), resolve(folder, 'HellgatoMiraboxRustWorker.exe'));
-    cpSync(resolve(adapterRoot, 'vendor'), resolve(folder, 'vendor'), { recursive: true });
-    const hostTarget = structuredClone(target), ts = model === '293s';
-    if (ts) {
-      Object.assign(hostTarget.geometry, { rows:3,columns:5,keyCount:15,keyWidth:72,keyHeight:72,encoderCount:0,touchWidth:0,touchHeight:0,productName:'Stream Deck MK.2' });
-      hostTarget.id = 'streamdeck-mk2-293s'; hostTarget.config.productId = 128;
-      hostTarget.displays[0].width = 532; hostTarget.displays[0].height = 262;
-    }
-    const manifest = 'adapters/mirabox-' + model + '-beta/adapter.json'; compatibility.push(manifest);
-    writeJson(resolve(destination, manifest), { schemaVersion:1,kind:'hellgato-frame-adapter',protocolVersion:1,
-      id:'mirabox-'+model+'-beta',name:ts?'293S / TS115 · 호환 베타':'N4 / TS10N4 · 호환 베타',version:'0.1.0',license:'MIT',platforms:['win32'],architectures:['x64'],
-      beta:true,hardwareVerified:false,entry:{command:'HellgatoMiraboxRustWorker.exe',args:['--compat-model',model,'--dll','${root}/vendor/transport.dll'],fakeArgs:['--compat-model',model,'--fake']},files:inventory(folder),hostTarget });
-  }
   const simulator = resolve(destination, 'adapters/simulator');
   cpSync(resolve(root, 'adapters/simulator/worker.mjs'), resolve(simulator, 'worker.mjs'));
   const simulatorTarget = structuredClone(target);
@@ -120,7 +104,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     cpSync(source, resolve(destination, 'native/startup', name));
   }
   writeJson(resolve(destination, 'runtime.json'), { schemaVersion: 1, node: 'node/node.exe', entry: 'runtime/frame-runtime.mjs',
-    adapters: ['adapters/mirabox/adapter.json', ...compatibility, 'adapters/simulator/adapter.json'], hostWorker: 'native/HellgatoHostWorker.exe', nativeUi: 'native/HellgatoNativeUiV2.dll',
+    adapters: ['adapters/mirabox/adapter.json', 'adapters/simulator/adapter.json'], hostWorker: 'native/HellgatoHostWorker.exe', nativeUi: 'native/HellgatoNativeUiV2.dll',
     startupProxy: 'native/startup/version.dll', startupPlan: 'native/startup/HellgatoStartup.plan',
     service: { apiPort: 5345, previewEnabled: false,
       host: { executable, executableSha256: startup.executableSha256 } } });

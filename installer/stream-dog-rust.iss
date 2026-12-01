@@ -43,6 +43,28 @@ Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "..\app\assets\icons\hellgato-app.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [InstallDelete]
+; Remove only the files shipped by the retired bundled adapters.
+#sub RemoveRetiredAdapterFiles
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\adapter.json"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\HellgatoMiraboxRustWorker.exe"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\MSVCP140.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\VCRUNTIME140.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\VCRUNTIME140_1.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-convert-l1-1-0.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-heap-l1-1-0.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-runtime-l1-1-0.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-stdio-l1-1-0.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-string-l1-1-0.dll"
+Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\transport.dll"
+Type: dirifempty; Name: "{app}\adapters\{#RetiredAdapter}\vendor"
+Type: dirifempty; Name: "{app}\adapters\{#RetiredAdapter}"
+#endsub
+#define RetiredAdapter "mirabox-n4-beta"
+#expr RemoveRetiredAdapterFiles
+#undef RetiredAdapter
+#define RetiredAdapter "mirabox-293s-beta"
+#expr RemoveRetiredAdapterFiles
+#undef RetiredAdapter
 Type: filesandordirs; Name: "{app}\_internal"; Check: LegacyCleanup
 Type: files; Name: "{app}\Hellgato.exe"; Check: LegacyCleanup
 Type: files; Name: "{app}\HellgatoWorker.exe"; Check: LegacyCleanup
