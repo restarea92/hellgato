@@ -46,12 +46,14 @@ function initialSettings(config) {
     childSerial: `HGMOCK${String(randomBytes(3).readUIntBE(0, 3) % 999999 + 1).padStart(6, '0')}`,
     macAddress: [2, ...randomBytes(5)] };
   return { schemaVersion: 1, adapters: [], selectedAdapterId: null, selectedDeviceId: null,
-    connectionDesired: false, keepConnected: true, virtualDeviceEnabled: false, virtualDeviceScale: 0.5, identity, brightness: 52, maxFps: 60 };
+    connectionDesired: false, keepConnected: true, virtualDeviceEnabled: false, virtualDeviceScale: 0.5,
+    fastInputEnabled: true, identity, brightness: 52, maxFps: 60 };
 }
 
 function validateSettings(value) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) || value.adapters.length > 64 ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
+      typeof value.fastInputEnabled !== 'boolean' ||
       ![0.25, 0.5, 0.75, 1, 1.25, 1.5].includes(value.virtualDeviceScale) ||
       !/^HGDOCK\d{6}$/.test(value.identity?.dockSerial) || !/^HGMOCK\d{6}$/.test(value.identity?.childSerial) ||
       !Array.isArray(value.identity.macAddress) || value.identity.macAddress.length !== 6 ||
@@ -67,6 +69,7 @@ export class FrameRuntimeManager {
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
+  #fastInputReport;
   #backups = { serial: null, entries: [], busy: false, error: null, lastPath: null };
   #backupTask;
   #frame = null;
@@ -77,6 +80,7 @@ export class FrameRuntimeManager {
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
     settings.virtualDeviceScale ??= 0.5;
+    settings.fastInputEnabled ??= true;
     if (!Object.hasOwn(settings, 'knobBrightness')) {
       settings.knobBrightness = null;
       validateSettings(settings);
@@ -110,9 +114,9 @@ export class FrameRuntimeManager {
       port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, { createSession: this.#createSession, discover: this.#discover });
     this.#children.set(record.id, child); return child;
   }
-  #save() {
-    this.#settings.adapters = this.#registry.records();
-    writeRuntimeJson(this.#config.settingsPath, this.#settings);
+  #save(settings = this.#settings) {
+    settings.adapters = this.#registry.records();
+    writeRuntimeJson(this.#config.settingsPath, settings);
   }
   #publish() {
     this.#preview?.update({ status: { ...(this.#sessionState ?? {}), manager: this.#supervisor.status(),
@@ -121,6 +125,8 @@ export class FrameRuntimeManager {
   getState() {
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
       adapters: structuredClone(this.#adapters), devices: structuredClone(this.#devices), settings: structuredClone(this.#settings),
+      fastInput: { status: this.#fastInputReport && performance.now() - this.#fastInputReport.at < 8000
+        ? this.#fastInputReport.status : 'unavailable' },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
       backups: structuredClone(this.#backups),
@@ -132,12 +138,16 @@ export class FrameRuntimeManager {
   }
   nativeState() {
     const session = this.#sessionState;
-    const available = session?.deviceConnected === true && session.knobBrightnessSupported === true && this.#supervisor.status().state === 'running';
+    const physical = session?.deviceConnected === true && this.#supervisor.status().state === 'running';
+    const available = physical && session.knobBrightnessSupported === true;
+    const vibration = physical && session.vibrationSupported === true;
     return { serial: this.#settings.identity.childSerial, model: session?.modelId ?? '',
       connected: session?.deviceConnected === true || this.#settings.keepConnected && session?.networkListening === true && this.#supervisor.status().state === 'running', hostConnected: session?.hostConnected === true,
       networkListening: session?.networkListening === true, connectionDesired: this.#supervisor.status().desired,
-      available, capabilities: { knobBrightness: available },
+      fastInputEnabled: !this.#closing && !this.#config.fake && !!this.#config.nativeUi && this.#settings.fastInputEnabled,
+      available, capabilities: { knobBrightness: available, vibration },
       knobBrightness: session?.knobBrightness ?? this.#settings.knobBrightness ?? this.#settings.brightness,
+      vibrationEnabled: vibration ? session.vibrationEnabled ?? null : null,
       followDisplayBrightness: session?.followDisplayBrightness ?? this.#settings.knobBrightness === null };
   }
   async #attachHost() {
@@ -150,6 +160,7 @@ export class FrameRuntimeManager {
     const identity = `${report.pid}:${report.created}:${report.executableSha256}`;
     if (identity === this.#hostIdentity) return;
     this.#hostWarnings = [];
+    this.#fastInputReport = undefined;
     if (report.tested === false) this.#hostWarnings.push({ code: 'HOST_BUILD_UNTESTED' });
     if (report.ready !== true) this.#hostWarnings.push({ code: 'HOST_LAYOUT_UNPREPARED' });
     try {
@@ -253,7 +264,21 @@ export class FrameRuntimeManager {
         return { started: true };
       }
       case 'native-control': {
+        if (params.action === 'fastInputStatus') {
+          if (this.#config.fake || !this.#config.nativeUi || !['inactive', 'active', 'unsupported', 'error'].includes(params.status)) {
+            throw new Error('Invalid native input status');
+          }
+          this.#fastInputReport = { status: params.status, at: performance.now() };
+          return { ok: true };
+        }
         const owner = [this, ...this.#children.values()].find(manager => manager.#settings.identity.childSerial === params.serial);
+        if (params.action === 'vibration') {
+          if (!owner || typeof params.value !== 'boolean' || params.persist !== undefined) throw new Error('Invalid native vibration control');
+          if (owner !== this) return owner.command(action, params);
+          if (!this.nativeState().capabilities.vibration) throw new Error('Vibration is unavailable for this device');
+          await this.#supervisor.control({ control: 'vibration', value: params.value });
+          return { ok: true, state: this.nativeState() };
+        }
         if (!owner || params.action !== 'knobBrightness' || !Number.isInteger(params.value) || params.value < 0 || params.value > 100 ||
             params.persist !== undefined && typeof params.persist !== 'boolean') throw new Error('Invalid native device control');
         if (owner !== this) return owner.command(action, params);
@@ -337,10 +362,12 @@ export class FrameRuntimeManager {
         this.#settings.connectionDesired = false; this.#save(); await this.#supervisor.disconnect(); break;
       case 'settings': {
         const next = { ...this.#settings };
-        for (const key of ['brightness', 'maxFps', 'keepConnected', 'virtualDeviceEnabled', 'virtualDeviceScale']) if (Object.hasOwn(params, key)) next[key] = params[key];
+        for (const key of ['brightness', 'maxFps', 'keepConnected', 'virtualDeviceEnabled', 'virtualDeviceScale', 'fastInputEnabled']) {
+          if (Object.hasOwn(params, key)) next[key] = params[key];
+        }
         validateSettings(next);
-        if (Object.keys(params).every(key => ['virtualDeviceScale', 'virtualDeviceEnabled'].includes(key))) {
-          this.#settings = next; this.#save(); break;
+        if (Object.keys(params).every(key => ['virtualDeviceScale', 'virtualDeviceEnabled', 'fastInputEnabled'].includes(key))) {
+          this.#save(next); this.#settings = next; break;
         }
         const reconnect = this.#settings.connectionDesired;
         if (next.keepConnected === this.#settings.keepConnected && await this.#supervisor.configure({ ...(Object.hasOwn(params, 'brightness') ? { brightness: next.brightness } : {}),

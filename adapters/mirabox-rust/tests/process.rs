@@ -97,6 +97,10 @@ fn beta_models_accept_only_their_whole_canvas_and_report_compatibility_output() 
             messages[0]["capabilities"]["usbOutput"],
             "compatibility-regions"
         );
+        assert_eq!(
+            messages[1]["result"]["capabilities"]["features"]["vibration"]["status"],
+            "unsupported"
+        );
         assert_eq!(messages[2]["result"]["status"], "applied");
         assert_eq!(messages[3]["result"]["status"], "closed");
     }

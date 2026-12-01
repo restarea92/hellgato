@@ -18,7 +18,7 @@ export class PersistentFrameAdapter extends EventEmitter {
     this.#metadata = metadata; return metadata;
   }
   async start() { return this.#launch(); }
-  #publish() { this.emit('physical', { connected: this.#online, error: this.#failure }); }
+  #publish(capabilities) { this.emit('physical', { connected: this.#online, error: this.#failure, capabilities }); }
   async #offline(error) {
     if (this.#closed) return;
     this.#online = false; this.#failure = error?.message ?? 'USB device unavailable'; this.#publish();
@@ -39,11 +39,11 @@ export class PersistentFrameAdapter extends EventEmitter {
       const devices = Array.isArray(result) ? result : result.devices;
       const device = devices.find(item => item.id === this.#device.id) ?? (this.#device.virtual && devices.length === 1 ? devices[0] : null);
       if (!device) throw new Error('Waiting for the selected USB device');
-      await this.#worker.request('open', { ...this.#open, deviceId: device.id });
+      const opened = await this.#worker.request('open', { ...this.#open, deviceId: device.id });
       for (const params of this.#controls.values()) await this.#worker.request('control', params);
       if (this.#frame) await this.#worker.request('frame', this.#frame);
       if (this.#closed) { await this.#worker.close(); return; }
-      this.#online = true; this.#failure = null; this.#publish();
+      this.#online = true; this.#failure = null; this.#publish(opened.capabilities);
     })().catch(error => this.#offline(error)).finally(() => { this.#connecting = null; this.#schedule(); });
     await this.#connecting;
   }
@@ -59,11 +59,15 @@ export class PersistentFrameAdapter extends EventEmitter {
       this.#open = params; this.#device = params.virtualDevice;
       try {
         const result = await this.#worker.request(method, params);
-        this.#online = true; this.#failure = null; this.#publish(); return result;
+        this.#online = true; this.#failure = null; this.#publish(result.capabilities); return result;
       } catch (error) {
         await this.#offline(error);
         return { layout: this.#metadata.layout, warnings: [] };
       }
+    }
+    if (method === 'control' && params.control === 'vibration') {
+      if (!this.#online) throw new Error('Vibration requires a physical USB connection');
+      return this.#worker.request(method, params);
     }
     if (method === 'frame') this.#frame = structuredClone(params);
     if (method === 'control') this.#controls.set(params.control, structuredClone(params));

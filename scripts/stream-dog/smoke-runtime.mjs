@@ -43,13 +43,18 @@ try {
   const metadata = await require('sharp')(jpeg).metadata();
   assert.deepEqual([metadata.width, metadata.height], [connected.display.width, connected.display.height]);
   const knobControls = devices[0].capabilities?.features?.knobBrightness?.status === 'native';
+  const nativeControl = async (payload, status = 200) => {
+    const response = await fetch(runtime.descriptor.endpoint + '/control', { method: 'POST',
+      headers: { Authorization: `Bearer ${runtime.descriptor.token}` },
+      body: JSON.stringify({ serial: initial.childSerial, ...payload }) });
+    const result = await response.json(); assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  };
   if (knobControls) {
     const headers = { Authorization: `Bearer ${runtime.descriptor.token}` };
     assert.equal((await (await fetch(runtime.descriptor.endpoint + '/state', { headers })).json()).available, true);
     const knob = async (value, persist) => {
-      const response = await fetch(runtime.descriptor.endpoint + '/control', { method: 'POST', headers,
-        body: JSON.stringify({ serial: initial.childSerial, action: 'knobBrightness', value, persist }) });
-      const result = await response.json(); assert.equal(response.status, 200, JSON.stringify(result));
+      const result = await nativeControl({ action: 'knobBrightness', value, persist });
       assert.equal(result.ok, true); assert.equal(result.state.knobBrightness, value);
     };
     await knob(29, false);
@@ -57,10 +62,24 @@ try {
     await knob(61, true);
     assert.equal(runtime.manager.getState().settings.knobBrightness, 61);
   }
+  if (adapterId === 'mirabox') {
+    assert.equal(runtime.manager.nativeState().capabilities.vibration, true);
+    assert.equal(runtime.manager.nativeState().vibrationEnabled, null);
+    for (const value of [false, true]) {
+      const result = await nativeControl({ action: 'vibration', value });
+      assert.equal(result.ok, true); assert.equal(result.state.vibrationEnabled, value);
+    }
+    assert.equal(Object.hasOwn(runtime.manager.getState().settings, 'vibrationEnabled'), false);
+  } else {
+    await nativeControl({ action: 'vibration', value: true }, 400);
+  }
   const oldPid = connected.adapterPid, oldAttempt = connected.runtime.attempt;
   process.kill(oldPid);
-  const recovered = await waitFor(runtime, state => state.runtime.state === 'running' && state.runtime.attempt > oldAttempt && state.adapterPid !== oldPid && state.screensaverRestores >= 1);
+  const recovered = await waitFor(runtime, state => state.runtime.state === 'running' &&
+    state.deviceConnected && state.adapterPid > 0 && state.adapterPid !== oldPid && state.screensaverRestores >= 1);
+  assert.equal(recovered.runtime.attempt, oldAttempt);
   assert.ok(recovered.adapterPid > 0);
+  assert.equal(runtime.manager.nativeState().vibrationEnabled, null);
   if (knobControls) assert.equal(runtime.manager.nativeState().knobBrightness, 61);
   await command('settings', { brightness: 65, maxFps: 30 });
   const configured = await waitFor(runtime, state => state.runtime.state === 'running' && state.settings.brightness === 65 && state.maxFps === 30);

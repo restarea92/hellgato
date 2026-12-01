@@ -76,7 +76,7 @@ pub(crate) fn status(value: &Value) -> (&'static str, Color32) {
     } else if value["settings"]["keepConnected"] == false && value["runtime"]["state"] == "waiting" {
         ("연결 안 됨", MUTED)
     } else if value["runtime"]["desired"] == true {
-        ("연결 대기", Color32::from_rgb(0xdf, 0xc0, 0x8e))
+        ("연결 대기", WARNING)
     } else {
         ("연결 안 됨", MUTED)
     }
@@ -557,9 +557,62 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
                             ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
                             if scale!=previous{actions.push(Action::Api("settings",json!({"virtualDeviceScale":scale})));}
-                        });ui.add_space(14.0);card(ui,"스트림",|ui|{
-                            ui.label(selected.map(|device|string(device,"displayName")).unwrap_or("기기를 선택하세요."));ui.horizontal(|ui|{ui.label("최대 프레임 속도");let response=ui.add(egui::Slider::new(&mut self.max_fps,1..=60).suffix(" fps"));self.hitboxes.insert("fps".into(),response.rect);});
-                            ui.weak("화면이 바뀔 때만 전송합니다.");if self.button(ui,"save","저장·적용",available && !session.is_null()){actions.push(Action::Api("device-settings",json!({"adapterId":device["adapterId"],"deviceId":device["id"],"maxFps":self.max_fps})));}
+                        });
+                        ui.add_space(14.0);
+                        card(ui, "성능", |ui| {
+                            let fast_input_status = string(&value["fastInput"], "status");
+                            let mut fast_input_enabled = value["settings"]["fastInputEnabled"]
+                                .as_bool()
+                                .unwrap_or(!fast_input_status.is_empty());
+                            let can_toggle = fast_input_enabled
+                                || matches!(fast_input_status, "active" | "inactive" | "error");
+                            let response = ui.add_enabled(
+                                available && can_toggle,
+                                egui::Checkbox::new(&mut fast_input_enabled, "저지연 모드 (5ms)"),
+                            );
+                            self.hitboxes.insert("fast-input-enabled".into(), response.rect);
+                            if response.changed() {
+                                actions.push(Action::Api(
+                                    "settings",
+                                    json!({"fastInputEnabled": fast_input_enabled}),
+                                ));
+                            }
+                            let status = match (fast_input_status, fast_input_enabled) {
+                                ("active", false) => Some(("기본 입력 간격으로 복원 중", MUTED)),
+                                ("inactive", true) => Some(("5ms 적용 중", MUTED)),
+                                ("unsupported", _) => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
+                                ("error", _) => Some(("Stream Deck 입력 설정을 변경하지 못했습니다.", ERROR)),
+                                ("unavailable", true) => Some(("Stream Deck 연결 대기 중", MUTED)),
+                                _ => None,
+                            };
+                            if let Some((message, color)) = status {
+                                ui.colored_label(color, message);
+                            }
+                            if fast_input_enabled {
+                                ui.label(
+                                    RichText::new(concat!(
+                                        "저지연 모드는 기존 정품 엘가토 스트림덱보다 즉각적인 사용자 경험을 제공하지만, ",
+                                        "아직 많은 환경에서 테스트되지 않았습니다. 문제가 발생할 경우 저지연 모드를 해제해주세요."
+                                    ))
+                                    .small()
+                                    .color(WARNING),
+                                );
+                            }
+                            ui.add_space(8.0);
+                            ui.label(selected.map(|device| string(device, "displayName")).unwrap_or("기기를 선택하세요."));
+                            ui.horizontal(|ui| {
+                                ui.label("스트림 최대 FPS");
+                                let response = ui.add(egui::Slider::new(&mut self.max_fps, 1..=60).suffix(" fps"));
+                                self.hitboxes.insert("fps".into(), response.rect);
+                            });
+                            ui.weak("화면이 바뀔 때만 전송합니다.");
+                            if self.button(ui, "save", "저장·적용", available && !session.is_null()) {
+                                actions.push(Action::Api("device-settings", json!({
+                                    "adapterId": device["adapterId"],
+                                    "deviceId": device["id"],
+                                    "maxFps": self.max_fps
+                                })));
+                            }
                         });ui.add_space(14.0);card(ui,"Stream Deck",|ui|{ui.label("밝기·버튼 동작은 Stream Deck에서 설정합니다.");if self.button(ui,"prepare","Stream Deck 준비",available && value["fake"]!=true){actions.push(Action::PrepareHost);}});
                     }
                     Page::Device=>{
@@ -576,7 +629,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                 if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){actions.push(Action::VirtualDevice(json!({"adapterId":device["adapterId"],"deviceId":device["id"],"displayName":device["displayName"]})));}
                                 if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak("USB 기기 대기 중 · 가상 기기 연결 유지");}
                                 if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak("USB 재연결 시 자동으로 연결합니다.");}
-                                for warning in session["warnings"].as_array().into_iter().flatten(){if let Some(message)=compatibility_warning(string(warning,"code")){ui.colored_label(Color32::from_rgb(0xdf,0xc0,0x8e),message);}}
+                                for warning in session["warnings"].as_array().into_iter().flatten(){if let Some(message)=compatibility_warning(string(warning,"code")){ui.colored_label(WARNING,message);}}
                             });ui.add_space(14.0);card(ui,"스트림",|ui|{
                                 let resolution=match(session["display"]["width"].as_u64(),session["display"]["height"].as_u64()){(Some(w),Some(h))=>format!("{w} × {h}"),_=>"연결 대기".into()};
                                 metric(ui,"화면",&resolution);metric(ui,"전송",&format!("{fps:.1} fps  /  최대 {} fps",session["settings"]["maxFps"].as_u64().unwrap_or(60)));

@@ -3,8 +3,6 @@
 #include <windows.h>
 
 #include <QApplication>
-#include <QCryptographicHash>
-#include <QFile>
 #include <QJsonObject>
 #include <QMetaMethod>
 #include <QPointer>
@@ -14,8 +12,9 @@
 #include <cstring>
 #include <functional>
 
-// This private singleton layout is verified only for the exact host image below.
-// Other host builds keep their ordinary pairing behavior.
+#include "stream_deck_build.h"
+
+// The private singleton layout depends on the verified Stream Deck build.
 class LocalDockReconnect : public QObject {
 public:
     using Resolver = std::function<QObject *()>;
@@ -60,14 +59,7 @@ private:
     }
 
     QObject *nativeManager() {
-        if (!hostChecked_) {
-            hostChecked_ = true;
-            QFile host(QCoreApplication::applicationFilePath());
-            hostSupported_ = QByteArray(qVersion()) == "6.11.1" && host.open(QIODevice::ReadOnly) &&
-                QCryptographicHash::hash(host.readAll(), QCryptographicHash::Sha256).toHex() ==
-                    "2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3";
-        }
-        if (!hostSupported_) return nullptr;
+        if (QByteArray(qVersion()) != "6.11.1" || !isVerifiedStreamDeckBuild()) return nullptr;
         const auto base = reinterpret_cast<quintptr>(GetModuleHandleW(nullptr));
         auto *manager = reinterpret_cast<QObject *>(base + 0x1a1a1e0);
         MEMORY_BASIC_INFORMATION region{};
@@ -82,7 +74,7 @@ private:
     }
 
     Resolver resolver_;
-    bool eligible_ = false, pending_ = false, supported_ = false, hostChecked_ = false, hostSupported_ = false;
+    bool eligible_ = false, pending_ = false, supported_ = false;
     int attempts_ = 0;
     quint64 epoch_ = 0;
     qint64 nextAttempt_ = 0, retryDelay_ = 1000;

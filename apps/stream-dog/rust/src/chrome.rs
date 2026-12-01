@@ -8,6 +8,7 @@ pub const FIELD: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const MUTED: Color32 = Color32::from_rgb(0xb0, 0xb0, 0xb0);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x99, 0xd0, 0xaa);
+pub const WARNING: Color32 = Color32::from_rgb(0xdf, 0xc0, 0x8e);
 pub const ERROR: Color32 = Color32::from_rgb(0xf1, 0xaa, 0xa4);
 pub const TITLE_HEIGHT: f32 = 34.0;
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;

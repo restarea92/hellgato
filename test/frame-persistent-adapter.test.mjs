@@ -14,7 +14,7 @@ test('offline device descriptors obey the public SDK schema with or without touc
   }
 });
 
-test('USB absence and worker loss retain the virtual session and replay only its latest complete frame', async t => {
+test('USB reconnect restores the latest frame and volatile controls without replaying device-stored controls', async t => {
   let present = false;
   const workers = [], writes = [];
   class Usb extends EventEmitter {
@@ -33,6 +33,7 @@ test('USB absence and worker loss retain the virtual session and replay only its
   await adapter.start();
   await adapter.request('open', { deviceId: 'usb-1', sessionId: 'same-identity', generation: 4, virtualDevice: { id: 'usb-1' } });
   await adapter.request('control', { control: 'brightness', value: 72 });
+  await assert.rejects(adapter.request('control', { control: 'vibration', value: true }), /physical USB connection/);
   await adapter.request('frame', { jpeg: 'obsolete' });
   await adapter.request('frame', { jpeg: 'latest' });
   assert.equal(adapter.status().physicalConnected, false);
@@ -42,9 +43,14 @@ test('USB absence and worker loss retain the virtual session and replay only its
   assert.equal(writes.filter(([method]) => method === 'frame').length, 1);
   assert.equal(writes.find(([method]) => method === 'frame')[1].jpeg, 'latest');
   assert.equal(writes.find(([method]) => method === 'control')[1].value, 72);
+  await adapter.request('control', { control: 'vibration', value: false });
   present = false; workers.at(-1).emit('failure', new Error('USB removed'));
   assert.equal(adapter.status().physicalConnected, false);
   assert.equal(failed, false);
+  present = true;
+  await until(() => adapter.status().physicalConnected);
+  assert.deepEqual(writes.filter(([method, params]) => method === 'control' && params.control === 'vibration'),
+    [['control', { control: 'vibration', value: false }]]);
   await adapter.close();
   assert.ok(workers.every(worker => worker.closed));
 });

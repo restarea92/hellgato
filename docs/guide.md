@@ -28,6 +28,8 @@ Each device retains its own virtual identity, session and canvas. The core compo
 
 **Use virtual device** is off by default and independently enables the floating controller. Turn it off to close its windows and release their frame polling, decoded images and textures; physical output and connection retention are unaffected. When enabled, **Show / hide** controls visibility without changing the connection. Open it from the selected device or its adapter card, including when no USB device is present.
 
+In **Settings → Performance**, **Low-latency mode (5 ms)** is on by default and applies to the Stream Deck application on the verified 7.6.0.23012 build. Turn it off to restore the host's original input interval. The FPS limit applies to the selected device.
+
 The native virtual controller displays the composed canvas using the adapter's coordinates. Click keys and dial centers, use dial minus/plus triangles, or drag a dial along its fixed eight-direction grid. Touch regions support tap, hold and swipe. Drag empty body areas to move the window without changing the active application. Idle opacity applies to the whole window and stays fully visible during a held gesture. Settings controls its DPI-aware size in 25% steps, with 50% as the default.
 
 ## Device backups
@@ -56,7 +58,7 @@ An `.hga` is a ZIP package containing an adapter executable, dependencies and a 
 
 - The tested host is **Stream Deck 7.6.0.23012 / Qt 6.11.1**. Other host builds and device firmware are allowed with warnings. Optional native UI attachment can fail without stopping the base core. Private automatic rescan only runs on verified host structures.
 - Startup support changes Stream Deck process memory on launch, including when USB is unplugged. It leaves `StreamDeck.exe` unchanged on disk. A genuine **Stream Deck + cannot be used simultaneously** with this shared layout patch.
-- N4 Pro supports independent knob brightness. RGB colors/effects, vibration, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
+- N4 Pro supports independent knob brightness. Firmware 02.006 or newer supports device-stored vibration through the **On** and **Off** buttons beneath the knob brightness slider. The SDK provides a setter, so the current device value starts unknown after reconnect. RGB colors/effects, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
 - N4 touch uses four known region centers; 293S release events are synthesized. Its side display regions are not separate actions. Both compatibility adapters still need physical verification; their output is not guaranteed to reach 60 fps.
 - Independent sessions and recovery passed simulation. Multiple physical devices, simultaneous host recognition and reconnect after initial manual pairing remain unverified. Mirabox currently allows one connected device per model family.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.
