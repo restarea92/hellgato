@@ -348,7 +348,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       snapshot: () => renderer.request('render'),
       submit: async frame => {
         const started = performance.now();
-        const submitted = await adapter.request('frame', { jpeg: Buffer.from(frame.wireJpeg).toString('base64'), width: frame.width, height: frame.height, generation });
+        const submitted = await adapter.request('frame', { jpeg: Buffer.from(frame.wireJpeg).toString('base64'),
+          width: frame.wireWidth, height: frame.wireHeight, generation });
         measure('adapterRoundTrip', performance.now() - started);
         measure('render', frame.renderMs);
         if (frame.sourceReceivedAt !== null) measure('imageUpdateToSubmitted', performance.now() - frame.sourceReceivedAt);
