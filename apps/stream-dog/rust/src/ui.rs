@@ -1,6 +1,7 @@
 use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
+    update::Updater,
 };
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 use serde_json::{json, Value};
@@ -16,6 +17,7 @@ pub enum Action {
     Register,
     PrepareHost,
     SetAutostart(bool),
+    CheckUpdates,
     BackupElsewhere(Value),
     Close,
     Quit,
@@ -49,6 +51,7 @@ pub struct View {
 pub struct StreamDog {
     backend: Backend,
     view: View,
+    updater: Updater,
     closing: bool,
     tray: Option<crate::tray::Tray>,
     virtuals:
@@ -113,6 +116,7 @@ impl StreamDog {
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         Self {
+            updater: Updater::new(bundle.clone(), state.join("updates")),
             backend: Backend::start(bundle, state, fake, cc.egui_ctx.clone()),
             view: View::new(&cc.egui_ctx),
             closing: false,
@@ -283,20 +287,26 @@ impl View {
                     let response = ui
                         .menu_button("파일", |ui| {
                             menu_style(ui);
-                            if menu_item(ui, "어댑터 추가…", "", available) {
+                            if menu_item(ui, "어댑터 추가…", "", available).clicked() {
                                 actions.push(Action::Register);
                                 ui.close();
                             }
-                            if menu_item(ui, "기기 백업…", "", available && !session.is_null()) {
+                            if menu_item(ui, "기기 백업…", "", available && !session.is_null()).clicked() {
                                 self.page = Page::Backups;
                                 ui.close();
                             }
                             menu_separator(ui);
-                            if menu_item(ui, "설정…", "", true) {
+                            if menu_item(ui, "설정…", "", true).clicked() {
                                 self.page = Page::Settings;
                                 ui.close();
                             }
-                            if menu_item(ui, "프로그램 종료", "", true) {
+                            let update = menu_item(ui, "업데이트 확인…", "", !closing);
+                            self.hitboxes.insert("menu:check-updates".into(), update.rect);
+                            if update.clicked() {
+                                actions.push(Action::CheckUpdates);
+                                ui.close();
+                            }
+                            if menu_item(ui, "프로그램 종료", "", true).clicked() {
                                 actions.push(Action::Quit);
                                 ui.close();
                             }
@@ -305,11 +315,11 @@ impl View {
                     self.hitboxes.insert("menu:file".into(), response.rect);
                     let view = ui.menu_button("보기", |ui| {
                         menu_style(ui);
-                        if menu_item(ui, "기기 관리", "", true) {
+                        if menu_item(ui, "기기 관리", "", true).clicked() {
                             self.page = Page::Device;
                             ui.close();
                         }
-                        if menu_item(ui, "어댑터 관리", "", true) {
+                        if menu_item(ui, "어댑터 관리", "", true).clicked() {
                             self.page = Page::Adapters;
                             ui.close();
                         }
@@ -317,7 +327,7 @@ impl View {
                     self.hitboxes.insert("menu:view".into(), view.response.rect);
                     let help = ui.menu_button("도움말", |ui| {
                         menu_style(ui);
-                        if menu_item(ui, "Stream Dog 정보", "", true) {
+                        if menu_item(ui, "Stream Dog 정보", "", true).clicked() {
                             self.about = true;
                             ui.close();
                         }
@@ -666,7 +676,7 @@ fn menu_separator(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 8.0), egui::Sense::hover());
     ui.painter().hline(rect.x_range().shrink(4.0), rect.center().y, egui::Stroke::new(1.0, DIVIDER));
 }
-fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 22.0), egui::Sense::hover());
     let response = ui.interact(
         rect,
@@ -699,7 +709,7 @@ fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> b
         egui::FontId::proportional(11.0),
         color,
     );
-    response.clicked()
+    response
 }
 fn separator(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(2.0, 20.0), egui::Sense::hover());
@@ -896,6 +906,7 @@ impl eframe::App for StreamDog {
                 }
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
                 Action::SetAutostart(enabled) => self.backend.send(Command::SetAutostart(enabled)),
+                Action::CheckUpdates => self.updater.check(ui.ctx()),
                 Action::Register => {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Hellgato Adapter", &["hga"])
@@ -918,6 +929,9 @@ impl eframe::App for StreamDog {
                 Action::DismissPackage => self.backend.send(Command::DismissPackage),
                 Action::DismissError => self.backend.send(Command::DismissError),
             }
+        }
+        if !self.closing {
+            self.updater.show(ui.ctx());
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }

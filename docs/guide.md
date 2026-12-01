@@ -12,7 +12,7 @@ The Windows x64 **0.3.1 release** bundles a Rust management app, Node core and i
 
 Use **Prepare Stream Deck** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
 
-Automatic updating is not enabled. Install a later release over the existing installation. A real installed 0.2.1 upgrade and unelevated restart have been verified; a complete uninstall cycle has not. Older releases remain available for rollback.
+Choose **File → Check for updates** to check the latest stable release. If an update is available, confirm installation to download the verified installer and open setup. Older releases remain available for rollback.
 
 ## Everyday use
 
