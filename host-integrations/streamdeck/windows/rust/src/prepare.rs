@@ -20,6 +20,29 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| HostError::new("HOST_PREPARE_FILE", error.to_string()))
 }
 
+fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| HostError::new("HOST_OWNERSHIP", "Invalid startup ownership manifest"))?;
+    let files = value["files"]
+        .as_object()
+        .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
+    if value["owner"] != OWNER
+        || files.len() != 2
+        || !files.contains_key(DLL)
+        || !files.contains_key(PLAN)
+        || !files.values().all(|hash| {
+            hash.as_str()
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    {
+        return Err(HostError::new(
+            "HOST_OWNERSHIP",
+            "Unknown startup file owner",
+        ));
+    }
+    Ok(value)
+}
+
 pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
     let path = folder.join(MANIFEST);
     if !path.exists() {
@@ -31,22 +54,9 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
         }
         return Ok(None);
     }
-    let value: Value = serde_json::from_slice(&read(&path)?)
-        .map_err(|_| HostError::new("HOST_OWNERSHIP", "Invalid startup ownership manifest"))?;
-    let files = value["files"]
-        .as_object()
-        .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
-    if value["owner"] != OWNER
-        || files.len() != 2
-        || !files.contains_key(DLL)
-        || !files.contains_key(PLAN)
-    {
-        return Err(HostError::new(
-            "HOST_OWNERSHIP",
-            "Unknown startup file owner",
-        ));
-    }
-    for (name, expected) in files {
+    let value = parse_owned_manifest(&read(&path)?)?;
+    for name in [DLL, PLAN] {
+        let expected = &value["files"][name];
         if expected.as_str() != Some(file_digest(&folder.join(name))?.as_str()) {
             return Err(HostError::new(
                 "HOST_OWNERSHIP",
@@ -176,6 +186,14 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
     })
 }
 
+fn regular_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(HostError::new("HOST_REMOVE", error.to_string())),
+    }
+}
+
 pub fn remove(executable: &Path) -> Result<Value> {
     if !executable.is_absolute() {
         return Err(HostError::new(
@@ -186,10 +204,14 @@ pub fn remove(executable: &Path) -> Result<Value> {
     let folder = executable
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
-    if !folder.join(MANIFEST).exists() {
+    let manifest = folder.join(MANIFEST);
+    if !regular_file(&manifest)? {
         return Ok(json!({"removed":false}));
     }
-    validate_owned(folder)?;
+    let contents = read(&manifest)?;
+    let Ok(record) = parse_owned_manifest(&contents) else {
+        return Ok(json!({"removed":false}));
+    };
     #[cfg(windows)]
     if !crate::windows::matching_processes(executable)?.is_empty() {
         return Err(HostError::new(
@@ -197,8 +219,17 @@ pub fn remove(executable: &Path) -> Result<Value> {
             "Close Stream Deck yourself before removing startup support",
         ));
     }
-    for name in [DLL, PLAN, MANIFEST] {
-        fs::remove_file(folder.join(name))
+    for name in [DLL, PLAN] {
+        let path = folder.join(name);
+        if regular_file(&path)? && record["files"][name].as_str() == Some(&file_digest(&path)?) {
+            fs::remove_file(&path)
+                .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
+        }
+    }
+    // Retain the ownership record until every matching file was removed; a retry
+    // can safely skip files already removed on an earlier attempt.
+    if regular_file(&manifest)? && read(&manifest)? == contents {
+        fs::remove_file(&manifest)
             .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
     }
     Ok(json!({"removed":true}))
