@@ -18,11 +18,7 @@ Connection retention is on by default. The optional native virtual controller sh
 
 ## Compatibility
 
-| Device | Status |
-| --- | --- |
-| Mirabox N4 Pro E | Display, controls, screensaver and knob brightness verified on hardware |
-| N4 / TS10N4 | Included beta adapter; simulation only |
-| 293S / TS115 | Included beta adapter; simulation only |
+Windows setup includes the Mirabox N4 Pro adapter. Display output, controls, screensaver restoration and knob brightness have been verified on the **N4 Pro E**.
 
 Tested with Stream Deck **7.6.0.23012** and N4 Pro E firmware **V4.N4 Pro E.02.010**. Untested versions show compatibility warnings. Multiple physical devices remain unverified. Simultaneous use with a genuine Stream Deck +, physical dial holds and standby-image upload are unsupported.
 
@@ -30,7 +26,7 @@ The unsigned installer adds owned startup support that adjusts Stream Deck proce
 
 ## How it works
 
-An independent Rust adapter translates device input for the Node core and Stream Deck. The core composes key images, one continuous touch strip and screensavers into a retained device canvas. N4 Pro receives complete USB frames; compatibility adapters split that canvas internally. The Rust GUI manages devices, adapters, backups and the tray, and generates its floating virtual controllers from adapter coordinates and capabilities.
+An independent Rust adapter translates device input for the Node core and Stream Deck. The core composes key images, one continuous touch strip and screensavers into a retained device canvas. The N4 Pro adapter sends the complete canvas to the device over USB. The Rust GUI manages devices, adapters, backups and the tray, and generates its floating virtual controllers from adapter coordinates and capabilities.
 
 - [Runtime boundaries](docs/architecture/0002-full-frame-runtime.md)
 - [Build and QA](apps/stream-dog/rust/README.md) · [Create an .hga adapter](docs/adapters/frame-adapter-guide.md)

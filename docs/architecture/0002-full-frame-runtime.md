@@ -16,7 +16,7 @@ Input travels **device → adapter → core/SDK → Stream Deck**. Stream Deck r
 
 Output travels **Stream Deck → virtual-device bridge (receive) → separate compositor (combine) → complete frame → adapter → USB device**. The virtual device is the network identity/communication endpoint; it receives display updates but does not compose them. The canvas is in memory; it is not a Windows virtual monitor driver. Stream Dog manages it without a production preview.
 
-Each device has one transfer in flight and only the newest pending state. Idle screens submit no frames; active output is capped at 60 fps. USB submission timing does not measure plugin execution or LCD scanout. N4 Pro receives the entire canvas over USB. N4/293S compatibility adapters split that same canvas into volatile model-specific regions internally, without persistent background writes.
+Each device has one transfer in flight and only the newest pending state. Idle screens submit no frames; active output is capped at 60 fps. USB submission timing does not measure plugin execution or LCD scanout. The bundled N4 Pro adapter sends the entire canvas over USB.
 
 ## Extension and lifecycle
 
