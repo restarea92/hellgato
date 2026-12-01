@@ -253,6 +253,22 @@ mod tests {
         draw(context, view, state, vec![event(false)])
     }
     #[test]
+    fn update_check_is_available_from_the_file_menu_with_no_device_connected() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let state = fixture(false);
+        for _ in 0..3 {
+            assert!(draw(&context, &mut view, &state, vec![]).is_empty());
+        }
+        assert!(click(&context, &mut view, &state, "menu:file").is_empty());
+        draw(&context, &mut view, &state, vec![]);
+        assert_eq!(
+            click(&context, &mut view, &state, "menu:check-updates"),
+            vec![Action::CheckUpdates]
+        );
+    }
+    #[test]
     fn virtual_use_is_independent_of_visibility_and_offline_retention() {
         let context = egui::Context::default();
         chrome::configure(&context);
