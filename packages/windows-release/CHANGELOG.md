@@ -1,5 +1,17 @@
 # @hellgato/windows-release
 
+## 0.4.0
+
+### Minor Changes
+
+- b6bb11c: Add an optional 5 ms low-latency mode on the supported Stream Deck build and device-stored vibration controls for supported MiraBox N4 Pro firmware.
+- 4461e18: Check for stable Stream Dog updates from the File menu and confirm installation.
+
+### Patch Changes
+
+- 03bd702: Back up device profiles while Stream Deck is running and report skipped plugin links with missing targets. Manage the existing Windows sign-in option from Settings, and refine the window frame and title bar menus.
+- edf5e6e: Bundle Wanted Sans Regular for Korean and Latin text in Stream Dog.
+
 ## 0.3.1
 
 ### Patch Changes
