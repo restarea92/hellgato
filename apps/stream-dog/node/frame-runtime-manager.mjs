@@ -47,7 +47,7 @@ function initialSettings(config) {
     macAddress: [2, ...randomBytes(5)] };
   return { schemaVersion: 1, adapters: [], selectedAdapterId: null, selectedDeviceId: null,
     connectionDesired: false, keepConnected: true, virtualDeviceEnabled: false, virtualDeviceScale: 0.5,
-    fastInputEnabled: true, identity, brightness: 52, maxFps: 60 };
+    fastInputEnabled: true, identity, brightness: 52, vibrationByDevice: {}, maxFps: 60 };
 }
 
 function validateSettings(value) {
@@ -60,6 +60,8 @@ function validateSettings(value) {
       !value.identity.macAddress.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255) ||
       !Number.isInteger(value.brightness) || value.brightness < 0 || value.brightness > 100 ||
       value.knobBrightness !== null && (!Number.isInteger(value.knobBrightness) || value.knobBrightness < 0 || value.knobBrightness > 100) ||
+      !value.vibrationByDevice || typeof value.vibrationByDevice !== 'object' || Array.isArray(value.vibrationByDevice) ||
+      Object.values(value.vibrationByDevice).some(enabled => typeof enabled !== 'boolean') ||
       !Number.isInteger(value.maxFps) || value.maxFps < 1 || value.maxFps > 120) throw new Error('Invalid saved runtime settings; identity was not regenerated');
   return value;
 }
@@ -81,6 +83,7 @@ export class FrameRuntimeManager {
     settings.virtualDeviceEnabled ??= false;
     settings.virtualDeviceScale ??= 0.5;
     settings.fastInputEnabled ??= true;
+    settings.vibrationByDevice ??= {};
     if (!Object.hasOwn(settings, 'knobBrightness')) {
       settings.knobBrightness = null;
       validateSettings(settings);
@@ -185,6 +188,7 @@ export class FrameRuntimeManager {
       logPath: resolve(this.#config.stateDir, 'frame-events.jsonl'), resultPath: resolve(this.#config.stateDir, 'last-session.json') };
     const start = this.#createSession ?? (await import('./frame-session.mjs')).startFullFrameSession;
     return start(sessionConfig, { fake: this.#config.fake === true, sharedPreview: this.#preview, signal,
+      getVibrationSetting: deviceId => this.#settings.vibrationByDevice[JSON.stringify([adapter.id, deviceId])] ?? null,
       onFrame: frame => { this.#frame = { ...frame, sequence: ++this.#frameSequence }; }, onState: state => { this.#sessionState = state; } });
   }
   async #discoverAdapter(id) {
@@ -275,8 +279,12 @@ export class FrameRuntimeManager {
         if (params.action === 'vibration') {
           if (!owner || typeof params.value !== 'boolean' || params.persist !== undefined) throw new Error('Invalid native vibration control');
           if (owner !== this) return owner.command(action, params);
-          if (!this.nativeState().capabilities.vibration) throw new Error('Vibration is unavailable for this device');
+          const deviceId = this.#sessionState?.physicalDeviceId;
+          if (!deviceId || !this.nativeState().capabilities.vibration) throw new Error('Vibration is unavailable for this device');
+          const key = JSON.stringify([this.#settings.selectedAdapterId, deviceId]);
           await this.#supervisor.control({ control: 'vibration', value: params.value });
+          const next = { ...this.#settings, vibrationByDevice: { ...this.#settings.vibrationByDevice, [key]: params.value } };
+          this.#save(next); this.#settings = next;
           return { ok: true, state: this.nativeState() };
         }
         if (!owner || params.action !== 'knobBrightness' || !Number.isInteger(params.value) || params.value < 0 || params.value > 100 ||

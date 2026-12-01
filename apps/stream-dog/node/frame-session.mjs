@@ -66,7 +66,8 @@ class RenderWorker {
 }
 
 async function runFrameSession(config, { fake = false, sharedPreview: preview,
-  onState = () => {}, onFrame = () => {}, onReady = () => {}, fakeDemo = fake, signal: abortSignal } = {}) {
+  onState = () => {}, onFrame = () => {}, onReady = () => {}, getVibrationSetting = () => null,
+  fakeDemo = fake, signal: abortSignal } = {}) {
   if (!isAbsolute(config.adapter?.command) || !config.target) {
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
@@ -78,7 +79,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     errors: [], warnings: [], fullFrameOnly: true, maxFps: config.maxFps ?? 60,
     brightness: config.brightness ?? 52, knobBrightness: config.knobBrightness ?? config.brightness ?? 52,
     followDisplayBrightness: config.knobBrightness == null, knobBrightnessSupported: false,
-    vibrationSupported: false, vibrationEnabled: null,
+    vibrationSupported: false, vibrationEnabled: null, physicalDeviceId: null,
     everHostConnected: false, hostConnections: 0, touchRegions: {}, lastSubmitMs: null, timings: {} };
   const measure = (name, ms) => {
     const value = state.timings[name] ??= { count: 0, meanMs: 0, maxMs: 0, lastMs: 0 };
@@ -112,10 +113,12 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   adapter.on('physical', value => {
     physicalGeneration++;
     state.deviceConnected = value.connected; state.usbError = value.error;
+    state.physicalDeviceId = value.deviceId;
     state.adapterPid = value.connected ? adapter.status().pid : null;
     state.vibrationSupported = value.connected && value.capabilities?.features?.vibration?.status === 'native';
     state.vibrationEnabled = null;
     publish();
+    void restoreVibration();
   });
   const fail = error => {
     if (state.stopping) return;
@@ -137,6 +140,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       await renderer?.close();
       try { await adapter.close(); } catch (error) { results.push({ status: 'rejected', reason: error }); }
       state.deviceConnected = false; state.hostConnected = false; state.networkListening = false; state.adapterPid = null;
+      state.physicalDeviceId = null;
       publish();
       const errors = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
       const adapterStatus = adapter.status();
@@ -149,6 +153,18 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       stoppedResolve();
     })().catch(error => { failure ??= error; stoppedResolve(); });
     return stopping;
+  }
+
+  function restoreVibration() {
+    const deviceId = state.physicalDeviceId;
+    if (!scheduler || !deviceId || !state.vibrationSupported || state.stopping) return;
+    const generation = physicalGeneration;
+    sourceOps = sourceOps.then(async () => {
+      if (state.stopping || generation !== physicalGeneration) return;
+      const value = getVibrationSetting(deviceId);
+      if (typeof value === 'boolean') await control({ control: 'vibration', value });
+    }).catch(error => log('vibration-restore-failed', { message: error.message }));
+    return sourceOps;
   }
 
   async function restoreNormal(backgroundColor) {
@@ -305,16 +321,17 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     state.firmware = device.firmware;
     state.warnings.push(...(opened.warnings ?? []));
     state.knobBrightnessSupported = device.capabilities?.features?.knobBrightness?.status === 'native';
-    state.vibrationSupported = opened.capabilities?.features?.vibration?.status === 'native';
+    if (!config.keepConnected) {
+      state.deviceConnected = true; state.physicalDeviceId = device.id;
+      state.vibrationSupported = opened.capabilities?.features?.vibration?.status === 'native';
+    }
     if (state.knobBrightnessSupported && config.knobBrightness != null) {
       await adapter.request('control', { control: 'knobBrightness', value: config.knobBrightness });
     }
     layout = opened.layout ?? metadata.layout;
-    state.deviceConnected = adapter.status().physicalConnected !== false;
     state.layout = structuredClone(layout);
     renderer = new RenderWorker(layout, Boolean(preview));
     await renderer.request('stats');
-    checkpoint();
     checkpoint();
     state.display = { width: layout.width, height: layout.height };
     scheduler = new LatestFrameScheduler({ maxFps: state.maxFps,
@@ -334,6 +351,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
           sequence: state.framesSubmitted, layout: { ...layout, encoderCount: config.target.geometry.encoderCount }, modelId: state.modelId }); publish();
       }, onError: fail });
     adapter.on('failure', fail);
+    await restoreVibration();
+    checkpoint();
     const forwardInput = event => {
       if (event.event === 'state') log('adapter-state', { detail: event });
       if (event.event !== 'input' || event.virtual !== true && !state.deviceConnected || state.stopping) return;

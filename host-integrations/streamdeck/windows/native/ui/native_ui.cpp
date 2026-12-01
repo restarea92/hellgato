@@ -9,12 +9,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMetaMethod>
 #include <QMetaProperty>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPalette>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -97,6 +99,23 @@ void copyAppearance(QWidget *target, QWidget *source) {
     target->setMouseTracking(source->hasMouseTracking());
 }
 
+void copySpacer(QHBoxLayout *layout, QSpacerItem *source, int stretch) {
+    layout->addSpacerItem(new QSpacerItem(source->sizeHint().width(), source->sizeHint().height(),
+        source->sizePolicy().horizontalPolicy(), source->sizePolicy().verticalPolicy()));
+    layout->setStretch(layout->count() - 1, stretch);
+}
+
+int controlColumn(QHBoxLayout *layout, QLabel *label, QWidget *field) {
+    if (!layout || !label || !field) return -1;
+    const int labelIndex = layout->indexOf(label);
+    const int fieldIndex = layout->indexOf(field);
+    if (labelIndex < 0 || labelIndex >= fieldIndex) return -1;
+    for (int index = 0; index < fieldIndex; ++index) {
+        if (index != labelIndex && !layout->itemAt(index)->spacerItem()) return -1;
+    }
+    return fieldIndex;
+}
+
 struct DeviceControls {
     QPointer<QWidget> page;
     QPointer<QWidget> brightness;
@@ -105,6 +124,7 @@ struct DeviceControls {
     QPointer<QWidget> vibration;
     QPointer<QPushButton> vibrationOn;
     QPointer<QPushButton> vibrationOff;
+    QPointer<QLabel> vibrationState;
     QPointer<QWidget> firmwareButton;
     QSize firmwareMinimum;
     QSize firmwareMaximum;
@@ -387,9 +407,7 @@ private:
                 } else { delete row; return; }
                 layout->addWidget(widget, sourceLayout->stretch(index), item->alignment());
             } else if (auto *spacer = item->spacerItem()) {
-                layout->addSpacerItem(new QSpacerItem(spacer->sizeHint().width(), spacer->sizeHint().height(),
-                    spacer->sizePolicy().horizontalPolicy(), spacer->sizePolicy().verticalPolicy()));
-                layout->setStretch(index, sourceLayout->stretch(index));
+                copySpacer(layout, spacer, sourceLayout->stretch(index));
             } else { delete row; return; }
         }
         if (!entry->slider || !entry->label) { delete row; return; }
@@ -406,32 +424,66 @@ private:
         vibration->setObjectName("hellgatoVibrationRow");
         vibration->setMinimumHeight(row->height());
         auto *vibrationLayout = new QHBoxLayout(vibration);
-        vibrationLayout->setContentsMargins(sourceLayout->contentsMargins());
-        vibrationLayout->setSpacing(sourceLayout->spacing());
+        auto *columnLayout = sourceLayout;
+        auto *columnLabel = sourceLabel;
+        int column = controlColumn(sourceLayout, sourceLabel, sourceDarker);
+        if (auto *nameRow = page->findChild<QWidget *>("deviceNameRow", Qt::FindDirectChildrenOnly)) {
+            auto *nameLayout = qobject_cast<QHBoxLayout *>(nameRow->layout());
+            auto *nameLabel = nameRow->findChild<QLabel *>("lb_deviceNameText");
+            auto *nameEdit = nameRow->findChild<QLineEdit *>("le_deviceNameValue");
+            const int nameColumn = controlColumn(nameLayout, nameLabel, nameEdit);
+            if (nameColumn >= 0) {
+                columnLayout = nameLayout;
+                columnLabel = nameLabel;
+                column = nameColumn;
+            }
+        }
+        vibrationLayout->setContentsMargins(columnLayout->contentsMargins());
+        vibrationLayout->setDirection(columnLayout->direction());
+        vibrationLayout->setSpacing(columnLayout->spacing());
         const bool korean = QLocale().language() == QLocale::Korean;
         auto *vibrationLabel = new QLabel(korean ? QString::fromUtf8("진동:") : QStringLiteral("Vibration:"), vibration);
-        copyAppearance(vibrationLabel, sourceLabel);
-        vibrationLabel->setAlignment(sourceLabel->alignment());
-        vibrationLabel->setMargin(sourceLabel->margin());
-        vibrationLabel->setIndent(sourceLabel->indent());
-        auto *vibrationOn = new QPushButton(korean ? QString::fromUtf8("켜기") : QStringLiteral("On"), vibration);
-        auto *vibrationOff = new QPushButton(korean ? QString::fromUtf8("끄기") : QStringLiteral("Off"), vibration);
+        copyAppearance(vibrationLabel, columnLabel);
+        vibrationLabel->setAlignment(columnLabel->alignment());
+        vibrationLabel->setMargin(columnLabel->margin());
+        vibrationLabel->setIndent(columnLabel->indent());
+        if (column < 0) vibrationLayout->addWidget(vibrationLabel);
+        for (int index = 0; index < column; ++index) {
+            auto *item = columnLayout->itemAt(index);
+            if (auto *spacer = item->spacerItem())
+                copySpacer(vibrationLayout, spacer, columnLayout->stretch(index));
+            else
+                vibrationLayout->addWidget(vibrationLabel, columnLayout->stretch(index), item->alignment());
+        }
+        auto *vibrationControls = new QWidget(vibration);
+        auto *buttonLayout = new QHBoxLayout(vibrationControls);
+        buttonLayout->setContentsMargins(0, 0, 0, 0);
+        auto *vibrationOn = new QPushButton(korean ? QString::fromUtf8("켜기") : QStringLiteral("On"), vibrationControls);
+        auto *vibrationOff = new QPushButton(korean ? QString::fromUtf8("끄기") : QStringLiteral("Off"), vibrationControls);
+        auto *vibrationState = new QLabel(korean ? QString::fromUtf8("현재 상태 확인 불가")
+            : QStringLiteral("Current state unavailable"), vibrationControls);
         vibrationOn->setObjectName("hellgatoVibrationOn");
         vibrationOff->setObjectName("hellgatoVibrationOff");
+        vibrationState->setObjectName("hellgatoVibrationState");
+        vibrationState->setFont(sourceLabel->font());
+        vibrationState->setForegroundRole(QPalette::PlaceholderText);
+        vibrationState->hide();
         for (auto *button : {vibrationOn, vibrationOff}) {
             button->setFont(sourceLabel->font());
             button->setCheckable(true);
             button->setAutoDefault(false);
         }
-        vibrationLayout->addWidget(vibrationLabel);
-        vibrationLayout->addStretch();
-        vibrationLayout->addWidget(vibrationOn);
-        vibrationLayout->addWidget(vibrationOff);
+        buttonLayout->addWidget(vibrationOn);
+        buttonLayout->addWidget(vibrationOff);
+        buttonLayout->addWidget(vibrationState);
+        buttonLayout->addStretch();
+        vibrationLayout->addWidget(vibrationControls, 1);
         connect(vibrationOn, &QPushButton::clicked, this, [this, entry] { setVibration(entry, true); });
         connect(vibrationOff, &QPushButton::clicked, this, [this, entry] { setVibration(entry, false); });
         entry->vibration = vibration;
         entry->vibrationOn = vibrationOn;
         entry->vibrationOff = vibrationOff;
+        entry->vibrationState = vibrationState;
         vibration->hide();
         parentLayout->insertWidget(parentLayout->indexOf(row) + 1, vibration);
         entry->firmwareButton = page->findChild<QWidget *>("clb_updateFW");
@@ -459,13 +511,14 @@ private:
                 QSignalBlocker block(entry->slider);
                 entry->slider->setValue(state_["knobBrightness"].toInt(100));
             }
-            if (entry->vibration && entry->vibrationOn && entry->vibrationOff) {
+            if (entry->vibration && entry->vibrationOn && entry->vibrationOff && entry->vibrationState) {
                 const bool capable = matching && vibrationReady();
                 const auto enabled = state_["vibrationEnabled"];
                 entry->vibration->setVisible(capable);
                 entry->vibration->setEnabled(capable && !vibrationPending_);
                 entry->vibrationOn->setChecked(capable && enabled.isBool() && enabled.toBool());
                 entry->vibrationOff->setChecked(capable && enabled.isBool() && !enabled.toBool());
+                entry->vibrationState->setVisible(capable && !enabled.isBool());
                 if (!capable) entry->vibrationError = false;
                 const bool korean = QLocale().language() == QLocale::Korean;
                 entry->vibration->setToolTip(entry->vibrationError
