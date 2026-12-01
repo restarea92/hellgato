@@ -41,6 +41,27 @@ impl Model {
             Self::S293 => (0x0400, 0x1000),
         }
     }
+    pub fn supports_vibration(self, firmware: &str) -> bool {
+        if self != Self::Pro {
+            return false;
+        }
+        let Some(version) = firmware
+            .strip_prefix("V4.N4 Pro E.")
+            .or_else(|| firmware.strip_prefix("V4.N4 Pro."))
+        else {
+            return false;
+        };
+        let Some((major, revision)) = version.split_once('.') else {
+            return false;
+        };
+        major.len() == 2
+            && revision.len() == 3
+            && major
+                .bytes()
+                .chain(revision.bytes())
+                .all(|byte| byte.is_ascii_digit())
+            && version >= "02.006"
+    }
     pub fn canvas(self) -> (u32, u32) {
         if self == Self::S293 {
             (532, 262)

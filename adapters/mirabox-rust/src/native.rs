@@ -38,6 +38,15 @@ pub trait Backend {
     fn open(&mut self, device_id: &str, brightness: u8) -> Result<()>;
     fn frame(&mut self, jpeg: &[u8]) -> Result<()>;
     fn control(&mut self, name: &str, value: Option<u8>) -> Result<()>;
+    fn vibration_supported(&self) -> bool {
+        false
+    }
+    fn set_vibration(&mut self, _enabled: bool) -> Result<()> {
+        Err(crate::AdapterError::new(
+            "ERR_UNSUPPORTED",
+            "Vibration control is unavailable",
+        ))
+    }
     fn poll(&mut self) -> Result<Vec<Vec<u8>>>;
     fn maintain(&mut self) -> Result<()>;
     fn close(&mut self) -> Result<()>;
@@ -116,6 +125,7 @@ mod windows_backend {
     type Read = unsafe extern "C" fn(*mut c_void, *mut u8, *mut usize, i32) -> u32;
     type CanWrite = unsafe extern "C" fn(*mut c_void, *mut c_int) -> u32;
     type KeyImage = unsafe extern "C" fn(*mut c_void, *const c_char, usize, u8) -> u32;
+    type DeviceConfig = unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> u32;
 
     struct Library {
         module: *mut c_void,
@@ -128,6 +138,7 @@ mod windows_backend {
         wake: Simple,
         brightness: Brightness,
         knob_brightness: Option<Brightness>,
+        device_config: Option<DeviceConfig>,
         clear: Simple,
         frame: Frame,
         refresh: Simple,
@@ -188,6 +199,15 @@ mod windows_backend {
                         None
                     } else {
                         Some(unsafe { std::mem::transmute::<*mut c_void, Brightness>(address) })
+                    }
+                },
+                device_config: {
+                    let address =
+                        unsafe { GetProcAddress(module, c"transport_set_device_config".as_ptr()) };
+                    if address.is_null() {
+                        None
+                    } else {
+                        Some(unsafe { std::mem::transmute::<*mut c_void, DeviceConfig>(address) })
                     }
                 },
                 clear: symbol!("transport_clear_all_keys", Simple),
@@ -637,6 +657,27 @@ mod windows_backend {
             self.write_led(lights)?;
             self.lights = lights;
             Ok(())
+        }
+        fn vibration_supported(&self) -> bool {
+            model::current().supports_vibration(&self.firmware)
+                && self
+                    .require_open()
+                    .is_ok_and(|library| library.device_config.is_some())
+        }
+        fn set_vibration(&mut self, enabled: bool) -> Result<()> {
+            let writer = self
+                .require_open()?
+                .device_config
+                .filter(|_| model::current().supports_vibration(&self.firmware))
+                .ok_or_else(|| {
+                    AdapterError::new("ERR_UNSUPPORTED", "Vibration control is unavailable")
+                })?;
+            let mut config = [0x11; 6];
+            config[3] = if enabled { 0x11 } else { 0xff };
+            Self::checked(
+                unsafe { writer(self.handle, config.as_mut_ptr(), config.len()) },
+                "vibration",
+            )
         }
         fn poll(&mut self) -> Result<Vec<Vec<u8>>> {
             if self.handle.is_null() || !self.admitted || self.close_failed {

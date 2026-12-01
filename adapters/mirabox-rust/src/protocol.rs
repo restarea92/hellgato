@@ -189,8 +189,14 @@ impl<B: Backend> Controller<B> {
                         json!({"code":"DEVICE_FIRMWARE_UNTESTED","observed":firmware,"tested":crate::model::current().firmware()}),
                     ]
                 };
+                let vibration_status = if self.backend.vibration_supported() {
+                    "native"
+                } else {
+                    "unsupported"
+                };
                 Ok(
-                    json!({"status":"open","deviceId":device_id,"generation":generation,"sessionId":self.session_id,"firmware":firmware,"warnings":warnings}),
+                    json!({"status":"open","deviceId":device_id,"generation":generation,"sessionId":self.session_id,"firmware":firmware,"warnings":warnings,
+                        "capabilities":{"features":{"vibration":{"status":vibration_status}}}}),
                 )
             }
             "frame" => {
@@ -226,20 +232,30 @@ impl<B: Backend> Controller<B> {
                 }
                 self.check_output_context(params)?;
                 let name = string(params, "control")?;
-                let value = match name {
-                    "brightness" => Some(brightness(params.get("value"))?),
-                    "knobBrightness" if crate::model::current() == crate::model::Model::Pro => {
-                        Some(brightness(params.get("value"))?)
+                match name {
+                    "brightness" => {
+                        self.backend.control(name, Some(brightness(params.get("value"))?))?;
                     }
-                    "sleep" | "wake" => None,
+                    "knobBrightness" if crate::model::current() == crate::model::Model::Pro => {
+                        self.backend.control(name, Some(brightness(params.get("value"))?))?;
+                    }
+                    "sleep" | "wake" => self.backend.control(name, None)?,
+                    "vibration" => {
+                        let enabled = params
+                            .get("value")
+                            .and_then(Value::as_bool)
+                            .ok_or_else(|| {
+                                AdapterError::new("ERR_CONTRACT", "Vibration must be a boolean")
+                            })?;
+                        self.backend.set_vibration(enabled)?;
+                    }
                     _ => {
                         return Err(AdapterError::new(
                             "ERR_UNSUPPORTED",
                             "Unsupported volatile control for this model",
                         ))
                     }
-                };
-                self.backend.control(name, value)?;
+                }
                 Ok(
                     json!({"status":if self.backend.simulated() {"applied"} else {"submitted"},"verification":if self.backend.simulated() {"simulation"} else {"unconfirmed"}}),
                 )
@@ -316,6 +332,18 @@ impl Backend for FakeBackend {
         Ok(())
     }
     fn control(&mut self, _: &str, _: Option<u8>) -> Result<()> {
+        Ok(())
+    }
+    fn vibration_supported(&self) -> bool {
+        self.opened && crate::model::current().supports_vibration(self.firmware())
+    }
+    fn set_vibration(&mut self, _: bool) -> Result<()> {
+        if !self.vibration_supported() {
+            return Err(AdapterError::new(
+                "ERR_UNSUPPORTED",
+                "Vibration control is unavailable",
+            ));
+        }
         Ok(())
     }
     fn poll(&mut self) -> Result<Vec<Vec<u8>>> {
@@ -444,6 +472,45 @@ mod tests {
             json!({"control":"brightness","value":30})
         ))["result"]
             .is_object());
+    }
+
+    #[test]
+    fn vibration_requires_supported_firmware_and_an_explicit_boolean() {
+        for (firmware, supported) in [
+            ("V4.N4 Pro E.02.005", false),
+            ("V4.N4 Pro E.02.006", true),
+            ("V4.N4 Pro.02.010", true),
+            ("V4.Unknown.02.010", false),
+            ("V4.N4 Pro E.02.010.beta", false),
+        ] {
+            let mut controller = Controller::new(FakeBackend {
+                firmware: Some(firmware.into()),
+                ..FakeBackend::default()
+            });
+            let request_open = request("open", json!({"deviceId":"fake-n4-pro"}));
+            let result = controller.execute(&request_open);
+            assert_eq!(
+                result["result"]["capabilities"]["features"]["vibration"]["status"],
+                if supported { "native" } else { "unsupported" },
+                "{firmware}"
+            );
+            for enabled in [false, true] {
+                let response = controller.execute(&request(
+                    "control",
+                    json!({"control":"vibration","value":enabled}),
+                ));
+                if supported {
+                    assert_eq!(response["result"]["status"], "applied");
+                } else {
+                    assert_eq!(response["error"]["code"], "ERR_UNSUPPORTED");
+                }
+            }
+            let invalid = controller.execute(&request(
+                "control",
+                json!({"control":"vibration","value":1}),
+            ));
+            assert_eq!(invalid["error"]["code"], "ERR_CONTRACT");
+        }
     }
 
     #[test]

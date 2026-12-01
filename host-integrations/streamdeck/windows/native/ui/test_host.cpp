@@ -77,8 +77,10 @@ int main(int argc, char **argv) {
     if (!server.listen(QHostAddress::LocalHost, 0)) return 2;
     const QString endpoint = "http://127.0.0.1:" + QString::number(server.serverPort());
     QJsonArray requests;
+    QJsonArray vibrationRequests;
     QJsonObject state{{"serial", "HGMOCK000003"}, {"available", true}, {"connected", true},
-                      {"knobBrightness", 64}, {"followDisplayBrightness", false}};
+                      {"knobBrightness", 64}, {"followDisplayBrightness", false},
+                      {"capabilities", QJsonObject{{"vibration", true}}}, {"vibrationEnabled", QJsonValue::Null}};
     QObject::connect(&server, &QTcpServer::newConnection, &app, [&] {
         auto *socket = server.nextPendingConnection();
         auto buffer = std::make_shared<QByteArray>();
@@ -97,9 +99,16 @@ int main(int argc, char **argv) {
             else {
                 auto payload = QJsonDocument::fromJson(buffer->mid(split + 4, length)).object();
                 payload["authenticated"] = authenticated;
-                requests.append(payload);
-                if (payload["action"].toString() == "knobBrightness") state["knobBrightness"] = payload["value"];
-                result = QJsonObject{{"ok", authenticated}};
+                if (payload["action"].toString() == "vibration") {
+                    vibrationRequests.append(payload);
+                    const bool accepted = authenticated && payload["serial"] == state["serial"] && payload["value"] == true;
+                    if (accepted) state["vibrationEnabled"] = true;
+                    result = QJsonObject{{"ok", accepted}, {"state", state}};
+                } else {
+                    requests.append(payload);
+                    if (payload["action"].toString() == "knobBrightness") state["knobBrightness"] = payload["value"];
+                    result = QJsonObject{{"ok", authenticated}};
+                }
             }
             const auto body = QJsonDocument(result).toJson(QJsonDocument::Compact);
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
@@ -166,9 +175,15 @@ int main(int argc, char **argv) {
     QTimer::singleShot(1500, &app, [&] {
         auto *row = window.findChild<QWidget *>("hellgatoKnobBrightnessRow");
         auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
+        auto *vibration = window.findChild<QWidget *>("hellgatoVibrationRow");
+        const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
         results["insertedBelowNativeBrightness"] = row && layout->indexOf(row) == layout->indexOf(brightness) + 1;
         results["stateLoaded"] = slider && slider->isEnabled() && slider->value() == 64;
         results["firmwareCollapsedOnlyForVirtual"] = firmware->maximumSize() == QSize(0, 0);
+        results["vibrationBelowKnobBrightnessWithUnknownState"] = row && vibration && vibration->isVisible() &&
+            layout->indexOf(vibration) == layout->indexOf(row) + 1 && on && off && on->isEnabled() && off->isEnabled() &&
+            !on->isChecked() && !off->isChecked() && vibrationRequests.isEmpty();
         if (slider) slider->setValue(37);
     });
     QTimer::singleShot(2300, &app, [&] {
@@ -180,8 +195,10 @@ int main(int argc, char **argv) {
     });
     QTimer::singleShot(2600, &app, [&] {
         auto *row = window.findChild<QWidget *>("hellgatoKnobBrightnessRow");
+        const auto *vibration = window.findChild<QWidget *>("hellgatoVibrationRow");
         results["realDeviceRestored"] = row && row->isHidden() && firmware->minimumSize() == QSize(80, 24) &&
                                         firmware->maximumSize() == QSize(200, 40) && firmware->isEnabled();
+        results["realDeviceHasNoVibrationControl"] = vibration && vibration->isHidden() && !vibration->isEnabled();
         auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
         if (slider) slider->setValue(99);
     });
@@ -211,13 +228,52 @@ int main(int argc, char **argv) {
         discoveryDialog = dialog;
         dialog->show();
         state["hostConnected"] = false;
+        auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        if (on) on->click();
+        results["vibrationBlocksAdditionalChangesWhileSending"] = on && off && !on->isEnabled() && !off->isEnabled() &&
+            !on->isChecked() && !off->isChecked();
+        if (off) off->click();
+    });
+    QTimer::singleShot(5200, &app, [&] {
+        const auto submitted = vibrationRequests.size() == 1 ? vibrationRequests[0].toObject() : QJsonObject();
+        const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        results["vibrationOnRequiresAcknowledgement"] = on && off && on->isChecked() && !off->isChecked() &&
+            on->isEnabled() && off->isEnabled() && submitted["authenticated"].toBool() &&
+            submitted["serial"].toString() == "HGMOCK000003" && submitted["value"] == true;
+        if (off) off->click();
     });
     QTimer::singleShot(5800, &app, [&] {
         results["defaultLeavesNativePairingToUser"] = discoveryCount == 0 && discoveryDialog && discoveryDialog->isVisible();
+        const auto rejected = vibrationRequests.size() == 2 ? vibrationRequests[1].toObject() : QJsonObject();
+        const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        results["vibrationRejectionKeepsLastAcknowledgedState"] = on && off && on->isChecked() && !off->isChecked() &&
+            on->isEnabled() && off->isEnabled() && rejected["authenticated"].toBool() && rejected["value"] == false;
         state["hostConnected"] = true;
+        state["connected"] = false;
+        state["capabilities"] = QJsonObject{{"vibration", false}};
+        state["vibrationEnabled"] = QJsonValue::Null;
+        state["fastInputEnabled"] = true;
     });
-    QTimer::singleShot(6800, &app, [&] {
+    QTimer::singleShot(7700, &app, [&] {
         results["nativePairingDialogNotClosed"] = discoveryCount == 0 && discoveryDialog && discoveryDialog->isVisible();
+        const auto status = requests.size() == 3 ? requests[2].toObject() : QJsonObject();
+        results["fastInputRejectsUnverifiedHost"] = status["authenticated"].toBool() &&
+            status["action"].toString() == "fastInputStatus" && status["status"].toString() == "unsupported";
+        const auto *vibration = window.findChild<QWidget *>("hellgatoVibrationRow");
+        results["disconnectionHidesVibrationControls"] = vibration && vibration->isHidden() && !vibration->isEnabled();
+        state["connected"] = true;
+        state["capabilities"] = QJsonObject{{"vibration", true}};
+    });
+    QTimer::singleShot(11200, &app, [&] {
+        const auto status = requests.size() == 4 ? requests[3].toObject() : QJsonObject();
+        results["fastInputRenewsUnchangedStatus"] = !status.isEmpty() && status == requests[2].toObject();
+        const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        results["newVibrationSessionHasUnknownState"] = on && off && on->isVisible() && off->isVisible() &&
+            on->isEnabled() && off->isEnabled() && !on->isChecked() && !off->isChecked();
         QTextStream(stdout) << QJsonDocument(results).toJson(QJsonDocument::Compact) << '\n';
         bool passed = true;
         for (const auto &value : results) if (!value.toBool()) passed = false;

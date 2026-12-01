@@ -13,11 +13,12 @@ use std::{
 pub fn fixture(connected: bool) -> Status {
     Status {
         value: json!({"schemaVersion":1,"fake":false,
-        "settings":{"selectedAdapterId":"mirabox","selectedDeviceId":"n4-test","maxFps":60,"virtualDeviceEnabled":true,"identity":{"childSerial":"HGMOCK000003"}},
+        "settings":{"selectedAdapterId":"mirabox","selectedDeviceId":"n4-test","maxFps":60,"virtualDeviceEnabled":true,"fastInputEnabled":true,"identity":{"childSerial":"HGMOCK000003"}},
         "adapters":[{"id":"mirabox","name":"Mirabox N4 Pro","version":"0.1.0","source":"official","available":true},{"id":"hellgato-simulator","name":"8-key simulator","version":"0.1.0","source":"official","available":true}],
         "devices":[{"id":"n4-test","adapterId":"mirabox","displayName":"N4 Pro · USB","modelId":"n4-pro"}],
         "runtime":{"desired":connected,"state":if connected { "running" } else { "idle" }},
         "deviceConnected":connected,"hostConnected":connected,"framesSubmitted":128,
+        "fastInput":{"status":if connected { "inactive" } else { "unavailable" }},
         "display":{"width":800,"height":480},"timings":{"imageUpdateToSubmitted":{"meanMs":12.4}}}),
         ..Default::default()
     }
@@ -272,6 +273,37 @@ mod tests {
         state.value["hostConnected"] = json!(false);
         state.value["runtime"]["state"] = json!("waiting");
         assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
+    }
+    #[test]
+    fn performance_toggle_uses_global_settings_and_can_clear_an_unavailable_preference() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(true);
+        draw(&context, &mut view, &state, vec![]);
+        view.open_settings();
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.hitboxes["virtual-enabled"].bottom() < view.hitboxes["fast-input-enabled"].top());
+        assert!(view.hitboxes["fast-input-enabled"].bottom() < view.hitboxes["fps"].top());
+        assert_eq!(
+            click(&context, &mut view, &state, "fast-input-enabled"),
+            vec![Action::Api("settings", json!({"fastInputEnabled": false}))]
+        );
+        state.value["settings"]["fastInputEnabled"] = json!(false);
+        draw(&context, &mut view, &state, vec![]);
+        assert_eq!(
+            click(&context, &mut view, &state, "fast-input-enabled"),
+            vec![Action::Api("settings", json!({"fastInputEnabled": true}))]
+        );
+        state.value["fastInput"]["status"] = json!("unsupported");
+        draw(&context, &mut view, &state, vec![]);
+        assert!(click(&context, &mut view, &state, "fast-input-enabled").is_empty());
+        state.value["settings"]["fastInputEnabled"] = json!(true);
+        draw(&context, &mut view, &state, vec![]);
+        assert_eq!(
+            click(&context, &mut view, &state, "fast-input-enabled"),
+            vec![Action::Api("settings", json!({"fastInputEnabled": false}))]
+        );
     }
     #[test]
     fn windows_startup_checkbox_updates_the_shortcut_preference() {

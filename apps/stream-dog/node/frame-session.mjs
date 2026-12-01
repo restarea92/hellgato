@@ -78,6 +78,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     errors: [], warnings: [], fullFrameOnly: true, maxFps: config.maxFps ?? 60,
     brightness: config.brightness ?? 52, knobBrightness: config.knobBrightness ?? config.brightness ?? 52,
     followDisplayBrightness: config.knobBrightness == null, knobBrightnessSupported: false,
+    vibrationSupported: false, vibrationEnabled: null,
     everHostConnected: false, hostConnections: 0, touchRegions: {}, lastSubmitMs: null, timings: {} };
   const measure = (name, ms) => {
     const value = state.timings[name] ??= { count: 0, meanMs: 0, maxMs: 0, lastMs: 0 };
@@ -94,6 +95,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   let renderer, scheduler, bridge, readinessTimer;
   let sourceOps = Promise.resolve(), inputOps = Promise.resolve(), sourceCount = 0, sourceBytes = 0;
   let sleeping = false, lastFrame, stoppedResolve, failure, inputSequence = 0, stopping, lastInputAt = null;
+  let physicalGeneration = 0;
   const saver = new FullFrameScreensaver();
   let lcdEpoch = saver.epoch, lcdAssembling = false, pendingLcdFrames = 0;
   let normalBrightness = config.brightness ?? 52;
@@ -107,7 +109,14 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     preview?.update({ ...(lastFrame ? { frameJpeg: Buffer.from(lastFrame.frameJpeg) } : {}),
       status: { ...state, scheduler: scheduler?.getStatus() } });
   };
-  adapter.on('physical', value => { state.deviceConnected = value.connected; state.usbError = value.error; publish(); });
+  adapter.on('physical', value => {
+    physicalGeneration++;
+    state.deviceConnected = value.connected; state.usbError = value.error;
+    state.adapterPid = value.connected ? adapter.status().pid : null;
+    state.vibrationSupported = value.connected && value.capabilities?.features?.vibration?.status === 'native';
+    state.vibrationEnabled = null;
+    publish();
+  });
   const fail = error => {
     if (state.stopping) return;
     failure ??= error; state.errors.push(error.message);
@@ -163,6 +172,22 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       }
       await scheduler.barrier(() => adapter.request('control', { control: 'knobBrightness', value: payload.value }));
       state.knobBrightness = payload.value; state.followDisplayBrightness = false;
+      return;
+    }
+    if (payload.control === 'vibration') {
+      if (!state.deviceConnected || !state.vibrationSupported || typeof payload.value !== 'boolean') {
+        throw new Error('Vibration is unavailable or invalid');
+      }
+      const generation = physicalGeneration;
+      const changed = () => generation !== physicalGeneration || !state.deviceConnected;
+      const writeError = await scheduler.barrier(async () => {
+        if (changed()) return new Error('The physical USB connection changed');
+        return adapter.request('control', { control: 'vibration', value: payload.value }).then(() => null, error => error);
+      });
+      if (writeError) throw writeError;
+      if (changed()) throw new Error('The physical USB connection changed');
+      state.vibrationEnabled = payload.value;
+      publish();
       return;
     }
     if (['clear', 'fill'].includes(payload.control)) {
@@ -280,6 +305,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     state.firmware = device.firmware;
     state.warnings.push(...(opened.warnings ?? []));
     state.knobBrightnessSupported = device.capabilities?.features?.knobBrightness?.status === 'native';
+    state.vibrationSupported = opened.capabilities?.features?.vibration?.status === 'native';
     if (state.knobBrightnessSupported && config.knobBrightness != null) {
       await adapter.request('control', { control: 'knobBrightness', value: config.knobBrightness });
     }
@@ -371,8 +397,14 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       return operation;
     }, control(payload) {
       if (state.stopping) return Promise.reject(new Error('Session is stopping'));
-      const operation = sourceOps.then(() => control(payload));
-      sourceOps = operation.catch(fail);
+      const admittedPhysicalGeneration = physicalGeneration;
+      const operation = sourceOps.then(() => {
+        if (payload.control === 'vibration' && admittedPhysicalGeneration !== physicalGeneration) {
+          throw new Error('The physical USB connection changed');
+        }
+        return control(payload);
+      });
+      sourceOps = operation.catch(error => { if (payload.control !== 'vibration') fail(error); });
       return operation;
     } });
     if (fakeDemo && !state.stopping) {

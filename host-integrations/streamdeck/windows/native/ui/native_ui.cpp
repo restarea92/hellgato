@@ -27,6 +27,7 @@
 #include <memory>
 #include <vector>
 
+#include "fast_input_interval.h"
 #include "local_dock_reconnect.h"
 
 namespace {
@@ -101,11 +102,15 @@ struct DeviceControls {
     QPointer<QWidget> brightness;
     QPointer<QSlider> slider;
     QPointer<QLabel> label;
+    QPointer<QWidget> vibration;
+    QPointer<QPushButton> vibrationOn;
+    QPointer<QPushButton> vibrationOff;
     QPointer<QWidget> firmwareButton;
     QSize firmwareMinimum;
     QSize firmwareMaximum;
     bool firmwareCollapsed = false;
     bool editing = false;
+    bool vibrationError = false;
     int pendingValue = -1;
     bool pendingPersist = false;
 };
@@ -136,6 +141,9 @@ public:
 
     void configure(const QJsonObject &config) {
         ++configEpoch_;
+        revokeFastInput();
+        fastInputStatusPending_ = false;
+        vibrationPending_ = false;
         config_ = config;
         state_ = QJsonObject();
         refresh();
@@ -157,6 +165,11 @@ private:
     bool ready() const {
         return state_["serial"].toString() == config_["serial"].toString() &&
                state_["available"].toBool() && state_["connected"].toBool();
+    }
+
+    bool vibrationReady() const {
+        return state_["serial"].toString() == config_["serial"].toString() &&
+               state_["connected"].toBool() && state_["capabilities"].toObject()["vibration"].toBool();
     }
 
     bool eventFilter(QObject *object, QEvent *event) override {
@@ -194,14 +207,56 @@ private:
         if (statePending_) return;
         statePending_ = true;
         const auto epoch = configEpoch_;
+        const auto vibrationRevision = vibrationRevision_;
         auto *reply = network_.get(request("/state"));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, epoch] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, vibrationRevision] {
             statePending_ = false;
-            if (epoch != configEpoch_) { reply->deleteLater(); return; }
+            if (epoch != configEpoch_ || vibrationRevision != vibrationRevision_) {
+                reply->deleteLater();
+                readState();
+                return;
+            }
             const auto document = QJsonDocument::fromJson(reply->readAll());
-            state_ = reply->error() == QNetworkReply::NoError && document.isObject() ? document.object() : QJsonObject();
+            state_ = reply->error() == QNetworkReply::NoError &&
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && document.isObject()
+                ? document.object() : QJsonObject();
             reply->deleteLater();
+            syncFastInput();
             syncControls();
+        });
+    }
+
+    void revokeFastInput() {
+        fastInputLeaseUntil_ = 0;
+        reportedFastInputStatus_.clear();
+        fastInput_.restore();
+    }
+
+    void syncFastInput() {
+        const auto enabled = state_["fastInputEnabled"];
+        if (config_["diagnosticsOnly"].toBool() || !enabled.isBool()) {
+            revokeFastInput();
+            return;
+        }
+        fastInputLeaseUntil_ = clock_.elapsed() + 4200;
+        const auto status = QString::fromLatin1(fastInput_.update(isVerifiedStreamDeckBuild(), enabled.toBool()));
+        if (fastInputStatusPending_ ||
+            (reportedFastInputStatus_ == status && clock_.elapsed() < nextFastInputReportAt_)) return;
+
+        fastInputStatusPending_ = true;
+        const auto epoch = configEpoch_;
+        const QJsonObject payload{{"action", "fastInputStatus"}, {"status", status}};
+        auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, status, epoch] {
+            reply->deleteLater();
+            if (epoch != configEpoch_) return;
+            fastInputStatusPending_ = false;
+            if (clock_.elapsed() < fastInputLeaseUntil_ && reply->error() == QNetworkReply::NoError &&
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
+                QJsonDocument::fromJson(reply->readAll()).object()["ok"].toBool()) {
+                reportedFastInputStatus_ = status;
+                nextFastInputReportAt_ = clock_.elapsed() + 3000;
+            }
         });
     }
 
@@ -240,6 +295,35 @@ private:
             });
             break;
         }
+    }
+
+    void setVibration(DeviceControls *entry, bool enabled) {
+        if (vibrationPending_ || !entry->page || !selected(entry->page) || !vibrationReady()) return;
+        vibrationPending_ = true;
+        entry->vibrationError = false;
+        syncControls();
+        const auto epoch = configEpoch_;
+        const QJsonObject payload{{"serial", config_["serial"]}, {"action", "vibration"}, {"value", enabled}};
+        auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, entry, epoch] {
+            const auto result = QJsonDocument::fromJson(reply->readAll()).object();
+            const bool success = reply->error() == QNetworkReply::NoError &&
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && result["ok"].toBool();
+            reply->deleteLater();
+            if (epoch != configEpoch_) return;
+            vibrationPending_ = false;
+            if (success) {
+                ++vibrationRevision_;
+                const auto confirmed = result["state"].toObject();
+                if (vibrationReady() && confirmed["serial"] == config_["serial"] &&
+                    confirmed["capabilities"].toObject()["vibration"].toBool() && confirmed["vibrationEnabled"].isBool())
+                    state_["vibrationEnabled"] = confirmed["vibrationEnabled"];
+            } else if (entry->page && selected(entry->page) && vibrationReady()) {
+                entry->vibrationError = true;
+            }
+            syncControls();
+            readState();
+        });
     }
 
     void install(QWidget *page, QWidget *sourceRow, QVBoxLayout *parentLayout) {
@@ -317,6 +401,39 @@ private:
             queueControl(entry, entry->slider->value(), true);
         });
         parentLayout->insertWidget(parentLayout->indexOf(sourceRow) + 1, row);
+        auto *vibration = new QWidget(page);
+        copyAppearance(vibration, sourceRow);
+        vibration->setObjectName("hellgatoVibrationRow");
+        vibration->setMinimumHeight(row->height());
+        auto *vibrationLayout = new QHBoxLayout(vibration);
+        vibrationLayout->setContentsMargins(sourceLayout->contentsMargins());
+        vibrationLayout->setSpacing(sourceLayout->spacing());
+        const bool korean = QLocale().language() == QLocale::Korean;
+        auto *vibrationLabel = new QLabel(korean ? QString::fromUtf8("진동:") : QStringLiteral("Vibration:"), vibration);
+        copyAppearance(vibrationLabel, sourceLabel);
+        vibrationLabel->setAlignment(sourceLabel->alignment());
+        vibrationLabel->setMargin(sourceLabel->margin());
+        vibrationLabel->setIndent(sourceLabel->indent());
+        auto *vibrationOn = new QPushButton(korean ? QString::fromUtf8("켜기") : QStringLiteral("On"), vibration);
+        auto *vibrationOff = new QPushButton(korean ? QString::fromUtf8("끄기") : QStringLiteral("Off"), vibration);
+        vibrationOn->setObjectName("hellgatoVibrationOn");
+        vibrationOff->setObjectName("hellgatoVibrationOff");
+        for (auto *button : {vibrationOn, vibrationOff}) {
+            button->setFont(sourceLabel->font());
+            button->setCheckable(true);
+            button->setAutoDefault(false);
+        }
+        vibrationLayout->addWidget(vibrationLabel);
+        vibrationLayout->addStretch();
+        vibrationLayout->addWidget(vibrationOn);
+        vibrationLayout->addWidget(vibrationOff);
+        connect(vibrationOn, &QPushButton::clicked, this, [this, entry] { setVibration(entry, true); });
+        connect(vibrationOff, &QPushButton::clicked, this, [this, entry] { setVibration(entry, false); });
+        entry->vibration = vibration;
+        entry->vibrationOn = vibrationOn;
+        entry->vibrationOff = vibrationOff;
+        vibration->hide();
+        parentLayout->insertWidget(parentLayout->indexOf(row) + 1, vibration);
         entry->firmwareButton = page->findChild<QWidget *>("clb_updateFW");
         controls_.push_back(std::move(controls));
     }
@@ -342,6 +459,19 @@ private:
                 QSignalBlocker block(entry->slider);
                 entry->slider->setValue(state_["knobBrightness"].toInt(100));
             }
+            if (entry->vibration && entry->vibrationOn && entry->vibrationOff) {
+                const bool capable = matching && vibrationReady();
+                const auto enabled = state_["vibrationEnabled"];
+                entry->vibration->setVisible(capable);
+                entry->vibration->setEnabled(capable && !vibrationPending_);
+                entry->vibrationOn->setChecked(capable && enabled.isBool() && enabled.toBool());
+                entry->vibrationOff->setChecked(capable && enabled.isBool() && !enabled.toBool());
+                if (!capable) entry->vibrationError = false;
+                const bool korean = QLocale().language() == QLocale::Korean;
+                entry->vibration->setToolTip(entry->vibrationError
+                    ? (korean ? QString::fromUtf8("진동 설정을 저장하지 못했습니다.") : QStringLiteral("Could not save the vibration setting."))
+                    : (korean ? QString::fromUtf8("진동 설정은 기기에 저장됩니다.") : QStringLiteral("The vibration setting is saved on the device.")));
+            }
             if (entry->firmwareButton && matching) {
                 if (!entry->firmwareCollapsed) {
                     entry->firmwareMinimum = entry->firmwareButton->minimumSize();
@@ -356,6 +486,7 @@ private:
     }
 
     void refresh() {
+        if (clock_.elapsed() >= fastInputLeaseUntil_) revokeFastInput();
         const bool eligible = !config_["diagnosticsOnly"].toBool() && config_["autoReconnect"].toBool() &&
             state_["serial"].toString() == config_["serial"].toString() && state_["connected"].toBool() &&
             state_["connectionDesired"].toBool() && state_["networkListening"].toBool() && state_["hostConnected"].isBool();
@@ -395,11 +526,18 @@ private:
     QJsonObject state_;
     QNetworkAccessManager network_;
     LocalDockReconnect reconnect_;
+    FastInputInterval fastInput_;
     QElapsedTimer clock_;
     quint64 configEpoch_ = 0;
+    quint64 vibrationRevision_ = 0;
+    qint64 fastInputLeaseUntil_ = 0;
+    qint64 nextFastInputReportAt_ = 0;
+    QString reportedFastInputStatus_;
     std::vector<std::unique_ptr<DeviceControls>> controls_;
     bool statePending_ = false;
     bool controlPending_ = false;
+    bool fastInputStatusPending_ = false;
+    bool vibrationPending_ = false;
     bool syncing_ = false;
     int ticks_ = 0;
     int diagnosticTicks_ = 0;

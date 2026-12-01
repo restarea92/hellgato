@@ -1,6 +1,6 @@
 # Native device controls
 
-`HellgatoNativeUiV2.dll` adds knob brightness to the existing Stream Deck device preferences. It copies the native brightness row's label alignment, sun-button images, slider handle/rail stylesheet, font, palette, size limits, and layout spacers through public Qt APIs. It identifies the selected virtual device by its exact `HGMOCK` serial. No Stream Deck executable addresses or on-disk files are patched by this extension.
+`HellgatoNativeUiV2.dll` adds knob brightness and, when supported by the device, vibration controls to the existing Stream Deck device preferences. It copies the native brightness row's label alignment, sun-button images, slider handle/rail stylesheet, font, palette, size limits, and layout spacers through public Qt APIs. It identifies the selected virtual device by its exact `HGMOCK` serial.
 
 The loader attaches only to the expected already-running `StreamDeck.exe`, queues initialization on its GUI thread, and never launches, stops, or restarts it. Repeated initialization refreshes the control endpoint token without adding another row. Controls remain disabled when the authenticated local backend or physical device is unavailable. Firmware update controls are collapsed and their user input is suppressed only for the configured virtual device; the CORA firmware policy independently rejects unsupported firmware writes.
 
@@ -8,7 +8,9 @@ The object names `brightnessRow`, `lb_SNValue`, `clb_updateFW`, and `lb_fwVerTex
 
 The desktop product enables local Network Dock reconnection through the authenticated backend. When USB is ready, the loopback listeners are available and either network socket is missing, the extension queues the host connection manager's `onRescan()` method. It never opens, fills or submits a pairing dialog. Retries back off from one to thirty seconds and stop when connected, the backend disappears, USB is unavailable, or the user disconnects Hellgato. Initial pairing remains manual; the method retries known dock services.
 
-This private connection-manager integration is verified only for Stream Deck `7.6.0.23012` with Qt `6.11.1` and executable SHA-256 `2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3`. The extension checks that complete file digest, the already-initialized singleton's vtable, class, slot signature and thread before calling it. It never calls a constructor or writes host memory. On other builds automatic rescan is disabled; manual pairing and the existing device controls retain their own compatibility checks. The option defaults to disabled for standalone extension users.
+This private connection-manager integration is verified for Stream Deck `7.6.0.23012` with Qt `6.11.1` and executable SHA-256 `2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3`. The extension checks that complete file digest, the already-initialized singleton's vtable, class, slot signature and thread before calling it. On other builds automatic rescan is disabled. The option defaults to disabled for standalone extension users.
+
+On that exact Stream Deck executable, an authenticated `fastInputEnabled` setting can change the controller polling delay from 50 ms to 5 ms for the running process. The extension checks the mapped instruction before applying or restoring the setting. Turning the setting off, losing authenticated state, reconfiguring the extension, or shutting down the extension restores the 50 ms value when the extension owns the change.
 
 Build with Visual Studio C++ Build Tools and the pinned Qt development kit:
 

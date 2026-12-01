@@ -1,0 +1,98 @@
+#pragma once
+
+#include <windows.h>
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+
+class FastInputInterval final {
+public:
+    ~FastInputInterval() { restore(); }
+    FastInputInterval() = default;
+    FastInputInterval(const FastInputInterval &) = delete;
+    FastInputInterval &operator=(const FastInputInterval &) = delete;
+
+    const char *update(bool verifiedBuild, bool enabled) {
+        if (!verifiedBuild) return "unsupported";
+        if (!context_) context_ = locate();
+        if (!context_) return "unsupported";
+
+        if (!enabled) return restore() && matches(defaultContext_) ? "inactive" : "error";
+        if (ownsInterval_) return matches(fastContext_) && finishWrite() ? "active" : "error";
+        if (matches(defaultContext_) && write(true)) return "active";
+        restore();
+        return "error";
+    }
+
+    bool restore() {
+        if (ownsInterval_) {
+            if (matches(fastContext_)) return write(false);
+            if (!matches(defaultContext_)) {
+                finishWrite();
+                return false;
+            }
+            ownsInterval_ = false;
+        }
+        return finishWrite();
+    }
+
+private:
+    // Stream Deck 7.6.0.23012, ESDDeviceComm controller-poll success and idle rescheduling.
+    static constexpr std::uintptr_t contextOffset_ = 0x5943A0;
+    static constexpr std::size_t immediateOffset_ = 11, immediateSize_ = 4;
+    using Context = std::array<std::uint8_t, 24>;
+    static constexpr Context defaultContext_{
+        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
+        0xf0, 0xfa, 0x02, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
+    };
+    static constexpr Context fastContext_{
+        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x40,
+        0x4b, 0x4c, 0x00, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
+    };
+
+    static std::uint8_t *locate() {
+        const auto image = GetModuleHandleW(nullptr);
+        if (!image) return nullptr;
+        const auto address = reinterpret_cast<std::uintptr_t>(image) + contextOffset_;
+        auto *context = reinterpret_cast<std::uint8_t *>(address);
+        MEMORY_BASIC_INFORMATION region{};
+        if (!VirtualQuery(context, &region, sizeof(region)) || region.State != MEM_COMMIT ||
+            region.Type != MEM_IMAGE || region.AllocationBase != image ||
+            (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+            (region.Protect & 0xff) != PAGE_EXECUTE_READ ||
+            address + defaultContext_.size() > reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize)
+            return nullptr;
+        return context;
+    }
+
+    bool matches(const Context &expected) const {
+        return std::memcmp(context_, expected.data(), expected.size()) == 0;
+    }
+
+    bool write(bool enable) {
+        auto *immediate = context_ + immediateOffset_;
+        DWORD protection = 0;
+        if (!VirtualProtect(immediate, immediateSize_, PAGE_EXECUTE_READWRITE, &protection)) return false;
+        if (!originalProtection_) originalProtection_ = protection;
+        const auto &expected = enable ? fastContext_ : defaultContext_;
+        std::memcpy(immediate, expected.data() + immediateOffset_, immediateSize_);
+        ownsInterval_ = enable;
+        cacheDirty_ = true;
+        return finishWrite() && matches(expected);
+    }
+
+    bool finishWrite() {
+        if (cacheDirty_ && FlushInstructionCache(GetCurrentProcess(), context_ + immediateOffset_, immediateSize_))
+            cacheDirty_ = false;
+        DWORD unused = 0;
+        if (originalProtection_ && VirtualProtect(context_ + immediateOffset_, immediateSize_, originalProtection_, &unused))
+            originalProtection_ = 0;
+        return !cacheDirty_ && !originalProtection_;
+    }
+
+    std::uint8_t *context_ = nullptr;
+    bool ownsInterval_ = false;
+    bool cacheDirty_ = false;
+    DWORD originalProtection_ = 0;
+};
