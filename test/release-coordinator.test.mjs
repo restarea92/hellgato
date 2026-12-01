@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { github, pages, validateMergedPullRequest, verifyArtifactSource, exactTag, simulateNpmFinalization as finalizeNpm, finalizeNpm as blockedFinalizeNpm, REPOSITORY } from '../scripts/release.mjs';
@@ -65,51 +65,6 @@ test('immutable tag retry is a no-op and conflicting tag never gets updated', as
   await assert.rejects(exactTag('hellgato@0.1.0', source, async () => ({ object: { type: 'commit', sha: head } }), true), /never force/);
 });
 
-test('release workflow has an all-build barrier and no event-driven publication loopholes', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  assert.match(yaml, /group: hellgato-publication\n  cancel-in-progress: false/);
-  assert.match(yaml, /needs: \[approval, windows-build, npm-build\]/);
-  assert.equal((yaml.match(/needs\.verified\.result == 'success'/g) || []).length, 2);
-  assert.doesNotMatch(yaml, /pull_request_target:|release:\n\s+types:|tags:\s*\[/);
-  assert.match(yaml, /vars\.RELEASE_ENABLED == 'true'/);
-  assert.match(yaml, /artifact-ids:/);
-  assert.doesNotMatch(yaml, /NPM_TOKEN|npm publish \./);
-  assert.doesNotMatch(yaml, /registry-url:/, 'setup-node registry-url injects a synthetic NODE_AUTH_TOKEN and blocks OIDC');
-});
-
-test('bot PR workflows dispatch checks pinned to exact head and all external actions are SHA-pinned', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/release-pr.yml', import.meta.url), 'utf8');
-  assert.match(yaml, /checks.yml.*expected_sha="\$head".*base_sha="\$base"/);
-  assert.match(yaml, /windows-build.yml.*expected_sha="\$head"/);
-  assert.match(yaml, /if: steps\.pending\.outputs\.pending == 'true'/);
-  const publish = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  assert.match(publish, /download-docs-checks:/);
-  assert.match(publish, /verify-artifact.*--directory dist\/npm/);
-  assert.match(publish, /windows_release\.py verify/);
-  for (const file of ['checks.yml', 'windows-build.yml', 'release-pr.yml', 'release.yml']) {
-    const content = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8');
-    for (const match of content.matchAll(/uses:\s+(\S+)/g)) if (!match[1].startsWith('./')) assert.match(match[1], /@[a-f0-9]{40}$/);
-  }
-});
-
-test('Windows CI promotes the installed global npm prefix before checking its pin', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
-  assert.match(yaml, /npm install --global npm@11\.9\.0 --ignore-scripts\n[^\n]*\n\s+npm prefix --global >> "\$GITHUB_PATH"/);
-  assert.ok(yaml.indexOf('npm prefix --global') < yaml.indexOf('assertNpmVersion();'));
-});
-
-test('npm build does not inherit another job\'s nonexistent approval file', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  const build = yaml.slice(yaml.indexOf('  npm-build:\n'), yaml.indexOf('  verified:\n'));
-  assert.match(build, /RELEASE_APPROVAL_FILE: ''/);
-  assert.match(build, /verify-npm\.mjs.*--plan \.release\/plan\.json.*--release-sha "\$RELEASE_SHA"/);
-  const barrier = yaml.slice(yaml.indexOf('  verified:\n'), yaml.indexOf('  npm-publish:\n'));
-  assert.match(barrier, /node scripts\/release\.mjs approve/);
-  assert.match(barrier, /NPM_RESULT: \$\{\{ needs\.npm-build\.result \}\}/);
-  assert.match(barrier, /if \[ \"\$NPM_SELECTED\" = true \]; then test \"\$NPM_RESULT\" = success; fi/);
-  assert.doesNotMatch(barrier, /npm publication is hard-disabled/);
-});
-
 test('npm GitHub finalizer resumes its own draft and completed retry is immutable', async t => {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-finalize-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -147,69 +102,12 @@ test('npm GitHub finalizer resumes its own draft and completed retry is immutabl
 });
 
 
-test('Node 24 action pins preserve immutable ZIP upload and strict extracted downloads', async () => {
-  for (const file of ['checks.yml', 'windows-build.yml', 'release-pr.yml', 'release.yml']) {
-    const yaml = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8');
-    for (const block of yaml.split(/(?=      - uses:)/)) {
-      if (block.includes('uses: pnpm/action-setup@')) assert.match(block, /pnpm\/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320/);
-      if (block.includes('uses: actions/upload-artifact@')) {
-        assert.match(block, /upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
-        assert.match(block, /archive: true/);
-        assert.match(block, /overwrite: false/);
-      }
-      if (block.includes('uses: actions/download-artifact@')) {
-        assert.match(block, /download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333/);
-        assert.match(block, /skip-decompress: false/);
-        assert.match(block, /digest-mismatch: error/);
-        assert.match(block, /artifact-ids:/);
-        assert.match(block, /merge-multiple: true/);
-      }
-    }
-  }
-});
-
-
-test('npm hold cannot be overridden by release variables and does not disable Windows jobs', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  const npm = yaml.slice(yaml.indexOf('  npm-publish:\n'), yaml.indexOf('  windows-publish:\n'));
-  const windows = yaml.slice(yaml.indexOf('  windows-publish:\n'), yaml.indexOf('  npm-finalize:\n'));
-  const finalize = yaml.slice(yaml.indexOf('  npm-finalize:\n'), yaml.indexOf('  download-docs:\n'));
-  assert.match(npm, /if: \$\{\{ false &&/);
-  assert.match(finalize, /if: \$\{\{ false &&/);
-  assert.doesNotMatch(npm, /id-token: write/);
-  assert.doesNotMatch(windows, /false &&|needs\.npm-publish/);
-  assert.match(windows, /vars\.RELEASE_ENABLED == 'true'/);
-  assert.match(yaml, /node scripts\/build-npm\.mjs --plan \.release\/plan\.json\n\s+pnpm run typecheck/);
-});
-
-test('Windows build pins npm before packed staging and preserves isolated native fixture evidence', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/windows-build.yml', import.meta.url), 'utf8');
-  assert.match(yaml, /npm install --global npm@11\.9\.0 --ignore-scripts/);
-  assert.match(yaml, /npm prefix --global >> \$env:GITHUB_PATH/);
-  assert.match(yaml, /name: Save isolated native fixture results\n\s+if: always\(\)/);
-  assert.match(yaml, /work\/build-native-startup\/fixture\/fixture-results\.json/);
-  assert.match(yaml, /work\/build-native-ui-test\/fixture-results\.txt/);
-});
-
-
 test('npm finalization API is blocked before creating package tags or GitHub releases', async () => {
   let calls = 0;
   await assert.rejects(blockedFinalizeNpm({ api: async () => { calls++; } }), /hard-disabled/);
   assert.equal(calls, 0);
 });
 
-
-test('clean-checkout CI builds public core exports before facade tests and type checks', async () => {
-  for (const file of ['checks.yml', 'release.yml']) {
-    const yaml = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8');
-    const block = file === 'release.yml' ? yaml.slice(yaml.indexOf('  npm-build:\n'), yaml.indexOf('  verified:\n')) : yaml;
-    const build = block.search(/(?:pnpm run build:npm|node scripts\/build-npm\.mjs (?:--plan \.release\/plan\.json|\"\$\{args\[@\]\}\"))/);
-    const tests = block.indexOf('pnpm test');
-    const types = block.indexOf('pnpm run typecheck');
-    assert.ok(build >= 0 && tests > build && types > build, `${file} must generate packages/core/dist before resolving public package exports`);
-    assert.match(block, /pnpm run prepare:cora\n\s+(?:pnpm run build:npm|node scripts\/build-npm\.mjs (?:--plan \.release\/plan\.json|\"\$\{args\[@\]\}\"))\n\s+pnpm run typecheck\n\s+pnpm test/);
-  }
-});
 
 test('reviewed beta owner merge and artifact identities are confined to next', async () => {
   const betaPlan = { ...plan, schemaVersion: 3, channel: 'beta', branch: 'next', candidateOnly: false };

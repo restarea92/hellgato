@@ -382,6 +382,8 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /push:\n    branches: \[main\]\n    paths: \['packages\/windows-release\/package\.json'\]/);
   assert.match(workflow, /options: \[draft, publish\]\n        default: draft/);
+  assert.match(workflow, /concurrency:\n  group: windows-release\n  cancel-in-progress: false/);
+  assert.match(workflow, /^  release:\n    needs: \[preflight, build\]/m);
   assert.match(workflow, /artifact-ids: \$\{\{ needs\.build\.outputs\.artifact-id \}\}/);
   assert.match(workflow, /digest-mismatch: error/);
   assert.match(workflow, /source-sha: \$\{\{ needs\.preflight\.outputs\.source-sha \}\}/);
@@ -395,4 +397,7 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
   assert.equal((workflow.match(/GH_TOKEN:/g) ?? []).length, 1);
   assert.doesNotMatch(workflow + build, /npm publish|git push|pull_request_target/);
+  for (const [, action] of (workflow + '\n' + build).matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gm)) {
+    if (!action.startsWith('./')) assert.match(action, /@[a-f0-9]{40}$/);
+  }
 });
