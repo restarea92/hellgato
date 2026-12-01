@@ -226,7 +226,8 @@ fn run_installer(path: &Path) -> Result<(), &'static str> {
     };
 
     let installer: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let verb: Vec<_> = "runas".encode_utf16().chain(Some(0)).collect();
+    // Inno Setup needs the caller's token to run its per-user upgrade steps.
+    let verb: Vec<_> = "open".encode_utf16().chain(Some(0)).collect();
     let mut request = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,

@@ -91,9 +91,9 @@ begin
   ExtractTemporaryFile('setup-user.ps1');
   ExtractTemporaryFile('setup-rust-user.ps1');
   ExtractTemporaryFile('HellgatoStreamDog.exe');
-  if not ExecAsOriginalUser(ExpandConstant('{tmp}\HellgatoStreamDog.exe'),'--stop',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '기존 Rust 앱을 종료하지 못했습니다.'; exit; end;
   UserContext := ExpandConstant('{tmp}\hellgato-user.ini');
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-user.ps1') + '" -Mode Initialize -ContextFile "' + UserContext + '"',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
+  if not ExecAsOriginalUser(ExpandConstant('{tmp}\HellgatoStreamDog.exe'),'--stop',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '기존 Rust 앱을 종료하지 못했습니다.'; exit; end;
   CleanLegacy := DirExists(ExpandConstant('{app}\_internal')) or FileExists(ExpandConstant('{app}\Hellgato.exe')) or FileExists(ExpandConstant('{app}\HellgatoWorker.exe')) or FileExists(ExpandConstant('{app}\HellgatoMiraboxWorker.exe'));
   if CleanLegacy then begin
     if not RegQueryStringValue(HKLM64,'Software\Microsoft\Windows\CurrentVersion\Uninstall\{FB7179C2-B55A-487C-B462-C50E15F91B1B}_is1','InstallLocation',RegisteredDir) then begin
