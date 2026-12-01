@@ -1,11 +1,11 @@
 # Stream Dog user guide
 
-The Windows x64 **0.3.1 release** bundles a Rust management app, Node core and independent Rust device adapters. No Python installation or StreamDock app is required.
+The Windows x64 release bundles a Rust management app, Node core and independent Rust device adapters. No Python installation or StreamDock app is required.
 
 ## Installation and updates
 
 1. Install the official [Stream Deck app](https://www.elgato.com/downloads).
-2. Download the installer and checksum from the [0.3.1 release](https://github.com/restarea92/hellgato/releases/tag/v0.3.1), finish active work, then run setup. The installer is unsigned.
+2. Download the installer and checksum from the [latest Windows release](https://github.com/restarea92/hellgato/releases/latest), finish active work, then run setup. The installer is unsigned.
 3. Setup automatically closes Hellgato and Stream Deck. It removes verified Hellgato-owned legacy Python workers and runtime files from the registered installation while preserving settings, profiles and plugins. Stream Deck reopens afterward if it was running; the desktop apps launch without installer elevation.
 4. Open Stream Dog, select the matching adapter, discover the USB device and connect it. Close other software using the same USB device, including REA Bridge.
 5. If Stream Deck does not find it, add a Network Device at `127.0.0.1:5343` and confirm pairing. Additional devices use their own connection details.

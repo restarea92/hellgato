@@ -4,7 +4,7 @@
 
 **Unofficial hardware. Official software.** Use compatible controllers with the official Elgato Stream Deck app. Stream Dog manages the connection; Stream Deck runs your profiles, actions and plugins. No StreamDock app is required.
 
-[Download 0.3.1 for Windows x64](https://github.com/restarea92/hellgato/releases/download/v0.3.1/Hellgato-0.3.1-Setup.exe) · [Release notes and SHA-256](https://github.com/restarea92/hellgato/releases/tag/v0.3.1) · [Website](https://hellgato-streamdog.vercel.app)
+[Windows x64 installer, release notes and SHA-256](https://github.com/restarea92/hellgato/releases/latest) · [Website](https://hellgato-streamdog.vercel.app)
 
 ## Get started
 

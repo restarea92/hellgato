@@ -10,19 +10,15 @@ const invariant = (value, message) => { if (!value) throw new Error(message); };
 const stable = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const encode = value => JSON.stringify(value, null, 2) + '\n';
 
-export function downloadFiles(readme, latest, baseSha) {
+export function downloadFiles(latest, baseSha) {
   invariant(latest && stable.test(latest.version) && latest.tag === `v${latest.version}`, 'No confirmed Windows stable selected');
   const prefix = `https://github.com/${REPOSITORY}/releases`;
   invariant(latest.url === `${prefix}/tag/${latest.tag}` && latest.installerUrl === `${prefix}/download/${latest.tag}/Hellgato-${latest.version}-Setup.exe` && latest.checksumUrl === `${latest.installerUrl}.sha256`, 'Unexpected public Windows URLs');
   invariant(/^[a-f0-9]{40}$/.test(baseSha), 'Documentation update requires exact main SHA');
-  const link = /https:\/\/github\.com\/restarea92\/hellgato\/releases\/download\/v\d+\.\d+\.\d+\/Hellgato-\d+\.\d+\.\d+-Setup\.exe/g;
-  invariant((readme.match(link) || []).length === 2 && (readme.match(/\*\*Version:\*\* `\d+\.\d+\.\d+`/g) || []).length === 1, 'README download markers changed; review required');
-  const updated = readme.replace(link, latest.installerUrl).replace(/\*\*Version:\*\* `\d+\.\d+\.\d+`/, `**Version:** \`${latest.version}\``);
   const files = {
-    'README.md': updated,
     '.release/published-windows.json': encode({ schemaVersion: 1, component: 'windows', version: latest.version, tag: latest.tag, releaseUrl: latest.url, installerUrl: latest.installerUrl, checksumUrl: latest.checksumUrl }),
   };
-  files[`.release/no-release/windows-download-${latest.version.replaceAll('.', '-')}.json`] = encode({ schemaVersion: 1, baseSha, reason: 'Update only the public download documentation after the Windows component resolver verified the published installer, checksum and release provenance. No packaged source or release intent changes.', paths: Object.keys(files) });
+  files[`.release/no-release/windows-download-${latest.version.replaceAll('.', '-')}.json`] = encode({ schemaVersion: 1, baseSha, reason: 'Record the public Windows download after the Windows component resolver verified the published installer, checksum and release provenance. No packaged source or release intent changes.', paths: Object.keys(files) });
   return files;
 }
 
@@ -36,10 +32,7 @@ export async function createDownloadPullRequest({ latest, api = github }) {
   }
   const head = await api('git/ref/heads/main');
   const baseSha = head.object?.sha;
-  const original = await api(`contents/README.md?ref=${baseSha}`);
-  invariant(original.encoding === 'base64' && typeof original.content === 'string', 'Cannot read current README');
-  const readme = Buffer.from(original.content.replace(/\n/g, ''), 'base64').toString('utf8');
-  const files = downloadFiles(readme, latest, baseSha);
+  const files = downloadFiles(latest, baseSha);
   const base = await api(`git/commits/${baseSha}`);
   const tree = await api('git/trees', { method: 'POST', body: { base_tree: base.tree.sha, tree: Object.entries(files).map(([path, content]) => ({ path, mode: '100644', type: 'blob', content })) } });
   let ref = await api(`git/ref/heads/${branch}`, { missing: true });
@@ -47,10 +40,10 @@ export async function createDownloadPullRequest({ latest, api = github }) {
     const existing = await api(`git/commits/${ref.object.sha}`);
     invariant(existing.tree.sha === tree.sha && existing.parents.length === 1 && existing.parents[0].sha === baseSha, 'Existing docs branch differs; never overwrite unknown work');
   } else {
-    const commit = await api('git/commits', { method: 'POST', body: { message: `docs: point Windows downloads to confirmed ${latest.tag}`, tree: tree.sha, parents: [baseSha] } });
+    const commit = await api('git/commits', { method: 'POST', body: { message: `docs: record Windows downloads for ${latest.tag}`, tree: tree.sha, parents: [baseSha] } });
     ref = await api('git/refs', { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: commit.sha } });
   }
-  const pr = await api('pulls', { method: 'POST', body: { title: `docs: update confirmed Windows download to ${latest.version}`, head: branch, base: 'main', draft: true, body: `Windows ${latest.version} is published and its installer/checksum were independently verified by the component-aware resolver.\n\n${latest.url}\n\nThis PR updates only README download links, the confirmed publication record and a scoped no-release explanation. It does not change versions, source, workflows or release intent. No automatic merge is enabled.\n\n${marker}` } });
+  const pr = await api('pulls', { method: 'POST', body: { title: `docs: record confirmed Windows download for ${latest.version}`, head: branch, base: 'main', draft: true, body: `Windows ${latest.version} is published and its installer/checksum were independently verified by the component-aware resolver.\n\n${latest.url}\n\nThis PR records the confirmed Windows download. It does not change versions, source, workflows or release intent. No automatic merge is enabled.\n\n${marker}` } });
   return pr.html_url;
 }
 
