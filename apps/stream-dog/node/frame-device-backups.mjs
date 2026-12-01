@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
 const missing = error => error.code === 'ENOENT';
+const changedSource = '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.';
 async function plain(path) {
   const value = await lstat(path);
   requireValue(!value.isSymbolicLink(), 'Backup paths cannot be redirected');
@@ -45,14 +46,32 @@ async function fileHash(path) {
   for await (const bytes of createReadStream(path)) hash.update(bytes);
   return hash.digest('hex');
 }
+async function sourceStat(path, observations) {
+  const info = await stat(path, { bigint: true });
+  const previous = observations.get(path);
+  if (previous) {
+    requireValue(['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every(key => info[key] === previous[key]), changedSource);
+  } else {
+    observations.set(path, info);
+  }
+  return info;
+}
+async function sourceEntries(path, directories) {
+  const names = (await readdir(path)).sort();
+  const previous = directories.get(path);
+  if (previous) requireValue(previous.length === names.length && previous.every((name, index) => name === names[index]), changedSource);
+  else directories.set(path, names);
+  return names;
+}
 async function copyTree(source, target, backup, ancestors = new Set()) {
-  const { base, inventory, skippedLinks } = backup;
+  const { base, inventory, observations, skippedLinks } = backup;
   let info;
   try {
-    info = await stat(source);
+    info = await sourceStat(source, observations);
   } catch (error) {
     if (!skippedLinks || !missing(error) || !(await lstat(source)).isSymbolicLink()) throw error;
     skippedLinks.push(relative(base, target).replaceAll('\\', '/'));
+    backup.brokenLinks.push(source);
     return false;
   }
   if (info.isDirectory()) {
@@ -60,15 +79,13 @@ async function copyTree(source, target, backup, ancestors = new Set()) {
     requireValue(!ancestors.has(actual) && (back.startsWith('..') || isAbsolute(back)), 'Backup source contains a directory cycle');
     const parents = new Set([...ancestors, actual]);
     await mkdir(target, { recursive: true });
-    for (const name of await readdir(source)) await copyTree(join(source, name), join(target, name), backup, parents);
+    for (const name of await sourceEntries(source, backup.directories)) await copyTree(join(source, name), join(target, name), backup, parents);
     return true;
   }
   requireValue(info.isFile(), 'Backup source contains a special file');
   await mkdir(dirname(target), { recursive: true });
   await copyFile(source, target);
-  const after = await stat(source);
-  requireValue(after.size === info.size && after.mtimeMs === info.mtimeMs, '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.');
-  inventory.push({ path: relative(base, target).replaceAll('\\', '/'), bytes: info.size, sha256: await fileHash(target) });
+  inventory.push({ path: relative(base, target).replaceAll('\\', '/'), bytes: Number(info.size), sha256: await fileHash(target) });
   return true;
 }
 
@@ -85,15 +102,19 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
   const staging = target + '.partial';
   await mkdir(staging);
   const files = [], skippedLinks = [];
-  const backup = { base: staging, inventory: files };
+  const observations = new Map();
+  const backup = { base: staging, inventory: files, observations, directories: new Map(), brokenLinks: [] };
   try {
     let profiles = 0;
     const profileRoot = join(source, 'ProfilesV3');
     await plain(source); await plain(profileRoot);
-    for (const name of await readdir(profileRoot)) {
+    await sourceStat(source, observations); await sourceStat(profileRoot, observations);
+    for (const name of await sourceEntries(profileRoot, backup.directories)) {
       if (!name.endsWith('.sdProfile')) continue;
       const path = join(profileRoot, name); await plain(path);
-      const manifest = await json(join(path, 'manifest.json'));
+      const manifestPath = join(path, 'manifest.json');
+      await sourceStat(manifestPath, observations);
+      const manifest = await json(manifestPath);
       const uuid = manifest.Device?.UUID;
       if (typeof uuid === 'string' && uuid.endsWith(`/${device.serial}]`)) {
         await copyTree(path, join(staging, 'StreamDeck/ProfilesV3', name), backup); profiles++;
@@ -102,7 +123,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
     requireValue(profiles > 0, 'No Stream Deck profiles belong to the selected device');
     const shared = [];
     const excluded = new Set(['ProfilesV3', 'BackupV3', 'logs', 'Dumps', 'Sentry', 'NodeJS']);
-    for (const name of await readdir(source)) {
+    for (const name of await sourceEntries(source, backup.directories)) {
       if (excluded.has(name)) continue;
       if (await copyTree(join(source, name), join(staging, 'StreamDeck', name), { ...backup, skippedLinks })) shared.push(name);
     }
@@ -113,6 +134,14 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
         await run('reg.exe', ['export', 'HKCU\\Software\\Elgato Systems GmbH\\StreamDeck', registry, '/y'], { windowsHide: true, timeout: 10000 });
         files.push({ path: 'StreamDeck.reg', bytes: (await lstat(registry)).size, sha256: await fileHash(registry) });
       } catch (error) { if (error.code !== 1) throw error; }
+    }
+    // A later edit can invalidate files that were already copied or add an asset
+    // after its directory was enumerated. Check the whole source set before publishing.
+    for (const path of observations.keys()) await sourceStat(path, observations);
+    for (const path of backup.directories.keys()) await sourceEntries(path, backup.directories);
+    for (const path of backup.brokenLinks) {
+      try { await stat(path); } catch (error) { if (missing(error)) continue; throw error; }
+      throw new Error(changedSource);
     }
     const createdLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt));
     const entry = { id, name: createdLabel, createdAt, createdLabel, device,
