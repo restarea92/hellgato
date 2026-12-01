@@ -52,8 +52,9 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   requireValue(!existsSync(destination), 'Bundle destination already exists; use a fresh directory');
   verifyWindowsSdkStage(sdk);
   requireValue(/^v24\./.test(execFileSync(node, ['--version'], { encoding: 'utf8' }).trim()), 'Node 24 is required');
-  for (const path of ['runtime', 'node', 'native/startup', 'adapters/mirabox/vendor', 'adapters/simulator']) mkdirSync(resolve(destination, path), { recursive: true });
+  for (const path of ['runtime', 'node', 'licenses', 'native/startup', 'adapters/mirabox/vendor', 'adapters/simulator']) mkdirSync(resolve(destination, path), { recursive: true });
   cpSync(node, resolve(destination, 'node/node.exe'));
+  cpSync(resolve(dirname(node), 'NODE-LICENSE.txt'), resolve(destination, 'licenses/NODE-LICENSE.txt'));
   cpSync(resolve(sdk, 'node_modules'), resolve(destination, 'runtime/node_modules'), { recursive: true, dereference: true });
   copyPackage('sharp', createRequire(resolve(root, 'package.json')), resolve(destination, 'runtime/node_modules'), new Set());
   for (const entry of readdirSync(resolve(root, 'apps/stream-dog/node'))) {
