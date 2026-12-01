@@ -17,7 +17,7 @@ const compositor = new FullFrameCompositor({ layout: workerData.layout, decodeIm
 
 function jpeg(data, width, height, rotation = 0) {
   return sharp(data, { raw: { width, height, channels: 3 } }).rotate(rotation)
-    .jpeg({ quality: 90, chromaSubsampling: '4:4:4', progressive: false }).toBuffer();
+    .jpeg({ quality: 90, chromaSubsampling: '4:4:4', progressive: false });
 }
 
 async function handle({ id, method, params = {} }) {
@@ -59,13 +59,15 @@ async function handle({ id, method, params = {} }) {
   if (method !== 'render') throw new TypeError(`Unknown renderer method: ${method}`);
   const started = performance.now();
   const frame = compositor.snapshot();
-  const [wireJpeg, frameJpeg] = await Promise.all([
-    jpeg(frame.data, frame.width, frame.height, workerData.layout.rotation ?? 0),
-    workerData.includePreview === false ? undefined : jpeg(frame.data, frame.width, frame.height),
+  const [wire, frameJpeg] = await Promise.all([
+    jpeg(frame.data, frame.width, frame.height, workerData.layout.rotation ?? 0).toBuffer({ resolveWithObject: true }),
+    workerData.includePreview === false ? undefined : jpeg(frame.data, frame.width, frame.height).toBuffer(),
   ]);
   const renderMs = performance.now() - started;
   metrics.renders++; metrics.renderMs += renderMs;
-  return { revision: frame.revision, width: frame.width, height: frame.height, wireJpeg, frameJpeg, sourceReceivedAt, renderMs, overlayActive: frame.overlayActive };
+  return { revision: frame.revision, width: frame.width, height: frame.height,
+    wireJpeg: wire.data, wireWidth: wire.info.width, wireHeight: wire.info.height,
+    frameJpeg, sourceReceivedAt, renderMs, overlayActive: frame.overlayActive };
 }
 
 // All patches and controls reach the canvas in arrival order, regardless of decoder completion time.
