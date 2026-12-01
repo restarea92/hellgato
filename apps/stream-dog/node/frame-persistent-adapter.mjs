@@ -12,8 +12,8 @@ export class PersistentFrameAdapter extends EventEmitter {
   status() { return { ...this.#worker?.status(), physicalConnected: this.#online, error: this.#failure ?? null }; }
   async #launch() {
     const worker = this.#create(); this.#worker = worker;
-    worker.on('event', event => { if (this.#online) this.emit('event', event); });
-    worker.on('failure', error => { void this.#offline(error); });
+    worker.on('event', event => { if (this.#worker === worker && this.#online) this.emit('event', event); });
+    worker.on('failure', error => { if (this.#worker === worker) void this.#offline(error); });
     const metadata = await worker.start();
     if (this.#metadata && JSON.stringify(metadata.layout) !== JSON.stringify(this.#metadata.layout)) throw new Error('Adapter layout changed during reconnect');
     this.#metadata = metadata; return metadata;

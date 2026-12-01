@@ -97,6 +97,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   let sourceOps = Promise.resolve(), inputOps = Promise.resolve(), sourceCount = 0, sourceBytes = 0;
   let sleeping = false, lastFrame, stoppedResolve, failure, inputSequence = 0, stopping, lastInputAt = null;
   let physicalGeneration = 0;
+  const physicalPresses = new Map(), virtualPresses = new Map();
   const saver = new FullFrameScreensaver();
   let lcdEpoch = saver.epoch, lcdAssembling = false, pendingLcdFrames = 0;
   let normalBrightness = config.brightness ?? 52;
@@ -113,6 +114,12 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   adapter.on('physical', value => {
     physicalGeneration++;
     state.deviceConnected = value.connected; state.usbError = value.error;
+    if (!value.connected) {
+      for (const [id, input] of physicalPresses) {
+        if (!virtualPresses.has(id)) bridge.submitInput({ ...input, state: 'up', sequence: ++inputSequence });
+      }
+      physicalPresses.clear();
+    }
     state.physicalDeviceId = value.deviceId;
     state.adapterPid = value.connected ? adapter.status().pid : null;
     state.vibrationSupported = value.connected && value.capabilities?.features?.vibration?.status === 'native';
@@ -134,6 +141,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     abortSignal?.removeEventListener('abort', abort);
     stopping = (async () => {
       bridge?.releaseInputs();
+      physicalPresses.clear(); virtualPresses.clear();
       await sourceOps.catch(() => {}); await inputOps.catch(() => {});
       const results = await Promise.allSettled([scheduler?.close(), bridge?.stop()]);
       const metrics = renderer ? await renderer.request('stats').catch(() => null) : null;
@@ -355,9 +363,22 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     adapter.on('failure', fail);
     await restoreVibration();
     checkpoint();
-    const forwardInput = event => {
+    function submitInput(input, virtual) {
+      if (input.type !== 'key' && !(input.type === 'dial' && input.kind === 'press')) return bridge.submitInput(input);
+      const id = `${input.type}:${input.index}`;
+      const presses = virtual ? virtualPresses : physicalPresses;
+      const heldByOther = (virtual ? physicalPresses : virtualPresses).has(id);
+      // Both sources share one pressed-state bit on the host.
+      if (!heldByOther && !bridge.submitInput(input)) return false;
+      if (input.state === 'down') presses.set(id, input);
+      else presses.delete(id);
+      return !heldByOther;
+    }
+    const forwardInput = (event, virtual = false) => {
       if (event.event === 'state') log('adapter-state', { detail: event });
-      if (event.event !== 'input' || event.virtual !== true && !state.deviceConnected || state.stopping) return;
+      if (event.event !== 'input' || !virtual && !state.deviceConnected || state.stopping) return;
+      const observedGeneration = physicalGeneration;
+      const stale = () => state.stopping || !virtual && observedGeneration !== physicalGeneration;
       const observedAt = performance.now();
       state.inputObserved++;
       if (event.type === 'key') state.keyInputObserved++;
@@ -365,11 +386,15 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       const sourceBarrier = sourceOps;
       if (wakeFromSaver) saver.wake();
       inputOps = inputOps.then(async () => {
-        if (wakeFromSaver) { await sourceBarrier; await restoreNormal(); }
-        if (!bridge?.childConnected) return;
+        if (wakeFromSaver) {
+          await sourceBarrier;
+          if (stale()) return;
+          await restoreNormal();
+        }
+        if (stale() || !bridge?.childConnected) return;
         const input = { deviceId: device.id, sessionId, generation, sequence: ++inputSequence, type: event.type };
         for (const key of ['index', 'state', 'kind', 'delta', 'gesture', 'x', 'y', 'endX', 'endY']) if (event[key] !== undefined) input[key] = event[key];
-        if (bridge.submitInput(input)) {
+        if (submitInput(input, virtual)) {
           state.inputForwarded++; lastInputAt = performance.now();
           if (event.type === 'key') state.keyInputForwarded++;
           measure('inputForward', lastInputAt - observedAt);
@@ -386,6 +411,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       bridge.on('output', receive);
       bridge.on('lcdFrameStarted', () => { lcdEpoch = saver.epoch; lcdAssembling = true; });
       bridge.on('connection', () => {
+        if (!bridge.childConnected) { physicalPresses.clear(); virtualPresses.clear(); }
         const connected = bridge.primaryConnected && bridge.childConnected;
         if (connected && !state.hostConnected) state.hostConnections++;
         state.hostConnected = connected; state.everHostConnected ||= connected;
@@ -406,7 +432,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });
-    onReady({ stop, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input', virtual: true }); }, configure(settings) {
+    onReady({ stop, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
       if (state.stopping) return Promise.reject(new Error('Session is stopping'));
       const operation = sourceOps.then(async () => {
         if (settings.brightness !== undefined) await control({ control: 'brightness', value: settings.brightness });
