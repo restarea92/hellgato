@@ -164,18 +164,31 @@ pub fn configure(context: &egui::Context) {
         .text_styles
         .insert(egui::TextStyle::Heading, FontId::proportional(20.0));
     context.set_style_of(egui::Theme::Dark, style);
-    if let Ok(font) = std::fs::read("C:/Windows/Fonts/malgun.ttf") {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts
-            .font_data
-            .insert("korean".into(), egui::FontData::from_owned(font).into());
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "korean".into());
-        context.set_fonts(fonts);
+
+    let mut fonts = egui::FontDefinitions::default();
+    let proportional = fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default();
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        let directory = std::path::PathBuf::from(windows).join("Fonts");
+        for file in ["malgun.ttf", "segoeui.ttf"] {
+            if let Ok(data) = std::fs::read(directory.join(file)) {
+                fonts
+                    .font_data
+                    .insert(file.into(), egui::FontData::from_owned(data).into());
+                proportional.insert(0, file.into());
+            }
+        }
     }
+    let mut wanted_sans =
+        egui::FontData::from_static(include_bytes!("../assets/fonts/WantedSans-Regular.otf"));
+    wanted_sans.tweak.hinting = Some(false);
+    fonts
+        .font_data
+        .insert("wanted-sans".into(), wanted_sans.into());
+    proportional.insert(0, "wanted-sans".into());
+    context.set_fonts(fonts);
 }
 
 pub fn texture(context: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
