@@ -400,7 +400,7 @@ function assertPublicationBaseline(plan, existing, pkg) {
       `Normal release requires the published stable baseline ${pkg.name}@${component.oldVersion}; registry latest is ${existing?.registryLatest ?? 'absent'}. Review bootstrap or a new release plan`);
   }
 }
-function assertLatestCanAdvance(existing, pkg) {
+export function assertLatestCanAdvance(existing, pkg) {
   const latest = existing?.registryLatest;
   if (latest === undefined || latest === null) return;
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(latest);
@@ -408,7 +408,7 @@ function assertLatestCanAdvance(existing, pkg) {
   const compared = compareStable(`${match[1]}.${match[2]}.${match[3]}`, pkg.version);
   invariant(compared < 0 || (compared === 0 && match[4]), `Refusing to move ${pkg.name} latest backwards`);
 }
-function registryMatches(existing, pkg) {
+export function registryMatches(existing, pkg) {
   invariant(!isMissing(existing) && existing.dist?.integrity === pkg.integrity, `Registry integrity conflict: ${pkg.name}@${pkg.version}; never overwrite or unpublish`);
   invariant(existing.verifiedTarball?.integrity === pkg.integrity && existing.verifiedTarball.sha256 === pkg.sha256 && existing.verifiedTarball.size === pkg.size, `Registry tarball bytes were not verified against the approved artifact: ${pkg.name}@${pkg.version}`);
 }
