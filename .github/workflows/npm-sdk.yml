@@ -1,0 +1,60 @@
+name: npm SDK
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/core/**'
+      - 'packages/hellgato/**'
+      - 'app/cora/**'
+      - 'test/fixtures/**'
+      - 'LICENSE'
+      - 'scripts/*npm*.mjs'
+      - 'scripts/*cora*.mjs'
+      - 'scripts/build-typescript.mjs'
+      - 'scripts/release-policy.mjs'
+      - 'test/architecture-*.test.mjs'
+      - 'test/bridge.test.mjs'
+      - 'test/cora.test.mjs'
+      - 'test/release-npm.test.mjs'
+      - 'test/**/*.mts'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - 'tsconfig.sdk*.json'
+      - '.github/workflows/npm-sdk.yml'
+  push:
+    branches: [main]
+    paths: ['packages/core/package.json', 'packages/hellgato/package.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - name: Install pinned tools and dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sdk-tools" npm@11.9.0 --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/sdk-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          pnpm install --frozen-lockfile
+      - name: Build and test the SDK
+        run: |
+          pnpm run typecheck
+          pnpm run build:npm
+          node --test test/architecture-core.test.mjs test/architecture-session.test.mjs \
+            test/architecture-typescript.test.mjs test/bridge.test.mjs test/cora.test.mjs test/release-npm.test.mjs
+      - name: Verify packed packages
+        run: |
+          pnpm run pack:npm
+          pnpm run test:npm
