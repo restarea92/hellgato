@@ -21,11 +21,9 @@ def export(master, prefix, windows_icon=False):
     artwork = artwork.crop(silhouette.getbbox())
     frames = []
     for size in SIZES:
-        inset = 0 if size <= 256 else round(size * .01)
         image = Image.new('RGBA', (size, size))
         resampling = Image.Resampling.LANCZOS if size <= 96 else Image.Resampling.NEAREST
-        artwork_size = size - inset * 2
-        scale = artwork_size / max(artwork.size)
+        scale = size / max(artwork.size)
         resized = artwork.resize(tuple(max(1, round(side * scale)) for side in artwork.size), resampling)
         image.alpha_composite(resized, ((size - resized.width) // 2, (size - resized.height) // 2))
         if size == 64:

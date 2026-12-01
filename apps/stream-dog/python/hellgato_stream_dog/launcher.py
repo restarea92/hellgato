@@ -298,7 +298,7 @@ class Session:
         self.status('detail.device', 'starting')
         with BRIDGE_LOG as log:
             logging.info('Starting bridge for prepared host pid=%s created=%s', host.pid, host.created)
-            self.bridge = subprocess.Popen(command('apps/stream-dog/python/hellgato_stream_dog/ipc_bridge.py', '--init'),
+            self.bridge = subprocess.Popen(command('apps/stream-dog/python/hellgato_stream_dog/ipc_bridge.py'),
                                            cwd=STATE, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                            stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
                                            creationflags=subprocess.CREATE_NO_WINDOW)

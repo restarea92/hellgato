@@ -138,7 +138,7 @@ class PinnedSdkPreparation(unittest.TestCase):
         checks = (ROOT / '.github/workflows/checks.yml').read_text()
         self.assertIn('scripts/prepare-windows.py', checks)
         self.assertIn('test_installer_migration.ps1', checks)
-        self.assertIn('scripts/prepare-windows.py', (ROOT / 'scripts/build-windows.ps1').read_text())
+        self.assertIn('scripts/prepare-windows.py', (ROOT / '.github/workflows/windows-build.yml').read_text())
         source = (ROOT / 'scripts/prepare-windows.py').read_text()
         self.assertNotIn('api.github.com', source)
 
