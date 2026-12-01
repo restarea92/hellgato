@@ -1,22 +1,54 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, MANIFEST, assertNpmVersion, runTool, verifyArtifacts, digest, invariant, parseArgs, artifactOptions } from './npm-release.mjs';
 
+function installConsumer(directory, tarballs, environment) {
+  mkdirSync(directory);
+  writeFileSync(resolve(directory, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
+  writeFileSync(resolve(directory, 'user.npmrc'), '');
+  writeFileSync(resolve(directory, 'global.npmrc'), '');
+  runTool('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--offline', '--package-lock=false',
+    '--cache', resolve(directory, 'cache'), '--userconfig', resolve(directory, 'user.npmrc'),
+    '--globalconfig', resolve(directory, 'global.npmrc'), ...tarballs],
+  { cwd: directory, env: environment, stdio: 'inherit', timeout: 120000 });
+}
+
 export function smokeConsumer(artifactDir, manifest) {
   assertNpmVersion();
-  const consumer = realpathSync(mkdtempSync(resolve(tmpdir(), 'hellgato-npm-consumer-')));
-  const fromRoot = relative(realpathSync(ROOT), consumer);
+  const temporary = realpathSync(mkdtempSync(resolve(tmpdir(), 'hellgato-npm-consumer-')));
+  const fromRoot = relative(realpathSync(ROOT), temporary);
   invariant(isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`), 'Consumer must be outside the repository/workspace');
-  // An empty cache and both local tarballs make any hidden registry dependency fail.
+  // Each project uses an empty cache so undeclared registry dependencies fail offline.
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key) && !['NODE_PATH', 'NODE_OPTIONS', 'NODE_AUTH_TOKEN', 'NPM_TOKEN'].includes(key)));
   try {
-    writeFileSync(resolve(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-    writeFileSync(resolve(consumer, 'user.npmrc'), '');
-    writeFileSync(resolve(consumer, 'global.npmrc'), '');
-    runTool('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--offline', '--package-lock=false', '--cache', resolve(consumer, 'cache'), '--userconfig', resolve(consumer, 'user.npmrc'), '--globalconfig', resolve(consumer, 'global.npmrc'), ...manifest.packages.map(pkg => resolve(artifactDir, pkg.filename))], { cwd: consumer, env: environment, stdio: 'inherit', timeout: 120000 });
+    const core = manifest.packages.find(pkg => pkg.name === '@hellgato/core');
+    invariant(core, 'Missing @hellgato/core tarball');
+    const coreConsumer = resolve(temporary, 'core-only');
+    installConsumer(coreConsumer, [resolve(artifactDir, core.filename)], environment);
+    writeFileSync(resolve(coreConsumer, 'smoke.mjs'), `
+import assert from 'node:assert/strict';
+import { createBridge, createDeviceBridge } from '@hellgato/core';
+import { validateInputEvent } from '@hellgato/core/contracts';
+import schema from '@hellgato/core/schemas/contracts.schema.json' with { type: 'json' };
+assert.throws(() => import.meta.resolve('hellgato'), { code: 'ERR_MODULE_NOT_FOUND' });
+assert.equal(typeof createDeviceBridge, 'function');
+assert.ok(schema.$defs.InputEvent);
+const event = { deviceId: 'example', generation: 1, sequence: 1, type: 'key', index: 0, state: 'down' };
+assert.deepEqual(validateInputEvent(event), event);
+const bridge = await createBridge({ port: 0, childPort: 0 });
+try {
+  await bridge.start();
+  assert.ok(bridge.ports.primary > 0 && bridge.ports.child > 0);
+} finally { await bridge.stop(); }
+assert.deepEqual(bridge.ports, { primary: null, child: null });
+console.log('Standalone @hellgato/core tarball: public imports, contracts and bridge lifecycle passed');
+`);
+    execFileSync(process.execPath, [resolve(coreConsumer, 'smoke.mjs')], { cwd: coreConsumer, env: environment, stdio: 'inherit', timeout: 30000 });
+    const consumer = resolve(temporary, 'facade');
+    installConsumer(consumer, manifest.packages.map(pkg => resolve(artifactDir, pkg.filename)), environment);
     // Only this builder-side consumer check executes the pinned compiler. The
     // release publisher's verifyArtifacts path stays static and dependency-free.
     const compiler = resolve(ROOT, 'node_modules/typescript/bin/tsc');
@@ -146,7 +178,7 @@ assert.ok(conformance.checks.includes('cleanup'));
 console.log('Isolated installed tarballs: public exports/types/contracts/subpaths, legacy compatibility, non-N4 session, lifecycle, restart and stale-input rejection OK; no hardware tested');
 `);
     execFileSync(process.execPath, [resolve(consumer, 'smoke.mjs')], { cwd: consumer, env: environment, stdio: 'inherit', timeout: 30000 });
-  } finally { rmSync(consumer, { recursive: true, force: true }); }
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
 }
 export function verifyConsumerArtifacts(options = {}) {
   options = { artifactDir: resolve(ROOT, 'dist/npm'), ...options };
