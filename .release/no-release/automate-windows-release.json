@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "baseSha": "e73e7eb41b4b87d85a52bd176c86ae0e3d2b021c",
+  "reason": "Restore Windows installer publication after a reviewed version change on main. This changes release infrastructure without changing versions or shipped components.",
+  "paths": [
+    ".changeset/README.md",
+    ".github/pull_request_template.md",
+    ".github/workflows/windows-build.yml",
+    ".github/workflows/windows-release.yml",
+    ".release/components.json",
+    "docs/windows-releases.md",
+    "scripts/draft-windows-release.mjs",
+    "scripts/version-pr.mjs",
+    "test/test_windows_release.py",
+    "test/version-draft-release.test.mjs",
+    "test/version-management.test.mjs",
+    "test/version-pr.test.mjs"
+  ]
+}

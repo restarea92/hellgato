@@ -12,6 +12,7 @@ import { preflight } from '../scripts/draft-windows-release.mjs';
 
 const APP = '@hellgato/windows-release';
 const paths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.changeset/config.json', '.changeset/README.md', '.release/components.json', 'installer/hellgato.iss',
+  'apps/site/package.json', 'apps/stream-dog/rust/Cargo.toml', 'apps/stream-dog/rust/Cargo.lock',
   ...['core', 'hellgato', 'windows-release'].flatMap(name => [`packages/${name}/package.json`, `packages/${name}/CHANGELOG.md`])];
 async function fixture(t, changesets = []) {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-versions-'));
@@ -100,7 +101,7 @@ for (const [label, changesets, expected] of [
   const repository = 'restarea92/hellgato';
   const selected = preflight({ root, context: { repository, eventName: 'push', ref: 'refs/heads/main', workflowSha: sourceSha,
     event: { repository: { full_name: repository }, after: sourceSha, before: beforeSha, ref: 'refs/heads/main', forced: false, deleted: false } } });
-  assert.equal(selected.shouldRelease, true, 'Real generated version commit must be accepted by draft preflight');
+  assert.equal(selected.shouldRelease, true, 'Generated version metadata must pass release preflight');
   assert.equal(selected.version, expected[2]);
 });
 

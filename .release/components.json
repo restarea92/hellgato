@@ -125,6 +125,8 @@
         ".release/**",
         ".changeset/**",
         "scripts/check-release-impact.mjs",
+        "scripts/draft-windows-release.mjs",
+        "scripts/version-pr.mjs",
         "scripts/release-version.mjs",
         "scripts/sync-release-metadata.mjs",
         "scripts/release-lib.mjs",

@@ -12,6 +12,9 @@ async function commit(root) { git(root, 'add', '.'); git(root, 'commit', '-qm', 
 async function setVersion(root, version, { newNotes = true } = {}) {
   await put(root, 'packages/windows-release/package.json', { name: '@hellgato/windows-release', version, private: true });
   await put(root, 'app/release.json', { version, channel: 'stable' });
+  await put(root, 'apps/site/release.json', { version });
+  await put(root, 'apps/stream-dog/rust/Cargo.toml', `[package]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
+  await put(root, 'apps/stream-dog/rust/Cargo.lock', `[[package]]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
   await put(root, 'installer/version.iss', `; Generated metadata.\n#define AppVersion "${version}"\n#define AppVersionNumeric "${version}.65535"\n`);
   const entry = '### Patch Changes\n\n- Fix a Windows device connection and preserve diagnostic details.';
   await put(root, 'packages/windows-release/CHANGELOG.md', `# @hellgato/windows-release\n\n## ${version}\n\n${entry}\n`);
@@ -67,7 +70,17 @@ function fakeApi(fixture, { historical = true } = {}) {
       return structuredClone(release);
     }
     const releaseMatch = /^releases\/(\d+)$/.exec(path);
-    if (releaseMatch) return structuredClone(state.releases.find(r => r.id === Number(releaseMatch[1])));
+    if (releaseMatch) {
+      const release = state.releases.find(r => r.id === Number(releaseMatch[1]));
+      if (method === 'PATCH') {
+        assert.equal(release.draft, true);
+        assert.deepEqual(options.body, { draft: false, prerelease: false, make_latest: 'true' });
+        assert.equal(state.assets.get(release.id).length, 3);
+        state.tags.set(release.tag_name, { type: 'commit', sha: release.target_commitish });
+        Object.assign(release, options.body);
+      }
+      return structuredClone(release);
+    }
     const assetsMatch = /^releases\/(\d+)\/assets\?(.+)$/.exec(path);
     if (assetsMatch) {
       const releaseId = Number(assetsMatch[1]), params = new URLSearchParams(assetsMatch[2]);
@@ -112,14 +125,19 @@ test('ordinary push does no remote lookup or draft work', async t => {
 test('version-only guard rejects source edits, historical note edits, and dependency edits', async t => {
   const badSource = await fixture(t, { sourceEdit: true });
   assert.throws(() => preflight(badSource), /Unreviewed source change/);
-  for (const change of ['history', 'dependency']) {
+  for (const change of ['history', 'dependency', 'rust']) {
     const f = await fixture(t);
     if (change === 'history') await put(f.root, 'docs/releases/0.1.3.md', '# Rewritten historical notes\n');
-    else { const pkg = JSON.parse(await readFile(resolve(f.root, 'packages/windows-release/package.json'))); pkg.dependencies = { unsafe: '*' }; await put(f.root, 'packages/windows-release/package.json', pkg); }
+    if (change === 'dependency') {
+      const pkg = JSON.parse(await readFile(resolve(f.root, 'packages/windows-release/package.json')));
+      pkg.dependencies = { unsafe: '*' };
+      await put(f.root, 'packages/windows-release/package.json', pkg);
+    }
+    if (change === 'rust') await writeFile(resolve(f.root, 'apps/stream-dog/rust/Cargo.toml'), `[package]\nname = "hellgato-stream-dog"\nversion = "${f.version}"\nbuild = "other.rs"\n`);
     git(f.root, 'add', '.'); git(f.root, 'commit', '--amend', '--no-edit', '-q');
     const sha = git(f.root, 'rev-parse', 'HEAD'); git(f.root, 'update-ref', 'refs/remotes/origin/main', sha);
     f.context.workflowSha = f.context.sourceSha = f.context.event.after = sha;
-    assert.throws(() => preflight(f), /Unreviewed source change|beyond version/);
+    assert.throws(() => preflight(f), /Unreviewed source change|beyond version|Unexpected Rust/);
   }
 });
 
@@ -163,8 +181,55 @@ test('draft creation uploads three exact assets and leaves historical releases u
   const release = state.releases.at(-1);
   assert.equal(release.draft, true); assert.equal(release.target_commitish, f.sourceSha);
   assert.match(release.body, /Fix a Windows device connection/);
-  assert.deepEqual(state.assets.get(release.id).map(a => a.name), [f.name, `${f.name}.sha256`, 'Hellgato-0.1.4-CHANGELOG.md']);
+  assert.deepEqual(state.assets.get(release.id).map(a => a.name), [f.name, `${f.name}.sha256`, 'build-manifest.json']);
   assert.ok(state.writes.every(w => w.method === 'POST'));
+});
+
+test('Windows publication promotes a verified draft once and reruns are read-only', async t => {
+  const f = await fixture(t), { api, state } = fakeApi(f);
+  const publish = () => prepareDraft({ ...f, api, publish: true });
+  assert.equal((await publish()).status, 'published');
+  const writes = state.writes.length;
+  assert.equal(state.releases.at(-1).draft, false);
+  assert.equal(state.releases.at(-1).prerelease, false);
+  assert.equal(state.tags.get('v0.1.4').sha, f.sourceSha);
+  assert.equal((await publish()).status, 'already-public');
+  assert.equal(state.writes.length, writes);
+});
+
+test('a lost promotion response is recovered without republishing', async t => {
+  const f = await fixture(t), { api, state } = fakeApi(f);
+  const request = api.request.bind(api);
+  api.request = async (method, ...args) => {
+    const response = await request(method, ...args);
+    if (method === 'PATCH') throw new Error('Lost promotion response');
+    return response;
+  };
+  const publish = () => prepareDraft({ ...f, api, publish: true });
+  await assert.rejects(publish(), /Lost promotion response/);
+  const writes = state.writes.length;
+  assert.equal((await publish()).status, 'already-public');
+  assert.equal(state.writes.length, writes);
+});
+
+test('missing GitHub asset digest blocks publication before any promotion', async t => {
+  const f = await fixture(t), { api, state } = fakeApi(f);
+  await draft(f, api);
+  delete state.assets.get(500)[0].digest;
+  const writes = state.writes.length;
+  await assert.rejects(prepareDraft({ ...f, api, publish: true }), /digest is missing/);
+  assert.equal(state.writes.length, writes);
+  assert.equal(state.releases.at(-1).draft, true);
+});
+
+test('stable release retry never repairs a damaged public release', async t => {
+  const f = await fixture(t), { api, state } = fakeApi(f);
+  const publish = () => prepareDraft({ ...f, api, publish: true });
+  await publish();
+  const writes = state.writes.length;
+  state.assets.get(500).pop();
+  await assert.rejects(publish(), /missing verified assets/);
+  assert.equal(state.writes.length, writes);
 });
 
 test('complete draft retry is read-only and reuses the original attempt artifact', async t => {
@@ -291,6 +356,19 @@ test('production API adapter refuses unsafe writes and does not retry HTTP failu
   await assert.rejects(api.request('GET', 'releases'), /HTTP 503/); assert.equal(calls.length, 1);
 });
 
+test('stable API adapter permits only the stable promotion shape', async () => {
+  const calls = [];
+  const api = createGitHubApi({ token: 'fake-test-token', allowPublish: true, fetchImpl: async (...args) => {
+    calls.push(args);
+    return new Response('{}', { status: 200 });
+  } });
+  const body = { draft: false, prerelease: false, make_latest: 'true' };
+  await assert.rejects(api.request('PATCH', 'releases/1', { body: { ...body, target_commitish: 'main' } }));
+  await api.request('PATCH', 'releases/1', { body });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0][1].body), body);
+});
+
 test('asset redirects never forward authorization to object storage', async () => {
   const calls = [];
   const api = createGitHubApi({ token: 'fake-test-token', fetchImpl: async (url, options) => { calls.push({ url, options }); return calls.length === 1 ? new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/file?sig=example' } }) : new Response('installer'); } });
@@ -298,18 +376,23 @@ test('asset redirects never forward authorization to object storage', async () =
   assert.equal(calls[1].options.headers, undefined); assert.equal(calls[1].options.redirect, 'error');
 });
 
-test('workflow remains draft-only and downloads immutable original build outputs', async () => {
+test('workflow gates publication on main version preflight and uses exact build outputs', async () => {
   const workflow = await readFile(new URL('../.github/workflows/windows-release.yml', import.meta.url), 'utf8');
+  const build = await readFile(new URL('../.github/workflows/windows-build.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /\n  push:/);
+  assert.match(workflow, /push:\n    branches: \[main\]\n    paths: \['packages\/windows-release\/package\.json'\]/);
+  assert.match(workflow, /options: \[draft, publish\]\n        default: draft/);
   assert.match(workflow, /artifact-ids: \$\{\{ needs\.build\.outputs\.artifact-id \}\}/);
   assert.match(workflow, /digest-mismatch: error/);
-  assert.match(workflow, /source-sha: \$\{\{ inputs\.source_sha \}\}/);
-  assert.match(workflow, /ref: \$\{\{ needs\.build\.outputs\.source-sha \}\}/);
-  assert.match(workflow, /git merge-base --is-ancestor "\$SOURCE_SHA" origin\/main/);
-  assert.match(workflow, /sha256sum -c/);
-  assert.match(workflow, /--target "\$SOURCE_SHA"[^\n]+--draft --prerelease/);
+  assert.match(workflow, /source-sha: \$\{\{ needs\.preflight\.outputs\.source-sha \}\}/);
+  assert.match(workflow, /if: needs\.preflight\.outputs\.should-release == 'true'/);
+  assert.match(workflow, /node scripts\/draft-windows-release\.mjs preflight/);
+  assert.match(workflow, /node scripts\/draft-windows-release\.mjs publish/);
+  assert.match(workflow, /node scripts\/draft-windows-release\.mjs prepare/);
+  assert.match(build, /ref: \$\{\{ inputs\.source-sha \|\| github\.sha \}\}/);
+  assert.match(build, /artifact-digest: \$\{\{ steps\.artifact\.outputs\.artifact-digest \}\}/);
+  assert.match(build, /'Build source changed'/);
   assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
   assert.equal((workflow.match(/GH_TOKEN:/g) ?? []).length, 1);
-  assert.doesNotMatch(workflow, /draft:\s*false|npm publish|git push|RELEASE_ENABLED|windows_release\.py publish|github\.run_attempt/);
+  assert.doesNotMatch(workflow + build, /npm publish|git push|pull_request_target/);
 });
