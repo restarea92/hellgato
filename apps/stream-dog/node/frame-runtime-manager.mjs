@@ -115,10 +115,20 @@ export class FrameRuntimeManager {
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath: resolve(stateDir, 'settings.json'),
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
       port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, { createSession: this.#createSession, discover: this.#discover });
+    // Older linked sessions kept their discovered descriptor only in the parent.
+    if (!child.#devices.length && child.#settings.selectedDeviceId) {
+      const saved = this.#devices.find(device => device.id === child.#settings.selectedDeviceId &&
+        device.adapterId === child.#settings.selectedAdapterId);
+      if (saved) {
+        child.#devices = [structuredClone(saved)];
+        child.#save();
+      }
+    }
     this.#children.set(record.id, child); return child;
   }
   #save(settings = this.#settings) {
     settings.adapters = this.#registry.records();
+    settings.knownDevices = structuredClone(this.#devices);
     writeRuntimeJson(this.#config.settingsPath, settings);
   }
   #publish() {
@@ -237,7 +247,7 @@ export class FrameRuntimeManager {
         const adapter = this.#registry.resolve(params.adapterId);
         const device = this.#devices.find(item => item.adapterId === adapter.id) ?? { ...virtualFrameDevice(adapter.id, adapter.target), displayName: adapter.name };
         if (!this.#devices.some(item => item.id === device.id && item.adapterId === device.adapterId)) {
-          this.#devices.push(device); this.#settings.knownDevices = structuredClone(this.#devices); this.#save();
+          this.#devices.push(device); this.#save();
         }
         await this.#command('connect-device', { adapterId: device.adapterId, deviceId: device.id });
         return { device };
@@ -353,7 +363,7 @@ export class FrameRuntimeManager {
         const found = await this.#discoverAdapter(params.adapterId);
         if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
         this.#devices = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
-        this.#settings.knownDevices = structuredClone(this.#devices); this.#save();
+        this.#save();
         return { devices: structuredClone(this.#devices) }; }
       case 'select':
         this.#registry.resolve(params.adapterId);

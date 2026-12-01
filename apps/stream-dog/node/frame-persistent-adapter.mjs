@@ -37,7 +37,8 @@ export class PersistentFrameAdapter extends EventEmitter {
       await this.#launch();
       const result = await this.#worker.request('discover');
       const devices = Array.isArray(result) ? result : result.devices;
-      const device = devices.find(item => item.id === this.#device.id) ?? (this.#device.virtual && devices.length === 1 ? devices[0] : null);
+      const virtualSelection = this.#device.virtual === true && this.#device.id === `virtual:${this.#metadata.adapterId}`;
+      const device = devices.find(item => item.id === this.#device.id) ?? (virtualSelection && devices.length === 1 ? devices[0] : null);
       if (!device) throw new Error('Waiting for the selected USB device');
       const opened = await this.#worker.request('open', { ...this.#open, deviceId: device.id });
       for (const params of this.#controls.values()) await this.#worker.request('control', params);
@@ -87,7 +88,7 @@ export class PersistentFrameAdapter extends EventEmitter {
 export function virtualFrameDevice(adapterId, target, metadata = {}, id = `virtual:${adapterId}`) {
   const geometry = target.geometry;
   return { id, adapterId, modelId: metadata.modelId ?? target.id, displayName: target.geometry.productName ?? adapterId,
-    virtual: true, capabilities: { keys: geometry.keyCount, dials: geometry.encoderCount, dialPress: geometry.encoderCount ? 'pulse' : 'unsupported', dialRelease: 'unavailable',
+    virtual: id === `virtual:${adapterId}`, capabilities: { keys: geometry.keyCount, dials: geometry.encoderCount, dialPress: geometry.encoderCount ? 'pulse' : 'unsupported', dialRelease: 'unavailable',
       touch: geometry.touchWidth ? { width: geometry.touchWidth, height: geometry.touchHeight } : null,
       displays: [...Array.from({ length: geometry.keyCount }, (_, index) => ({ id: `key:${index}`, width: geometry.keyWidth, height: geometry.keyHeight, format: 'jpeg', partial: false })),
         ...(geometry.touchWidth ? [{ id: 'touch', width: geometry.touchWidth, height: geometry.touchHeight, format: 'jpeg', partial: true }] : []),
