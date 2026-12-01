@@ -120,6 +120,21 @@ int main(int argc, char **argv) {
     QWidget window;
     window.setObjectName("MainWindow");
     auto *layout = new QVBoxLayout(&window);
+    auto *nameRow = new QWidget(&window);
+    nameRow->setObjectName("deviceNameRow");
+    auto *nameLayout = new QHBoxLayout(nameRow);
+    nameLayout->setContentsMargins(12, 0, 0, 0);
+    nameLayout->setSpacing(0);
+    auto *nameLabel = new QLabel("Device name:", nameRow);
+    nameLabel->setObjectName("lb_deviceNameText");
+    nameLabel->setFixedWidth(182);
+    auto *nameEdit = new QLineEdit("Stream Deck X", nameRow);
+    nameEdit->setObjectName("le_deviceNameValue");
+    nameEdit->setMinimumWidth(163);
+    nameLayout->addWidget(nameLabel);
+    nameLayout->addSpacing(22);
+    nameLayout->addWidget(nameEdit);
+    nameLayout->addStretch(1);
     auto *serialRow = new QWidget(&window);
     serialRow->setObjectName("serialNumberRow");
     auto *serialLayout = new QHBoxLayout(serialRow);
@@ -149,6 +164,7 @@ int main(int argc, char **argv) {
     firmware->setMinimumSize(80, 24);
     firmware->setMaximumSize(200, 40);
     firmwareLayout->addWidget(firmware);
+    layout->addWidget(nameRow);
     layout->addWidget(brightness);
     layout->addWidget(firmwareRow);
     layout->addWidget(serialRow);
@@ -164,6 +180,7 @@ int main(int argc, char **argv) {
         discoveryDialog = dialog;
         dialog->show();
     });
+    window.resize(742, window.sizeHint().height());
     window.show();
     auto *extension = new NativeUi(QJsonObject{{"endpoint", endpoint}, {"token", token}, {"serial", "HGMOCK000003"}});
     QJsonObject results;
@@ -178,12 +195,21 @@ int main(int argc, char **argv) {
         auto *vibration = window.findChild<QWidget *>("hellgatoVibrationRow");
         const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
         const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        const auto *vibrationState = window.findChild<QLabel *>("hellgatoVibrationState");
         results["insertedBelowNativeBrightness"] = row && layout->indexOf(row) == layout->indexOf(brightness) + 1;
         results["stateLoaded"] = slider && slider->isEnabled() && slider->value() == 64;
         results["firmwareCollapsedOnlyForVirtual"] = firmware->maximumSize() == QSize(0, 0);
         results["vibrationBelowKnobBrightnessWithUnknownState"] = row && vibration && vibration->isVisible() &&
             layout->indexOf(vibration) == layout->indexOf(row) + 1 && on && off && on->isEnabled() && off->isEnabled() &&
             !on->isChecked() && !off->isChecked() && vibrationRequests.isEmpty();
+        const auto left = [&window](const QWidget *widget) { return widget->mapTo(&window, QPoint()).x(); };
+        results["vibrationStartsAtDeviceNameColumn"] = on && window.width() == 742 && left(on) == left(nameEdit);
+        results["unknownVibrationStateFollowsButtons"] = off && vibrationState && vibrationState->isVisible() &&
+            left(vibrationState) >= left(off) + off->width();
+        window.resize(882, window.height());
+        QTimer::singleShot(0, &app, [&, on, left] {
+            results["vibrationKeepsDeviceNameAlignmentAfterResize"] = on && window.width() == 882 && left(on) == left(nameEdit);
+        });
         if (slider) slider->setValue(37);
     });
     QTimer::singleShot(2300, &app, [&] {
@@ -239,9 +265,11 @@ int main(int argc, char **argv) {
         const auto submitted = vibrationRequests.size() == 1 ? vibrationRequests[0].toObject() : QJsonObject();
         const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
         auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        const auto *vibrationState = window.findChild<QLabel *>("hellgatoVibrationState");
         results["vibrationOnRequiresAcknowledgement"] = on && off && on->isChecked() && !off->isChecked() &&
             on->isEnabled() && off->isEnabled() && submitted["authenticated"].toBool() &&
             submitted["serial"].toString() == "HGMOCK000003" && submitted["value"] == true;
+        results["knownVibrationStateHidesIndicator"] = vibrationState && vibrationState->isHidden();
         if (off) off->click();
     });
     QTimer::singleShot(5800, &app, [&] {

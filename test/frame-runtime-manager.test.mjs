@@ -6,7 +6,7 @@ import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manag
 import { createFrameRuntimeApi } from '../apps/stream-dog/node/frame-runtime-api.mjs';
 import { adapterFixture, deferred, until } from './helpers/frame-runtime-fixture.mjs';
 
-async function managerFixture(t, { knobBrightness = false, vibration = false, physicalConnected = true } = {}) {
+async function managerFixture(t, { knobBrightness = false, vibration = false, physicalConnected = true, writeVibration = () => {} } = {}) {
   const fixture = await adapterFixture(t);
   const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
     builtInAdapters: [fixture.path], fake: true, retryMs: () => 5,
@@ -15,18 +15,31 @@ async function managerFixture(t, { knobBrightness = false, vibration = false, ph
   await writeFile(config.legacyIdentityPath, JSON.stringify({ identity }));
   const devices = [1, 2].map(index => ({ id: `device-${index}`, adapterId: fixture.manifest.id, modelId: 'fixture', capabilities: {} }));
   const starts = [], configured = [], inputs = [], frames = [], controls = [];
+  const vibrationSettings = new Map(), changePhysicalDevice = new Map();
   const createSession = async (value, options) => {
     starts.push(value); const done = deferred();
     frames.push(options.onFrame);
+    vibrationSettings.set(value.deviceId, options.getVibrationSetting);
     const state = { deviceConnected: physicalConnected, hostConnected: physicalConnected, networkListening: true,
+      physicalDeviceId: physicalConnected ? value.deviceId : null,
       knobBrightnessSupported: knobBrightness, knobBrightness: value.knobBrightness ?? value.brightness,
       vibrationSupported: vibration, vibrationEnabled: null,
       followDisplayBrightness: value.knobBrightness === null };
+    changePhysicalDevice.set(value.deviceId, physicalDeviceId => {
+      state.physicalDeviceId = physicalDeviceId;
+      state.deviceConnected = physicalDeviceId !== null;
+      state.vibrationEnabled = null;
+      options.onState(state);
+    });
     options.onState(state);
     const stop = async () => { options.onState({ deviceConnected: false, hostConnected: false }); done.resolve(); };
     return { stop, completion: done.promise, input: async event => {inputs.push(event);}, control: async payload => {
       controls.push(payload);
-      if (payload.control === 'vibration') { state.vibrationEnabled = payload.value; options.onState(state); }
+      if (payload.control === 'vibration') {
+        await writeVibration(payload.value);
+        state.vibrationEnabled = payload.value;
+        options.onState(state);
+      }
     }, ...(knobBrightness ? {
       configure: async settings => { configured.push(settings); Object.assign(state, settings);
         if (settings.knobBrightness !== undefined) state.followDisplayBrightness = false; options.onState(state); },
@@ -34,7 +47,8 @@ async function managerFixture(t, { knobBrightness = false, vibration = false, ph
   };
   const manager = new FrameRuntimeManager(config, { createSession, discover: async () => devices });
   t.after(() => manager.close());
-  return { ...fixture, config, manager, starts, configured, controls, identity, devices, createSession, inputs, frames };
+  return { ...fixture, config, manager, starts, configured, controls, identity, devices, createSession, inputs, frames,
+    vibrationSettings, changePhysicalDevice };
 }
 
 test('native knob controls authenticate, save only final values and restore the paired device setting', async t => {
@@ -130,25 +144,94 @@ test('fast input applies a global preference and reports the native state withou
   assert.equal(migrated.getState().settings.fastInputEnabled, true);
 });
 
-test('native vibration sends an explicit USB control and keeps the setting on the device', async t => {
-  const f = await managerFixture(t, { vibration: true });
+test('vibration is unknown by default and only successful USB writes update the saved setting', async t => {
+  const accepted = deferred();
+  const f = await managerFixture(t, { vibration: true, writeVibration: value => {
+    if (!value) throw new Error('Vibration USB write rejected');
+    return accepted.promise;
+  } });
+  const key = JSON.stringify([f.manifest.id, 'device-1']);
+  const saved = async () => JSON.parse(await readFile(f.config.settingsPath, 'utf8')).vibrationByDevice;
   const request = value => f.manager.command('native-control', { serial: f.identity.childSerial, action: 'vibration', value });
+  assert.deepEqual(await saved(), {});
   await assert.rejects(request(false), /Vibration is unavailable/);
   await f.manager.command('discover', { adapterId: f.manifest.id });
   await f.manager.command('connect-device', { adapterId: f.manifest.id, deviceId: 'device-1' });
   await until(() => f.manager.getState().runtime.state === 'running');
   assert.equal(f.manager.nativeState().capabilities.vibration, true);
   assert.equal(f.manager.nativeState().vibrationEnabled, null);
+  assert.equal(f.vibrationSettings.get('device-1')('device-1'), null);
+  assert.deepEqual(f.controls, []);
   await assert.rejects(request(0), /Invalid native vibration control/);
-  assert.equal((await request(false)).state.vibrationEnabled, false);
-  assert.deepEqual(f.controls, [{ control: 'vibration', value: false }]);
-  const saved = JSON.parse(await readFile(f.config.settingsPath, 'utf8'));
-  assert.equal(Object.hasOwn(saved, 'vibrationEnabled'), false);
+  const pending = request(true);
+  try {
+    await until(() => f.controls.length === 1);
+    assert.deepEqual(await saved(), {});
+  } finally {
+    accepted.resolve();
+  }
+  assert.equal((await pending).state.vibrationEnabled, true);
+  assert.deepEqual(await saved(), { [key]: true });
+  assert.equal(f.vibrationSettings.get('device-1')('device-1'), true);
+  await assert.rejects(request(false), /Vibration USB write rejected/);
+  assert.deepEqual(await saved(), { [key]: true });
+  assert.equal(f.manager.nativeState().vibrationEnabled, true);
+  assert.equal(f.vibrationSettings.get('device-1')('device-1'), true);
   await f.manager.command('disconnect');
   assert.equal(f.manager.nativeState().capabilities.vibration, false);
   assert.equal(f.manager.nativeState().vibrationEnabled, null);
-  await assert.rejects(request(true), /Vibration is unavailable/);
-  assert.equal(f.controls.length, 1);
+  await assert.rejects(request(false), /Vibration is unavailable/);
+  assert.deepEqual(f.controls, [{ control: 'vibration', value: true }, { control: 'vibration', value: false }]);
+  assert.deepEqual(await saved(), { [key]: true });
+});
+
+test('each paired device supplies its own last vibration setting to the session after restarting', async t => {
+  const f = await managerFixture(t, { vibration: true });
+  await f.manager.command('discover', { adapterId: f.manifest.id });
+  for (const deviceId of ['device-1', 'device-2']) {
+    await f.manager.command('connect-device', { adapterId: f.manifest.id, deviceId });
+  }
+  await until(() => f.manager.getState().runtime.state === 'running' &&
+    f.manager.getState().sessions[0]?.runtime.state === 'running');
+  const secondary = f.manager.getState().sessions[0];
+  for (const [serial, value] of [[f.identity.childSerial, true], [secondary.settings.identity.childSerial, false]]) {
+    const result = await f.manager.command('native-control', { serial, action: 'vibration', value });
+    assert.equal(result.state.vibrationEnabled, value);
+  }
+  await f.manager.close();
+  f.vibrationSettings.clear();
+
+  const restarted = new FrameRuntimeManager(f.config, { createSession: f.createSession });
+  t.after(() => restarted.close());
+  restarted.resume();
+  await until(() => restarted.getState().runtime.state === 'running' &&
+    restarted.getState().sessions[0]?.runtime.state === 'running');
+  assert.equal(f.vibrationSettings.get('device-1')('device-1'), true);
+  assert.equal(f.vibrationSettings.get('device-2')('device-2'), false);
+  assert.equal(restarted.nativeState().vibrationEnabled, null);
+  assert.equal(restarted.getState().sessions[0].vibrationEnabled, null);
+});
+
+test('a retained virtual slot uses the physical device identity for its saved vibration', async t => {
+  const f = await managerFixture(t, { vibration: true });
+  await f.manager.command('discover', { adapterId: f.manifest.id });
+  await f.manager.command('connect-device', { adapterId: f.manifest.id, deviceId: 'device-1' });
+  await until(() => f.manager.getState().runtime.state === 'running');
+  const request = value => f.manager.command('native-control', { serial: f.identity.childSerial, action: 'vibration', value });
+  await request(true);
+  const changeDevice = f.changePhysicalDevice.get('device-1');
+  const vibrationSetting = f.vibrationSettings.get('device-1');
+  changeDevice(null);
+  changeDevice('replacement-usb');
+  assert.equal(f.manager.nativeState().vibrationEnabled, null);
+  assert.equal(vibrationSetting('replacement-usb'), null);
+  await request(false);
+  assert.equal(vibrationSetting('replacement-usb'), false);
+  assert.equal(vibrationSetting('device-1'), true);
+  assert.deepEqual(f.manager.getState().settings.vibrationByDevice, {
+    [JSON.stringify([f.manifest.id, 'device-1'])]: true,
+    [JSON.stringify([f.manifest.id, 'replacement-usb'])]: false,
+  });
 });
 
 test('unsupported models keep native knob controls disabled', async t => {

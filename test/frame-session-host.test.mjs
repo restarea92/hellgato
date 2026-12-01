@@ -1,5 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,16 +61,24 @@ test('untested host builds and missing layout preparation warn without blocking 
 });
 
 const usbWorker = `
-    const fs = require('node:fs'), path = process.argv[1], vibrationWrites = process.argv[2];
+    const fs = require('node:fs'), path = process.argv[1], vibrationWrites = process.argv[2], vibrationBehavior = process.argv[3];
     const layout = { width: 1, height: 1, rotation: 0 };
-    const capabilities = {features:{vibration:{status:'native'}}};
+    const capabilities = {features:{vibration:{status:vibrationBehavior === 'unsupported' ? 'unsupported' : 'native'}}};
     console.log(JSON.stringify({event:'ready',protocolVersion:1,adapterId:'fixture',modelId:'fixture',layout}));
     require('node:readline').createInterface({input:process.stdin}).on('line', line => {
       const r = JSON.parse(line);
+      if (r.method === 'open' && (!fs.existsSync(path) || r.params.deviceId !== 'paired-usb')) {
+        console.log(JSON.stringify({id:r.id,error:{code:'ERR_USB_ABSENT',message:'USB device unavailable'}}));
+        return;
+      }
       const result = r.method === 'discover' ? {devices:fs.existsSync(path)?[{id:'paired-usb',capabilities:{}}]:[]}
         : r.method === 'open' ? {layout,capabilities} : r.method === 'close' ? {status:'closed'} : {};
       if (vibrationWrites && r.method === 'control' && r.params.control === 'vibration') {
         fs.appendFileSync(vibrationWrites, JSON.stringify(r.params.value) + '\\n');
+        if (vibrationBehavior === 'reject') {
+          console.log(JSON.stringify({id:r.id,error:{code:'ERR_VIBRATION',message:'Vibration write failed'}}));
+          return;
+        }
       }
       console.log(JSON.stringify({id:r.id,result}));
       if (r.method === 'open') setInterval(() => { if (!fs.existsSync(path)) process.exit(1); }, 20);
@@ -77,20 +86,92 @@ const usbWorker = `
     }).on('close', () => process.exit(0));
 `;
 
+async function vibrationFixture(t, { getVibrationSetting, behavior = 'native', initiallyAttached = true,
+  deviceId = 'paired-usb', keepConnected = true } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'hellgato-vibration-restore-'));
+  const present = join(directory, 'usb-present');
+  const writes = join(directory, 'vibration-writes');
+  let session;
+  t.after(async () => {
+    await session?.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  if (initiallyAttached) await writeFile(present, 'attached');
+  session = await startFullFrameSession({
+    adapter: { command: process.execPath, fakeArgs: ['-e', usbWorker, present, writes, behavior] },
+    target: { geometry: { encoderCount: 0, keyCount: 0 }, displays: [] },
+    deviceId, keepConnected,
+  }, { fake: true, fakeDemo: false, getVibrationSetting });
+  return { session, present, writes };
+}
+
+test('saved vibration is applied once per physical connection', { timeout: 10000 }, async t => {
+  let stored = false;
+  const { session, present, writes } = await vibrationFixture(t, { getVibrationSetting: () => stored });
+  await until(() => session.getState().vibrationEnabled === false);
+  await session.configure({ brightness: 61 });
+  assert.equal(await readFile(writes, 'utf8'), 'false\n');
+
+  await rm(present);
+  await until(() => !session.getState().deviceConnected);
+  assert.equal(session.getState().vibrationEnabled, null);
+
+  stored = true;
+  await writeFile(present, 'attached');
+  await until(() => session.getState().vibrationEnabled === true);
+  await session.configure({ brightness: 62 });
+  assert.equal(await readFile(writes, 'utf8'), 'false\ntrue\n');
+});
+
+test('vibration restore looks up the discovered device after a virtual start', { timeout: 10000 }, async t => {
+  const { session, present, writes } = await vibrationFixture(t, {
+    initiallyAttached: false, deviceId: 'virtual:fixture',
+    getVibrationSetting: id => id === 'paired-usb' ? false : null,
+  });
+  assert.equal(session.getState().deviceConnected, false);
+  assert.equal(existsSync(writes), false);
+  await writeFile(present, 'attached');
+  await until(() => session.getState().vibrationEnabled === false);
+  assert.equal(await readFile(writes, 'utf8'), 'false\n');
+});
+
+test('vibration restore skips devices without the capability', async t => {
+  const { session, writes } = await vibrationFixture(t, {
+    keepConnected: false, behavior: 'unsupported', getVibrationSetting: () => true,
+  });
+  await session.configure({ brightness: 61 });
+  assert.equal(session.getState().deviceConnected, true);
+  assert.equal(session.getState().vibrationSupported, false);
+  assert.equal(session.getState().vibrationEnabled, null);
+  assert.equal(existsSync(writes), false);
+});
+
+test('a rejected saved vibration write leaves the session usable and the state unknown', async t => {
+  const { session, writes } = await vibrationFixture(t, { getVibrationSetting: () => false, behavior: 'reject' });
+  await until(() => existsSync(writes));
+  await session.configure({ brightness: 61 });
+  assert.equal(await readFile(writes, 'utf8'), 'false\n');
+  assert.equal(session.getState().deviceConnected, true);
+  assert.equal(session.getState().vibrationEnabled, null);
+  assert.equal(session.getState().brightness, 61);
+});
+
 test('USB loss without retention closes host listeners and automatically restores the same paired identity', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'hellgato-usb-reconnect-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const present = join(directory, 'usb-present');
+  const present = join(directory, 'usb-present'), writes = join(directory, 'vibration-writes');
   await writeFile(present, 'attached');
   const { bridges } = await import('hellgato');
   let state;
-  const config = { adapter: { command: process.execPath, args: ['-e', usbWorker, present] },
+  const config = { adapter: { command: process.execPath, args: ['-e', usbWorker, present, writes] },
     target: { fixture: true, geometry: { encoderCount: 0 }, config: { childSerialNumber: 'HGMOCK000003' } },
     deviceId: 'paired-usb', keepConnected: false,
     host: { pid: 1, executable: present, executableSha256: '0'.repeat(64) },
     hostProbe: { command: process.execPath, args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:1,created:"fixture"}))', '--'] } };
   const supervisor = new FrameSessionSupervisor({ retryMs: () => 100,
-    start: ({ signal, generation }) => startFullFrameSession({ ...config, generation }, { signal, onState: value => { state = value; } }) });
+    start: ({ signal, generation }) => startFullFrameSession({ ...config, generation }, {
+      signal, getVibrationSetting: id => id === 'paired-usb' ? false : null, onState: value => { state = value; },
+    }) });
   t.after(() => supervisor.disconnect());
   supervisor.connect();
   await until(() => supervisor.status().state === 'running' && state.hostConnected);
@@ -107,6 +188,8 @@ test('USB loss without retention closes host listeners and automatically restore
   await until(() => bridges.at(-1) !== first && supervisor.status().state === 'running');
   assert.equal(state.deviceConnected, true);
   assert.equal(state.hostConnected, true);
+  assert.equal(state.vibrationEnabled, false);
+  assert.equal(await readFile(writes, 'utf8'), 'false\nfalse\n');
   const second = bridges.at(-1);
   assert.equal(second.options.device.id, first.options.device.id);
   assert.equal(second.options.target.config.childSerialNumber, first.options.target.config.childSerialNumber);

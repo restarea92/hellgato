@@ -18,7 +18,7 @@ export class PersistentFrameAdapter extends EventEmitter {
     this.#metadata = metadata; return metadata;
   }
   async start() { return this.#launch(); }
-  #publish(capabilities) { this.emit('physical', { connected: this.#online, error: this.#failure, capabilities }); }
+  #publish(capabilities, deviceId = null) { this.emit('physical', { connected: this.#online, error: this.#failure, capabilities, deviceId }); }
   async #offline(error) {
     if (this.#closed) return;
     this.#online = false; this.#failure = error?.message ?? 'USB device unavailable'; this.#publish();
@@ -43,7 +43,7 @@ export class PersistentFrameAdapter extends EventEmitter {
       for (const params of this.#controls.values()) await this.#worker.request('control', params);
       if (this.#frame) await this.#worker.request('frame', this.#frame);
       if (this.#closed) { await this.#worker.close(); return; }
-      this.#online = true; this.#failure = null; this.#publish(opened.capabilities);
+      this.#online = true; this.#failure = null; this.#publish(opened.capabilities, device.id);
     })().catch(error => this.#offline(error)).finally(() => { this.#connecting = null; this.#schedule(); });
     await this.#connecting;
   }
@@ -59,7 +59,7 @@ export class PersistentFrameAdapter extends EventEmitter {
       this.#open = params; this.#device = params.virtualDevice;
       try {
         const result = await this.#worker.request(method, params);
-        this.#online = true; this.#failure = null; this.#publish(result.capabilities); return result;
+        this.#online = true; this.#failure = null; this.#publish(result.capabilities, params.deviceId); return result;
       } catch (error) {
         await this.#offline(error);
         return { layout: this.#metadata.layout, warnings: [] };
