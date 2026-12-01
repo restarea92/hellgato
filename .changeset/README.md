@@ -17,4 +17,4 @@ pnpm test:version
 
 `release:version` consumes pending changesets and generates versions, changelogs, lockfile entries, app metadata and Windows release notes. With no pending changes it is a no-op. Review that PR before merging; do not hand-edit generated version fields.
 
-Version preparation does **not** automatically build or publish a release. The separate **Windows Rust build** and **Windows Rust beta draft** workflows are manual; see [release operations](../docs/windows-releases.md). Public 0.2.x desktop builds use GitHub's prerelease flag. npm publication and automatic desktop updates remain disabled.
+Merging the reviewed Windows version bump triggers the stable GitHub installer release. See [release operations](../docs/windows-releases.md) for verification and manual recovery. Publishing npm packages is a separate operation.

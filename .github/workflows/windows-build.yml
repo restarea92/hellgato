@@ -9,6 +9,10 @@ on:
     outputs:
       artifact-id:
         value: ${{ jobs.build.outputs.artifact-id }}
+      artifact-name:
+        value: ${{ jobs.build.outputs.artifact-name }}
+      artifact-digest:
+        value: ${{ jobs.build.outputs.artifact-digest }}
       source-sha:
         value: ${{ jobs.build.outputs.source-sha }}
       version:
@@ -21,6 +25,8 @@ jobs:
     timeout-minutes: 45
     outputs:
       artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+      artifact-name: ${{ steps.metadata.outputs.artifact-name }}
+      artifact-digest: ${{ steps.artifact.outputs.artifact-digest }}
       source-sha: ${{ steps.metadata.outputs.source-sha }}
       version: ${{ steps.metadata.outputs.version }}
     defaults:
@@ -46,7 +52,9 @@ jobs:
           if($source -ne $env:EXPECTED_SHA){throw 'Build source changed'}
           "source-sha=$source" >> $env:GITHUB_OUTPUT
           $version=(Get-Content packages/windows-release/package.json -Raw|ConvertFrom-Json).version
+          if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$'){throw 'Invalid stable Windows version'}
           "version=$version" >> $env:GITHUB_OUTPUT
+          "artifact-name=windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - name: Prepare build tools and reviewed inputs
         run: |
           $ErrorActionPreference='Stop'
@@ -86,6 +94,8 @@ jobs:
           if($LASTEXITCODE){throw 'Reference layout preparation failed'}
           $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
       - name: Build Node and Rust application
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
         run: |
           pnpm run prepare:cora
           if($LASTEXITCODE){throw 'CORA preparation failed'}
@@ -99,14 +109,43 @@ jobs:
           }
           node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory (Get-Content work/startup-reference-path.txt)
           if($LASTEXITCODE){throw 'Runtime staging failed'}
-          ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version '${{ steps.metadata.outputs.version }}'
+          ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
           if($LASTEXITCODE){throw 'Installer build failed'}
-          @{schemaVersion=1;kind='hellgato-stream-dog-rust';sourceSha='${{ steps.metadata.outputs.source-sha }}';version='${{ steps.metadata.outputs.version }}';pythonRuntime=$false}|ConvertTo-Json|Set-Content dist/build-manifest.json
+      - name: Record build provenance
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ steps.metadata.outputs.source-sha }}
+        run: |
+          $version = $env:RELEASE_VERSION
+          $installer = "Hellgato-$version-Setup.exe"
+          $files = foreach ($name in @($installer, "$installer.sha256")) {
+            $file = Get-Item -LiteralPath "dist/$name"
+            @{ name = $name; size = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+          }
+          $sources = @{}
+          foreach ($path in @('packages/windows-release/package.json', 'app/release.json', 'installer/version.iss', "docs/releases/$version.md")) {
+            $sources[$path] = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+          }
+          $manifest = @{
+            schemaVersion = 1
+            repository = $env:GITHUB_REPOSITORY
+            component = 'windows'
+            version = $version
+            channel = 'stable'
+            tag = "v$version"
+            releaseSha = $env:RELEASE_SOURCE_SHA
+            planSha256 = $null
+            build = @{ runId = [long]$env:GITHUB_RUN_ID; runAttempt = [int]$env:GITHUB_RUN_ATTEMPT }
+            files = $files
+            sources = $sources
+            toolchain = @{ node = (node --version); rust = (rustc --version); pnpm = (pnpm --version) }
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath dist/build-manifest.json -Encoding utf8NoBOM
       - id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           archive: true
-          name: windows-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.metadata.outputs.artifact-name }}
           path: |
             dist/Hellgato-${{ steps.metadata.outputs.version }}-Setup.exe
             dist/Hellgato-${{ steps.metadata.outputs.version }}-Setup.exe.sha256

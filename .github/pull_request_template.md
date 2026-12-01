@@ -12,4 +12,4 @@ Run `pnpm run release:status` and `pnpm run release:metadata:check`. Keep ordina
 
 ## Verification
 
-List passed checks and anything not run, including hardware-only behavior. Version PRs and installer drafts do not publish npm or make a Windows release public.
+List passed checks and any remaining hardware verification. Merging the Windows version PR triggers stable installer publication on GitHub. npm publishing is separate.

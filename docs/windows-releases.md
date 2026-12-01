@@ -1,36 +1,26 @@
 # Windows Rust releases
 
-Version changes remain grouped through Changesets. The version workflow refreshes
-one draft metadata PR; ordinary source changes run whitespace and JavaScript
-syntax checks. Heavy legacy Python checks are manual only.
+Changesets accumulates version changes into one draft metadata PR. When its
+Windows version increases on merge to `main`, **Windows release** builds the exact
+merged commit, verifies the installer and checksum, and publishes `v<version>`
+as the latest stable GitHub release. Ordinary merges and unchanged versions
+leave the published release alone. Desktop releases do not publish to npm.
 
-The **Windows Rust build** workflow is manual or reusable. It builds the Node SDK,
-Rust GUI, Rust device worker and Rust host helper. Python is used only to fetch
-reviewed build inputs and compile the native Qt/startup components; no Python
-runtime or worker is staged into the product.
+The release contains `Hellgato-<version>-Setup.exe`, the matching `.sha256`
+sidecar, and `build-manifest.json`. Publication requires GitHub's SHA-256 asset
+digests to match the verified build.
 
-The build extracts the reviewed official Stream Deck MSI into an isolated
-reference directory, checks its signature and executable digest, and generates
-the executable-bound layout plan there. It does not install or launch Stream
-Deck on the runner. That reference identifies tested native layout support;
-untested user installations remain connectable with compatibility warnings.
+## Recovery
 
-To prepare a GitHub draft, dispatch **Windows Rust beta draft** on main with the
-full merged source SHA. The workflow verifies the source is on main, builds the
-Rust installer, verifies its checksum and creates a prerelease draft. It never
-publishes automatically. The installer, SHA-256 sidecar and build provenance
-manifest are the only release assets.
+If publication fails after the build, rerun the failed jobs to reuse the same
+artifact. To start a manual run, dispatch **Windows release** on `main` with the
+full merged version commit SHA and matching version. Choose **draft** to inspect
+the installer before publishing or **publish** to retry stable publication.
 
-For a reviewed local build, use the same staging and installer scripts, record
-the exact source SHA and artifact digests, and upload those files to a release draft.
-Verify the version, source, runtime inventory, checksum and release notes before
-publication. A local build is not a successful GitHub Actions build.
+An existing tag, draft, or asset that conflicts with the selected build needs
+maintainer review. Keep the original artifact for a partial draft. A rebuild can
+produce different bytes even at the same commit.
 
-Public beta releases use GitHub's prerelease flag even when the version is
-`0.3.0`; they do not replace the latest stable release. A general public release
-uses `prerelease: false` and becomes the latest stable GitHub release. The manual
-workflow still creates beta drafts; an explicitly authorized stable publication
-must set the final release flags accordingly. Neither channel activates automatic
-updates. Verify anonymous downloads and checksums after publication, then update
-the README and website download links. Preserve older releases for rollback.
-Do not publish npm packages as part of desktop releases.
+**Windows Rust build** can also be run by itself to produce an installer
+artifact. The runner extracts the reviewed Stream Deck MSI to generate the
+reference layout. The installer ships the Node and Rust runtime without Python.

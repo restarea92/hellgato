@@ -1157,25 +1157,26 @@ class WorkflowContractChecks(unittest.TestCase):
         text = (ROOT / '.github/workflows/windows-build.yml').read_text()
         self.assertIn('contents: read', text); self.assertNotIn('contents: write', text)
         self.assertNotIn('GH_TOKEN', text); self.assertNotIn('windows_release.py publish', text)
-        for command in ("./.venv/Scripts/python.exe -m unittest discover -s test -p 'test_*.py'", '-File test/test_installer_migration.ps1',
-                        "./scripts/build-windows.ps1 -Python (Join-Path $pwd '.venv/Scripts/python.exe') -Iscc", './work/build-runtime/node.exe --test @applicationTests',
-                        'python scripts/windows_release.py artifacts'):
+        for command in ('pnpm run build:npm', 'cargo build --release --locked',
+                        './scripts/stream-dog/build-installer.ps1', 'Get-FileHash -LiteralPath $file.FullName',
+                        'dist/build-manifest.json'):
             self.assertIn(command, text)
         self.assertIn('if-no-files-found: error', text)
-        self.assertIn('windows-installer-${{ github.run_id }}-${{ github.run_attempt }}', text)
+        self.assertIn('windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT', text)
         self.assertNotIn('ipc-candidate', text)
         self.assertNotIn('scripts/release-ci.mjs', text)
-        self.assertLess(text.index('pnpm run build:npm'), text.index('-m unittest discover'))
+        self.assertLess(text.index('pnpm run build:npm'), text.index('./scripts/stream-dog/build-installer.ps1'))
 
-    def test_versioning_and_installer_drafts_do_not_publish(self):
+    def test_versioning_does_not_publish_packages(self):
         versions = (ROOT / '.github/workflows/versions.yml').read_text()
         self.assertIn('changesets/action/version@', versions)
-        self.assertIn('source-sha: ${{ needs.prepare.outputs.source-sha }}', versions)
+        self.assertNotIn('draft-windows-release.mjs', versions)
         self.assertIn("steps.status.outputs.has_changesets == 'true'", versions)
         self.assertNotIn('id-token: write', versions)
         windows = (ROOT / '.github/workflows/windows-release.yml').read_text()
-        self.assertIn('draft-windows-release.mjs', windows)
+        self.assertIn('draft-windows-release.mjs publish', windows)
         self.assertIn('workflow_dispatch:', windows)
+        self.assertIn('default: draft', windows)
         self.assertIn('cancel-in-progress: false', windows)
         for path in (ROOT / '.github/workflows').glob('*.yml'):
             source = path.read_text()

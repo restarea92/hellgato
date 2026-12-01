@@ -1,12 +1,4 @@
-/** Prepare an immutable Windows DRAFT, never publish one.
- *
- * The reviewed version-only commit is the build source. A retry can reuse a
- * prior build attempt, but can never move a tag, replace assets, edit a public
- * release, or turn a draft public. Historical releases are read-only.
- * GitHub has no atomic "upload only if still draft" API: people must wait for
- * this workflow to succeed before manually publishing. We recheck immediately
- * before every upload and fail closed on any changed/unknown remote state.
- */
+// A release can be resumed using the original artifact. Public releases are read-only.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFile, lstat, readFile, readdir } from 'node:fs/promises';
@@ -19,8 +11,10 @@ const VERSION_FILE = 'packages/windows-release/package.json';
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const MARKER = '<!-- hellgato-windows-draft:v1 ';
-const GUIDANCE = '\n\nPrepared as a draft. Publish manually only after the Windows release workflow succeeds and the installer, SHA-256, and changelog assets are present.\n';
+const MARKER = '<!-- hellgato-windows-release:v1 ';
+const SITE_RELEASE = 'apps/site/release.json';
+const RUST_MANIFEST = 'apps/stream-dog/rust/Cargo.toml';
+const RUST_LOCK = 'apps/stream-dog/rust/Cargo.lock';
 function check(ok, message) { if (!ok) throw new Error(message); }
 function object(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function keys(value, names) { return object(value) && Object.keys(value).sort().join(',') === [...names].sort().join(','); }
@@ -79,6 +73,7 @@ function metadata(root, sourceSha, version) {
 function versionOnlyCommit(root, sourceSha, parent, version) {
   const changed = git(root, 'diff', '--no-renames', '--name-status', parent, sourceSha).split('\n').filter(Boolean);
   const packagePaths = new Set();
+  const previousVersion = windowsPackage(root, parent).version;
   let hasNotes = false;
   for (const line of changed) {
     const [status, path, extra] = line.split('\t');
@@ -90,8 +85,18 @@ function versionOnlyCommit(root, sourceSha, parent, version) {
       if (path.endsWith('/package.json')) packagePaths.add(path);
       continue;
     }
-    check(['app/release.json', 'installer/version.iss', 'pnpm-lock.yaml'].includes(path) && status === 'M', `Unreviewed source change in version commit: ${path}`);
-    blob(root, sourceSha, path);
+    check(['app/release.json', 'installer/version.iss', 'pnpm-lock.yaml', SITE_RELEASE, RUST_MANIFEST, RUST_LOCK].includes(path) && status === 'M', `Unreviewed source change in version commit: ${path}`);
+    const content = blob(root, sourceSha, path).toString('utf8');
+    if (path === SITE_RELEASE) {
+      const site = JSON.parse(content);
+      check(keys(site, ['version']) && site.version === version, 'Site release metadata does not match Windows version');
+    }
+    if ([RUST_MANIFEST, RUST_LOCK].includes(path)) {
+      const versionLine = path === RUST_MANIFEST ? /^(version = ")([^"]+)(")$/m : /(name = "hellgato-stream-dog"\r?\nversion = ")([^"]+)(")/;
+      const previous = blob(root, parent, path).toString('utf8');
+      check(previous.match(versionLine)?.[2] === previousVersion &&
+        content === previous.replace(versionLine, (_line, before, _old, after) => before + version + after), `Unexpected Rust release metadata change: ${path}`);
+    }
   }
   check(hasNotes && packagePaths.has(VERSION_FILE), 'Version commit must add its own notes and increase the Windows package version');
   for (const path of packagePaths) {
@@ -105,7 +110,7 @@ function versionOnlyCommit(root, sourceSha, parent, version) {
 /** Offline preflight. No token/network/dependencies and no build on no-op pushes. */
 export function preflight({ root = ROOT, context }) {
   const { repository, eventName, ref, workflowSha, sourceSha = workflowSha, expectedVersion, event } = context;
-  check(repository === REPOSITORY && ref === 'refs/heads/main' && ['push', 'workflow_dispatch'].includes(eventName), 'Only the main repository main branch may prepare drafts');
+  check(repository === REPOSITORY && ref === 'refs/heads/main' && ['push', 'workflow_dispatch'].includes(eventName), 'Only the main repository main branch may release Windows');
   check(SHA.test(workflowSha ?? '') && SHA.test(sourceSha ?? ''), 'Full source and workflow commit SHAs are required');
   check(git(root, 'rev-parse', 'HEAD') === workflowSha, 'Checkout does not match the exact workflow SHA');
   check(git(root, 'status', '--porcelain', '--untracked-files=no') === '', 'Tracked checkout files have unreviewed edits');
@@ -153,7 +158,8 @@ export async function readBuild({ root = ROOT, selected, build }) {
   const installer = await fileBytes(resolve(directory, installerName));
   const checksum = await fileBytes(resolve(directory, `${installerName}.sha256`));
   check(checksum.toString('ascii').trim() === `${sha256(installer)}  ${installerName}`, 'Installer checksum/name mismatch');
-  const manifest = JSON.parse(await fileBytes(resolve(directory, 'build-manifest.json')));
+  const manifestBytes = await fileBytes(resolve(directory, 'build-manifest.json'));
+  const manifest = JSON.parse(manifestBytes);
   check(keys(manifest, ['schemaVersion', 'repository', 'component', 'version', 'channel', 'tag', 'releaseSha', 'planSha256', 'build', 'files', 'sources', 'toolchain']) && manifest.schemaVersion === 1 && manifest.repository === REPOSITORY && manifest.component === 'windows' && manifest.version === version && manifest.channel === 'stable' && manifest.tag === `v${version}` && manifest.releaseSha === sourceSha && manifest.planSha256 === null, 'Build manifest does not bind the selected stable source');
   check(keys(manifest.build, ['runId', 'runAttempt']) && manifest.build.runId === Number(build.runId) && manifest.build.runAttempt === Number(match[2]), 'Build manifest run/attempt mismatch');
   const records = [fileRecord(installerName, installer), fileRecord(`${installerName}.sha256`, checksum)];
@@ -167,18 +173,20 @@ export async function readBuild({ root = ROOT, selected, build }) {
   return [
     { ...records[0], bytes: installer, type: 'application/vnd.microsoft.portable-executable' },
     { ...records[1], bytes: checksum, type: 'text/plain' },
-    { ...fileRecord(`Hellgato-${version}-CHANGELOG.md`, selected.notes), bytes: selected.notes, type: 'text/markdown' },
+    { ...fileRecord('build-manifest.json', manifestBytes), bytes: manifestBytes, type: 'application/json' },
   ];
 }
 
-/** Narrow API adapter: the only writes are create-draft and append-asset. */
-export function createGitHubApi({ token, fetchImpl = fetch }) {
-  check(typeof token === 'string' && token.length > 0, 'GH_TOKEN is required in the draft job');
+export function createGitHubApi({ token, allowPublish = false, fetchImpl = fetch }) {
+  check(typeof token === 'string' && token.length > 0, 'GH_TOKEN is required in the release job');
   return {
     async request(method, path, { body, bytes, type, allowMissing = false, binary = false } = {}) {
       check(typeof path === 'string' && /^[a-zA-Z0-9_./?=&%-]+$/.test(path) && !path.split('/').includes('..') && !path.startsWith('/'), 'Unsafe GitHub API path');
       const upload = method === 'POST' && /^releases\/[1-9]\d*\/assets\?name=[a-zA-Z0-9_.%-]+$/.test(path);
-      check(method === 'GET' || upload || (method === 'POST' && path === 'releases' && body?.draft === true && body?.prerelease === false && body?.make_latest === 'false' && SHA.test(body?.target_commitish ?? '')), 'Only draft creation and asset append are allowed');
+      const create = method === 'POST' && path === 'releases' && body?.draft === true && body?.prerelease === false && body?.make_latest === 'false' && SHA.test(body?.target_commitish ?? '');
+      const publish = allowPublish && method === 'PATCH' && /^releases\/[1-9]\d*$/.test(path) &&
+        keys(body, ['draft', 'prerelease', 'make_latest']) && body.draft === false && body.prerelease === false && body.make_latest === 'true';
+      check(method === 'GET' || upload || create || publish, 'Only draft creation, asset upload, and explicit stable publication are allowed');
       const url = `https://${upload ? 'uploads' : 'api'}.github.com/repos/${REPOSITORY}/${path}`;
       const headers = { Authorization: `Bearer ${token}`, Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
       if (body) headers['Content-Type'] = 'application/json';
@@ -191,7 +199,7 @@ export function createGitHubApi({ token, fetchImpl = fetch }) {
         response = await fetchImpl(location.href, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
       }
       if (allowMissing && response.status === 404) return null;
-      check(response.status === (method === 'GET' ? 200 : 201), `GitHub ${method} ${path.split('?')[0]} failed (HTTP ${response.status}); no automatic write retry`);
+      check(response.status === (method === 'POST' ? 201 : 200), `GitHub ${method} ${path.split('?')[0]} failed (HTTP ${response.status}); no automatic write retry`);
       if (binary) return Buffer.from(await response.arrayBuffer());
       const result = await response.json();
       check(object(result) || Array.isArray(result), 'Invalid GitHub JSON response');
@@ -245,25 +253,42 @@ async function verifyRemoteBuild(api, context, build) {
 function identity(selected, files) {
   return { schemaVersion: 1, sourceSha: selected.sourceSha, version: selected.version, files: files.map(({ name, size, sha256 }) => ({ name, size, sha256 })) };
 }
-function draftBody(selected, binding) { return selected.notes.toString('utf8').trimEnd() + GUIDANCE + `\n${MARKER}${JSON.stringify(binding)} -->\n`; }
+function releaseBody(selected, binding) { return selected.notes.toString('utf8').trimEnd() + `\n\n${MARKER}${JSON.stringify(binding)} -->\n`; }
 function assertDraft(release, selected, binding) {
-  check(release?.draft === true && release.prerelease === false && release.tag_name === `v${selected.version}` && release.target_commitish === selected.sourceSha && release.name === `Hellgato ${selected.version}` && release.body === draftBody(selected, binding), 'Conflicting or no-longer-draft release; nothing was overwritten');
+  check(release?.draft === true && release.prerelease === false && release.tag_name === `v${selected.version}` && release.target_commitish === selected.sourceSha && release.name === `Hellgato ${selected.version}` && release.body === releaseBody(selected, binding), 'Conflicting or no-longer-draft release; nothing was overwritten');
   id(release.id, 'draft release ID');
 }
-async function assetsFor(api, releaseId, files) {
+async function assetsFor(api, releaseId, files, requireDigest = false) {
   const assets = await pages(api, `releases/${releaseId}/assets`), byName = new Map();
   for (const asset of assets) {
     const file = files.find(f => f.name === asset.name);
     check(file && !byName.has(asset.name) && asset.state === 'uploaded' && asset.size === file.size, 'Conflicting/partial asset; resume requires the same complete asset bytes');
-    if (asset.digest != null) check(asset.digest === `sha256:${file.sha256}`, 'Existing asset digest differs; never replacing it');
-    const bytes = await api.request('GET', `releases/assets/${id(asset.id, 'asset ID')}`, { binary: true });
-    check(Buffer.isBuffer(bytes) && bytes.length === file.size && sha256(bytes) === file.sha256, 'Existing asset bytes differ; never replacing them');
+    if (asset.digest != null || requireDigest) check(asset.digest === `sha256:${file.sha256}`, 'Existing asset digest is missing or differs; never replacing it');
+    else {
+      const bytes = await api.request('GET', `releases/assets/${id(asset.id, 'asset ID')}`, { binary: true });
+      check(Buffer.isBuffer(bytes) && bytes.length === file.size && sha256(bytes) === file.sha256, 'Existing asset bytes differ; never replacing them');
+    }
     byName.set(asset.name, asset);
   }
   return byName;
 }
 
-export async function prepareDraft({ root = ROOT, context, build, api }) {
+async function verifyPublished(api, release, selected, assetNames) {
+  const releaseId = id(release.id, 'release ID');
+  check(release.draft === false && release.prerelease === false && release.tag_name === `v${selected.version}` &&
+    await tagCommit(api, release.tag_name) === selected.sourceSha, 'Published release does not match the selected source');
+  const line = release.body?.trimEnd().split('\n').at(-1);
+  check(line?.startsWith(MARKER) && line.endsWith(' -->'), 'Published release is missing verified build metadata');
+  const binding = JSON.parse(line.slice(MARKER.length, -4));
+  check(keys(binding, ['schemaVersion', 'sourceSha', 'version', 'files']) && binding.schemaVersion === 1 &&
+    binding.sourceSha === selected.sourceSha && binding.version === selected.version &&
+    Array.isArray(binding.files) && equal(binding.files.map(file => file.name), assetNames) &&
+    binding.files.every(file => keys(file, ['name', 'size', 'sha256']) && Number.isSafeInteger(file.size) && file.size > 0 && DIGEST.test(file.sha256)) &&
+    release.body === releaseBody(selected, binding), 'Published release build metadata differs');
+  check((await assetsFor(api, releaseId, binding.files, true)).size === assetNames.length, 'Published release is missing verified assets');
+}
+
+export async function prepareDraft({ root = ROOT, context, build, api, publish = false }) {
   const selected = preflight({ root, context });
   if (!selected.shouldRelease) return { status: 'no-version-increase' };
   const files = await readBuild({ root, selected, build });
@@ -282,16 +307,15 @@ export async function prepareDraft({ root = ROOT, context, build, api }) {
   let release = matching[0];
   if (release?.draft === false) {
     check(existingTag === selected.sourceSha && release.prerelease === false, 'Published release conflicts with selected stable source');
+    if (publish) await verifyPublished(api, release, selected, files.map(file => file.name));
     return { status: 'already-public', releaseId: release.id };
   }
   const binding = identity(selected, files);
   if (release) assertDraft(release, selected, binding);
   else {
-    // No tag creation, tag force-update, PATCH, DELETE, public latest, or npm action.
-    // A failed/uncertain create is not retried; the next run re-lists first.
     await currentMain(api, selected);
     check([null, selected.sourceSha].includes(await tagCommit(api, tag)), 'Tag changed before draft creation');
-    release = await api.request('POST', 'releases', { body: { tag_name: tag, target_commitish: selected.sourceSha, name: `Hellgato ${selected.version}`, body: draftBody(selected, binding), draft: true, prerelease: false, make_latest: 'false', generate_release_notes: false } });
+    release = await api.request('POST', 'releases', { body: { tag_name: tag, target_commitish: selected.sourceSha, name: `Hellgato ${selected.version}`, body: releaseBody(selected, binding), draft: true, prerelease: false, make_latest: 'false', generate_release_notes: false } });
     assertDraft(release, selected, binding);
   }
   const releaseId = id(release.id, 'release ID');
@@ -302,8 +326,6 @@ export async function prepareDraft({ root = ROOT, context, build, api }) {
     await currentMain(api, selected);
     check([null, selected.sourceSha].includes(await tagCommit(api, tag)), 'Tag changed before asset upload');
     assertDraft(await api.request('GET', `releases/${releaseId}`), selected, binding);
-    // Re-list after checking state; a prior failed response or concurrent upload
-    // can only be reused if exact. Never delete a starter or overwrite an asset.
     existing = await assetsFor(api, releaseId, files);
     if (existing.has(file.name)) continue;
     assertDraft(await api.request('GET', `releases/${releaseId}`), selected, binding);
@@ -311,7 +333,16 @@ export async function prepareDraft({ root = ROOT, context, build, api }) {
     check(uploaded.name === file.name && uploaded.state === 'uploaded' && uploaded.size === file.size, 'Asset upload returned unexpected state; retry only after inspection');
   }
   assertDraft(await api.request('GET', `releases/${releaseId}`), selected, binding);
-  check((await assetsFor(api, releaseId, files)).size === files.length, 'Draft is incomplete');
+  check((await assetsFor(api, releaseId, files, publish)).size === files.length, 'Draft is incomplete');
+  if (publish) {
+    await currentMain(api, selected);
+    check([null, selected.sourceSha].includes(await tagCommit(api, tag)), 'Tag changed before publication');
+    assertDraft(await api.request('GET', `releases/${releaseId}`), selected, binding);
+    const published = await api.request('PATCH', `releases/${releaseId}`, { body: { draft: false, prerelease: false, make_latest: 'true' } });
+    check(published.id === releaseId, 'GitHub published an unexpected release');
+    await verifyPublished(api, published, selected, files.map(file => file.name));
+    return { status: 'published', releaseId, version: selected.version, sourceSha: selected.sourceSha };
+  }
   return { status: complete ? 'already-complete-draft' : 'draft-ready', releaseId, version: selected.version, sourceSha: selected.sourceSha };
 }
 
@@ -321,10 +352,12 @@ async function cli() {
   if (process.argv[2] === 'preflight') {
     const selected = preflight({ context });
     if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `should-release=${selected.shouldRelease}\nsource-sha=${selected.sourceSha}\nversion=${selected.version}\n`);
-    console.log(selected.shouldRelease ? `Version ${selected.version} at ${selected.sourceSha} is ready for a draft build.` : 'No Windows version increase; no draft build.');
-  } else if (process.argv[2] === 'prepare') {
+    console.log(selected.shouldRelease ? `Version ${selected.version} at ${selected.sourceSha} is ready for a build.` : 'No Windows version increase; no release build.');
+  } else if (['prepare', 'publish'].includes(process.argv[2])) {
+    const publish = process.argv[2] === 'publish';
+    check(!publish || context.eventName === 'push' || context.event.inputs?.publication === 'publish', 'Manual publication requires the publish choice');
     const build = { sourceSha: env.BUILD_SOURCE_SHA, version: env.BUILD_VERSION, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, artifactId: env.BUILD_ARTIFACT_ID, artifactName: env.BUILD_ARTIFACT_NAME, artifactDigest: env.BUILD_ARTIFACT_DIGEST };
-    console.log(JSON.stringify(await prepareDraft({ context, build, api: createGitHubApi({ token: env.GH_TOKEN }) })));
-  } else throw new Error('Expected preflight or prepare');
+    console.log(JSON.stringify(await prepareDraft({ context, build, publish, api: createGitHubApi({ token: env.GH_TOKEN, allowPublish: publish }) })));
+  } else throw new Error('Expected preflight, prepare, or publish');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) cli().catch(error => { console.error(`Windows draft preparation failed: ${error.message}`); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) cli().catch(error => { console.error(`Windows release failed: ${error.message}`); process.exitCode = 1; });
