@@ -31,8 +31,13 @@ pub fn request(
         Duration::from_secs(2),
     )
     .map_err(|error| error.to_string())?;
+    let response_timeout = match action {
+        // The package worker allows 30 seconds, then installation refreshes the registry.
+        Some(("inspect-package" | "install-package", _)) => Duration::from_secs(60),
+        _ => Duration::from_secs(3),
+    };
     stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
+        .set_read_timeout(Some(response_timeout))
         .map_err(|error| error.to_string())?;
     stream
         .set_write_timeout(Some(Duration::from_secs(3)))
