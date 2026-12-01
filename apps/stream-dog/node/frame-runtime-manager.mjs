@@ -80,7 +80,7 @@ export class FrameRuntimeManager {
   #backupTask;
   #frame = null;
   #frameSequence = 0;
-  constructor(config, { preview, createSession, discover } = {}, savedSettings) {
+  constructor(config, { preview, createSession, discover, adapterRegistry } = {}, savedSettings) {
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
@@ -109,15 +109,18 @@ export class FrameRuntimeManager {
         settings.connectionDesired = false;
       }
     }
-    this.#registry = new FrameAdapterRegistry(settings.adapters);
+    this.#registry = adapterRegistry ?? new FrameAdapterRegistry(settings.adapters);
     this.#devices = structuredClone(settings.knownDevices ?? []);
-    for (const path of config.builtInAdapters ?? []) {
+    for (const path of adapterRegistry ? [] : config.builtInAdapters ?? []) {
       const inspected = new FrameAdapterRegistry();
       const entry = inspected.register(path);
       if (entry.id === 'hellgato-simulator' && !config.fake) continue;
       this.#registry.register(path, { source: 'official' });
     }
     this.#adapters = this.#registry.list();
+    if (adapterRegistry && !this.#adapters.some(adapter => adapter.id === settings.selectedAdapterId)) {
+      settings.connectionDesired = false;
+    }
     this.#supervisor = new FrameSessionSupervisor({ start: context => this.#start(context), retryMs: config.retryMs });
     this.#supervisor.on('state', () => this.#publish());
     if (!config.fleetChild && settings.linkedSessions) {
@@ -134,7 +137,9 @@ export class FrameRuntimeManager {
     if (saved?.adapters?.some(adapter => retiredBundledAdapter(adapter) && adapter.id === saved.selectedAdapterId)) return;
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
-      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, { createSession: this.#createSession, discover: this.#discover }, saved);
+      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, {
+      createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry,
+    }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
       const saved = this.#devices.find(device => device.id === child.#settings.selectedDeviceId &&
@@ -150,6 +155,14 @@ export class FrameRuntimeManager {
     settings.adapters = this.#registry.records();
     settings.knownDevices = structuredClone(this.#devices);
     writeRuntimeJson(this.#config.settingsPath, settings);
+  }
+  #saveAdapterRegistry() {
+    this.#adapters = this.#registry.list();
+    this.#save();
+    for (const child of this.#children.values()) {
+      child.#adapters = this.#adapters;
+      child.#save();
+    }
   }
   #publish() {
     this.#preview?.update({ status: { ...(this.#sessionState ?? {}), manager: this.#supervisor.status(),
@@ -361,7 +374,6 @@ export class FrameRuntimeManager {
         const slot = Array.from({ length: 16 }, (_, index) => index).find(index => !used.has(index));
         const record = { id: randomBytes(8).toString('hex'), slot }, child = this.#link(record);
         try {
-          child.#registry = new FrameAdapterRegistry(this.#registry.records()); child.#adapters = child.#registry.list();
           child.#devices = [structuredClone(this.#devices.find(device => device.id === params.deviceId && device.adapterId === params.adapterId))];
           await child.command('select', params); await child.command('connect');
           this.#settings.linkedSessions ??= []; this.#settings.linkedSessions.push(record); this.#save(); return this.getState();
@@ -379,20 +391,28 @@ export class FrameRuntimeManager {
         if (params.acknowledgeExternalCode !== true) throw new Error('Confirm the external adapter code warning before installation');
         const installed = await packageTask('install',{path:params.path,destination:resolve(this.#config.stateDir,'adapters'),packageHash:params.packageHash,reserved:this.#adapters.filter(adapter=>adapter.source==='official').map(adapter=>adapter.id)});
         const adapter = this.#registry.register(installed.manifestPath);
-        this.#adapters = this.#registry.list(); this.#save(); return { adapterId: adapter.id };
+        this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }
       case 'check-adapters': this.#adapters = this.#registry.list(); return this.getState();
       case 'register': {
         if (this.#adapters.some(adapter => adapter.source === 'official' && adapter.manifestPath === params.path)) throw new Error('Bundled adapters are managed by the app');
         const adapter = this.#registry.register(params.path);
-        this.#adapters = this.#registry.list(); this.#save(); return { adapterId: adapter.id };
+        this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }
-      case 'unregister':
-        if (params.adapterId === this.#settings.selectedAdapterId) {
-          await this.#supervisor.disconnect(); this.#settings.connectionDesired = false;
+      case 'unregister': {
+        const registered = this.#adapters.find(adapter => adapter.id === params.adapterId);
+        if (!registered) break;
+        if (registered.source === 'official') throw new Error('Bundled adapters are managed by the app');
+        for (const owner of [this, ...this.#children.values()]) {
+          if (owner.#settings.selectedAdapterId !== registered.id) continue;
+          await owner.#supervisor.disconnect();
+          owner.#settings.connectionDesired = false;
+        }
+        if (registered.id === this.#settings.selectedAdapterId) {
           this.#settings.selectedAdapterId = null; this.#settings.selectedDeviceId = null;
         }
-        this.#registry.unregister(params.adapterId); this.#adapters = this.#registry.list(); this.#save(); break;
+        this.#registry.unregister(registered.id); this.#saveAdapterRegistry(); break;
+      }
       case 'discover':
         {
         const found = await this.#discoverAdapter(params.adapterId);
