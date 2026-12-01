@@ -155,9 +155,24 @@ export class FrameRuntimeManager {
     this.#preview?.update({ status: { ...(this.#sessionState ?? {}), manager: this.#supervisor.status(),
       ...(this.#sessionState ? {} : { deviceConnected: false, hostConnected: false }) } });
   }
+  #withPairedDevices(discovered, includeMissing = true) {
+    const devices = [...discovered];
+    for (const owner of [this, ...this.#children.values()]) {
+      const { selectedAdapterId: adapterId, selectedDeviceId: id } = owner.#settings;
+      if (!adapterId || !id) continue;
+      const matches = device => device.id === id && device.adapterId === adapterId;
+      if (devices.some(matches)) continue;
+      const saved = owner.#devices.find(matches) ?? this.#devices.find(matches);
+      if (saved) devices.push(saved);
+      // Older settings may retain only the pairing IDs. Keep a display-only row
+      // out of the descriptor cache used when opening a device session.
+      else if (includeMissing) devices.push({ id, adapterId, displayName: id });
+    }
+    return devices;
+  }
   getState() {
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
-      adapters: structuredClone(this.#adapters), devices: structuredClone(this.#devices), settings: structuredClone(this.#settings),
+      adapters: structuredClone(this.#adapters), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
       fastInput: { status: this.#fastInputReport && performance.now() - this.#fastInputReport.at < 8000
         ? this.#fastInputReport.status : 'unavailable' },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
@@ -276,7 +291,7 @@ export class FrameRuntimeManager {
         if (this.#backups.busy) throw new Error('A backup operation is already running');
         const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
         if (!owner) throw new Error('Select a paired device before managing backups');
-        const device = this.#devices.find(item => item.id === params.deviceId && item.adapterId === params.adapterId);
+        const device = this.#withPairedDevices(this.#devices).find(item => item.id === params.deviceId && item.adapterId === params.adapterId);
         if (!device) throw new Error('Unknown backup device');
         const serial = owner.#settings.identity.childSerial;
         const task = { action: action.slice(7), root: resolve(this.#config.stateDir, 'backups'), serial,
@@ -333,11 +348,11 @@ export class FrameRuntimeManager {
         return this.getState();
       }
       case 'connect-device': {
-        if (!this.#devices.some(device => device.adapterId === params.adapterId && device.id === params.deviceId)) throw new Error('Select a discovered device');
         const owner = [this, ...this.#children.values()].find(manager => {
           const settings = manager.getState().settings; return settings.selectedAdapterId === params.adapterId && settings.selectedDeviceId === params.deviceId;
         });
         if (owner) { if (owner === this) await this.#command('connect', {}); else await owner.command('connect'); return this.getState(); }
+        if (!this.#devices.some(device => device.adapterId === params.adapterId && device.id === params.deviceId)) throw new Error('Select a discovered device');
         if (!this.#supervisor.status().desired && !this.#settings.selectedDeviceId) {
           await this.#command('select', params); await this.#command('connect', {}); return this.getState();
         }
@@ -382,7 +397,8 @@ export class FrameRuntimeManager {
         {
         const found = await this.#discoverAdapter(params.adapterId);
         if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
-        this.#devices = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
+        const discovered = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
+        this.#devices = this.#withPairedDevices(discovered, false);
         this.#save();
         return { devices: structuredClone(this.#devices) }; }
       case 'select':
