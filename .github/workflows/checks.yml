@@ -74,8 +74,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'SDK package build failed' }
       - name: Python quality
         run: |
-          uv run --frozen --no-sync python scripts/check-python.py
-          if ($LASTEXITCODE) { throw 'Python quality checks failed' }
+          uv run --frozen --no-sync ruff check
+          if ($LASTEXITCODE) { throw 'Python lint failed' }
+          uv run --frozen --no-sync mypy
+          if ($LASTEXITCODE) { throw 'Python type checks failed' }
       - name: Test
         run: |
           & ./.venv/Scripts/python.exe -m unittest discover -s test -p 'test_*.py'

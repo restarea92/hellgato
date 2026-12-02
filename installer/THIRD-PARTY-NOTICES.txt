@@ -3,45 +3,49 @@ Hellgato Stream Dog includes these separately licensed components:
 Mirabox StreamDock Device SDK (MIT)
 https://github.com/MiraboxSpace/StreamDock-Device-SDK
 Revision: 87ff56674cb3772dc2a13376d174c33c37964607
-License: licenses/Mirabox/LICENSE
+The SDK license is reproduced below.
 
 DeckBridge (MIT), copyright 2026 Lukas
 https://github.com/lukasMega/DeckBridge
 Revision: 7c00693d01ac6c47c071907835ed0724d28d8183
 Adaptations: Node TCP transport, disabled mDNS, TypeScript transformation.
-License: licenses/DeckBridge/LICENSE
+License: runtime/node_modules/@hellgato/core/dist/vendor/LICENSE
 
 Node.js 24.19.0 and bundled third-party components
 License: licenses/NODE-LICENSE.txt
 
-Python 3.13 runtime
-License: licenses/Python/LICENSE.txt
+sharp and its Windows x64 binary
+Licenses: runtime/node_modules/sharp/LICENSE and runtime/node_modules/@img/sharp-win32-x64/LICENSE
 
-Tk 8.6 GUI toolkit
-License: licenses/Tk/license.terms
-
-Pillow 12.0.0 and bundled image libraries
-License: licenses/Pillow/LICENSE
-
-pystray 0.19.5 (LGPL-3.0-or-later), copyright Moses Palmer
-https://github.com/moses-palmer/pystray
-Licenses: licenses/pystray/COPYING and COPYING.LGPL
-Unmodified Python source is shipped separately under _internal/pystray.
-It can be inspected or replaced there without rebuilding Hellgato.
-
-pefile 2023.2.7 (MIT), copyright Ero Carrera
-https://github.com/erocarrera/pefile
-License: licenses/pefile/LICENSE
-
-six 1.17.0 (MIT), copyright Benjamin Peterson
-https://github.com/benjaminp/six
-License: licenses/six/LICENSE
-
-PyInstaller builds the executable under its bootloader distribution exception.
-https://pyinstaller.org/en/v6.16.0/license.html
+Wanted Sans, copyright 2024 The Wanted Sans Project Authors
+License: WantedSans-OFL.txt (SIL Open Font License 1.1)
 
 The Stream Deck application and third-party Stream Deck plugins are not bundled.
 The native preferences extension uses the public Qt 6 APIs supplied by Stream Deck.
 It is built against Qt 6.5.3; no Qt runtime libraries or plugins are redistributed.
 Qt licensing and source: https://www.qt.io/licensing/
 Hellgato is independent of Elgato and Mirabox.
+
+Mirabox StreamDock Device SDK
+
+MIT License
+
+Copyright (c) 2024 MiraboxSpace
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
