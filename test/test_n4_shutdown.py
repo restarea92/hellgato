@@ -1,10 +1,13 @@
+import sys
+from pathlib import Path
 import threading
 import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from app.n4.shutdown import close_device, install_interruptible_heartbeat
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'adapters/mirabox-python/src'))
+from hellgato_mirabox.transport.shutdown import close_device, install_interruptible_heartbeat
 
 
 class Device:
@@ -84,8 +87,11 @@ class ShutdownTests(unittest.TestCase):
         device, transport, events = Device(), native(disconnect=3, destroy=4), []
         self.assertFalse(close_device(device, native=transport, report=events.append))
         self.assertEqual([event['detail']['operation'] for event in events[:-1]],
-                         ['disconnect', 'closeTransport'])
+                         ['disconnect', 'closeTransport', 'closeTransport'])
         self.assertIn('TransportResult 3', events[0]['detail']['error'])
+        self.assertIn('TransportResult 4', events[1]['detail']['error'])
+        self.assertIn('remains open', events[2]['detail']['error'])
+        self.assertEqual(device.transport._handle, 42)
         self.assertFalse(events[-1]['detail']['ok'])
         self.assertFalse(events[-1]['detail']['notified'])
         transport.transport_destroy.assert_called_once()

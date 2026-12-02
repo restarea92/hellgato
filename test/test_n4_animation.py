@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from io import BytesIO
@@ -6,7 +7,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from app.n4.animation import NativeAnimation
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'adapters/mirabox-python/src'))
+from hellgato_mirabox.models.n4_pro.animation import NativeAnimation
 
 
 def color(data, point=(400, 240)):
@@ -70,7 +72,7 @@ class NativeAnimationTests(unittest.TestCase):
             first = animation.frame(0)
             for name in ('MAX_FILE_BYTES', 'MAX_FRAME_PIXELS', 'MAX_TOTAL_PIXELS',
                          'MAX_FRAMES', 'MAX_ENCODED_BYTES'):
-                with self.subTest(limit=name), patch('app.n4.animation.' + name, 0):
+                with self.subTest(limit=name), patch('hellgato_mirabox.models.n4_pro.animation.' + name, 0):
                     with self.assertRaises(ValueError):
                         animation.load(path)
                 self.assertIs(animation.frame(1, restart=True), first)

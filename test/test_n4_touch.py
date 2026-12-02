@@ -1,5 +1,8 @@
+import sys
+from pathlib import Path
 import unittest
-from app.n4.touch import TouchGesture
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'adapters/mirabox-python/src'))
+from hellgato_mirabox.models.n4_pro.touch import TouchGesture
 
 
 class TouchTests(unittest.TestCase):

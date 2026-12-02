@@ -1,4 +1,5 @@
 """Stream Deck LCD screensavers preserve normal action images and touch caches."""
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -10,7 +11,6 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'adapters/mirabox-python/src'))
-from app.n4.display import DisplayMirror
 from hellgato_mirabox.models.n4_pro.state import DisplayState
 
 
@@ -173,41 +173,52 @@ class StreamedLcdTests(unittest.TestCase):
         self.assertEqual(keys[0].getpixel((60, 60)), (255, 255, 0))
         self.assertEqual(self.state.display_observations()['keyCacheClears'], 0)
 
-    def test_streamed_images_and_wake_restoration_match_legacy_png_and_frame_bytes(self):
+    def test_streamed_images_and_wake_restore_match_recorded_device_writes(self):
+        # These digests pin the image bytes emitted by the v0.4.2 reference encoder.
+        blue_key = 'b087267db09516ae7aec011b12c6868b52562ff9d3aa3e7a89c40d525d86a4ff'
+        yellow_key = '32715549dc9fdb35c7723a2e307d7ff1bba3aeb9d69926cd541687e1521ec0ba'
+        black_key = 'a3d4e894bf9176f566d03a699e44068e3b00e3f5da775d7cddefb00850651ec1'
+        green_panel = '1827fdb92e34d31c6e80477a04f8f2b2f35c28b958ff9a6112ab54675977aa57'
+        strip = ('6f2808eba4ef1687d22de12023a974d1be315547a29893f47249619d7e73d38c', 800, 130, 0, 0)
+        red_lcd = ('5e2622845db71d1613a56cdee0ed071c32377db9ac454b6c14d2f895e5c79fb3', 800, 480, 0, 0)
+        black_lcd = ('4826fdd71e07f4f870d3446d9bdb5dc27a2bfcda8c14f0544285221f1f980a57', 800, 480, 0, 0)
         for strip_mode in ('frame', 'panels'):
             with self.subTest(strip_mode=strip_mode):
-                device, legacy_device = Mock(), Mock()
+                device = Mock()
                 state = DisplayState(device, self.root, strip_mode=strip_mode,
                                      clock=lambda: self.now, lcd_mode='stream-screensaver')
-                baseline = DisplayMirror(legacy_device, self.root, strip_mode=strip_mode, clock=lambda: self.now)
-                observed, expected = [], []
-                def capture(target, kind):
+                writes = []
+
+                def capture(kind):
                     def record(index, path):
-                        target.append((kind, index, Path(path).read_bytes()))
+                        writes.append((kind, index, sha256(Path(path).read_bytes()).hexdigest()))
                         return 0
                     return record
-                for target, record in ((device, observed), (legacy_device, expected)):
-                    target.set_key_image.side_effect = capture(record, 'key')
-                    target.set_seondscreen_image.side_effect = capture(record, 'panel')
-                events = (
-                    ('key:0', 'blue', (120, 120), None, 'key-0.jpg', {'event': 'keyImage', 'detail': {'keyIndex': 0}}),
-                    ('touch', 'green', (800, 100), (0, 0, 800, 100), 'touch.jpg',
-                     {'event': 'touchImage', 'detail': {'file': 'touch.jpg', 'region': {'x': 0, 'y': 0, 'w': 800, 'h': 100}}}),
-                    ('lcd', 'red', (800, 480), None, 'lcd.jpg', {'event': 'lcdImage', 'detail': {'file': 'lcd.jpg'}}),
-                    ('key:0', 'yellow', (120, 120), None, 'key-0.jpg', {'event': 'keyImage', 'detail': {'keyIndex': 0}}),
-                )
-                for surface, color, size, region, filename, event in events:
+
+                device.set_key_image.side_effect = capture('key')
+                device.set_seondscreen_image.side_effect = capture('panel')
+                for surface, color, size, region in (
+                    ('key:0', 'blue', (120, 120), None),
+                    ('touch', 'green', (800, 100), (0, 0, 800, 100)),
+                    ('lcd', 'red', (800, 480), None),
+                    ('key:0', 'yellow', (120, 120), None),
+                ):
                     encoded = BytesIO()
                     Image.new('RGB', size, color).save(encoded, format='JPEG')
-                    (self.root / filename).write_bytes(encoded.getvalue())
-                    with Image.open(BytesIO(encoded.getvalue())) as source:
-                        state.output(surface, source.convert('RGB'), region, lambda: None)
-                    baseline.apply(event)
+                    encoded.seek(0)
+                    with Image.open(encoded) as image:
+                        state.output(surface, image.convert('RGB'), region, lambda: None)
                 state.notify_input(self.now, True, lambda: None)
-                baseline.notify_input(self.now, True)
-                self.assertEqual(observed, expected)
-                self.assertEqual(device.transport.set_background_frame_stream.call_args_list,
-                                 legacy_device.transport.set_background_frame_stream.call_args_list)
+
+                panels = [('panel', i, green_panel) for i in range(11, 15)] if strip_mode == 'panels' else []
+                restored_keys = [('key', 1, yellow_key)] + [('key', i, black_key) for i in range(2, 11)]
+                self.assertEqual(writes, [('key', 1, blue_key), *panels, *restored_keys, *panels])
+                frames = []
+                for call in device.transport.set_background_frame_stream.call_args_list:
+                    data, *geometry = call.args
+                    frames.append((sha256(data).hexdigest(), *geometry))
+                self.assertEqual(frames, [strip, red_lcd, black_lcd, strip]
+                                 if strip_mode == 'frame' else [red_lcd, black_lcd])
 
 
 if __name__ == '__main__':
