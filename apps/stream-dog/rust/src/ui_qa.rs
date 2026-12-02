@@ -331,7 +331,12 @@ mod tests {
     #[test]
     fn backups_use_the_selected_device_and_keep_export_explicit() {
         let context=egui::Context::default();chrome::configure(&context);
-        let mut view=View::new(&context);let mut state=fixture(true);
+        let mut view = View::new(&context);
+        let mut state = fixture(false);
+        state.value["devices"].as_array_mut().unwrap().insert(
+            0,
+            json!({"id":"n4-test","adapterId":"other","displayName":"Other adapter"}),
+        );
         for _ in 0..3 { draw(&context,&mut view,&state,vec![]); }
         view.open_backups();
         let actions=draw(&context,&mut view,&state,vec![]);

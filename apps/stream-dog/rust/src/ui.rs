@@ -2,6 +2,7 @@ use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
     update::Updater,
+    virtual_device::{preferred_scale, DEFAULT_SCALE},
 };
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 use serde_json::{json, Value};
@@ -62,13 +63,22 @@ pub struct StreamDog {
 pub fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
-fn owner<'a>(value: &'a Value, device: &Value) -> Option<&'a Value> {
+fn device_key(device: &Value) -> String {
+    format!("{}:{}", string(device, "adapterId"), string(device, "id"))
+}
+fn device_params(device: &Value, mut fields: Value) -> Value {
+    fields["adapterId"] = device["adapterId"].clone();
+    fields["deviceId"] = device["id"].clone();
+    fields
+}
+fn is_selected(state: &Value, adapter_id: &Value, device_id: &Value) -> bool {
+    &state["settings"]["selectedAdapterId"] == adapter_id
+        && &state["settings"]["selectedDeviceId"] == device_id
+}
+fn owner<'a>(value: &'a Value, adapter_id: &Value, device_id: &Value) -> Option<&'a Value> {
     std::iter::once(value)
         .chain(value["sessions"].as_array().into_iter().flatten())
-        .find(|state| {
-            string(&state["settings"], "selectedDeviceId") == string(device, "id")
-                && string(&state["settings"], "selectedAdapterId") == string(device, "adapterId")
-        })
+        .find(|state| is_selected(state, adapter_id, device_id))
 }
 pub(crate) fn status(value: &Value) -> (&'static str, Color32) {
     if value["deviceConnected"] == true && (value["hostConnected"] == true || value["fake"] == true)
@@ -182,8 +192,8 @@ impl View {
     fn select(&mut self, value: &Value, device: &Value) {
         self.rename_backup = None;
         self.delete_backup = None;
-        self.selected = format!("{}:{}", string(device, "adapterId"), string(device, "id"));
-        self.max_fps = owner(value, device)
+        self.selected = device_key(device);
+        self.max_fps = owner(value, &device["adapterId"], &device["id"])
             .and_then(|state| state["settings"]["maxFps"].as_u64())
             .unwrap_or(60) as u32;
         self.page = Page::Device;
@@ -196,9 +206,7 @@ impl View {
             if let Some(device) = value["devices"].as_array().and_then(|items| {
                 items
                     .iter()
-                    .find(|device| {
-                        string(device, "id") == string(&value["settings"], "selectedDeviceId")
-                    })
+                    .find(|device| is_selected(value, &device["adapterId"], &device["id"]))
                     .or_else(|| items.first())
             }) {
                 self.select(value, device);
@@ -220,12 +228,10 @@ impl View {
             }
         }
         let selected = value["devices"].as_array().and_then(|items| {
-            items.iter().find(|device| {
-                format!("{}:{}", string(device, "adapterId"), string(device, "id")) == self.selected
-            })
+            items.iter().find(|device| device_key(device) == self.selected)
         });
-        let device = selected.cloned().unwrap_or(Value::Null);
-        let session = owner(value, &device).unwrap_or(&Value::Null);
+        let device = selected.unwrap_or(&Value::Null);
+        let session = owner(value, &device["adapterId"], &device["id"]).unwrap_or(&Value::Null);
         let available = !closing && !state.starting && value["schemaVersion"] == 1;
         let key = self.selected.clone();
         let counter = session["framesSubmitted"].as_u64().unwrap_or(0);
@@ -380,9 +386,8 @@ impl View {
                                         || string(entry, "adapterId") != "hellgato-simulator"
                                 })
                         {
-                            let id =
-                                format!("{}:{}", string(entry, "adapterId"), string(entry, "id"));
-                            let row = owner(value, entry).unwrap_or(&Value::Null);
+                            let id = device_key(entry);
+                            let row = owner(value, &entry["adapterId"], &entry["id"]).unwrap_or(&Value::Null);
                             let (label, color) = status(row);
                             let (rect, response) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 48.0),
@@ -496,7 +501,7 @@ impl View {
                         ui.weak("선택한 기기의 프로필과 공용 플러그인·아이콘·설정을 함께 백업합니다.");
                         ui.weak("Stream Deck가 실행 중이어도 백업할 수 있습니다.");
                         let serial=string(&session["settings"]["identity"],"childSerial");
-                        let params=json!({"adapterId":device["adapterId"],"deviceId":device["id"]});
+                        let params = device_params(device, json!({}));
                         let backups=&value["backups"];let busy=backups["busy"]==true;
                         let enabled=available && !session.is_null() && !busy;
                         if !serial.is_empty() && self.backup_serial!=serial && !busy {
@@ -558,12 +563,20 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         card(ui,"연결",|ui|{
                             let mut keep=if session.is_null(){value["settings"]["keepConnected"].as_bool().unwrap_or(true)}else{session["settings"]["keepConnected"].as_bool().unwrap_or(true)};
                             let response=ui.add_enabled(available,egui::Checkbox::new(&mut keep,"기기 연결이 해제되어도 Stream Deck 연결 유지"));self.hitboxes.insert("keep-connected".into(),response.rect);
-                            if response.changed(){if session.is_null(){actions.push(Action::Api("settings",json!({"keepConnected":keep})));}else{actions.push(Action::Api("device-settings",json!({"adapterId":device["adapterId"],"deviceId":device["id"],"keepConnected":keep})));}}
+                            if response.changed() {
+                                let settings = json!({"keepConnected": keep});
+                                actions.push(if session.is_null() {
+                                    Action::Api("settings", settings)
+                                } else {
+                                    Action::Api("device-settings", device_params(device, settings))
+                                });
+                            }
                             ui.weak("기본값: 켜짐. 끄면 USB 분리 시 연결을 해제하고, 다시 연결하면 자동으로 연결합니다.");
                         });ui.add_space(14.0);card(ui,"가상 기기",|ui|{
                             self.virtual_device_setting(ui,value,available,&mut actions);
                             ui.weak("미사용 시 가상 창의 프레임 수신·디코딩을 중지합니다. 실제 기기의 출력과 연결은 유지합니다.");
-                            let mut scale=value["settings"]["virtualDeviceScale"].as_f64().unwrap_or(0.5);let previous=scale;
+                            let previous = preferred_scale(&value["settings"]);
+                            let mut scale = previous;
                             ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
                             ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
                             if scale!=previous{actions.push(Action::Api("settings",json!({"virtualDeviceScale":scale})));}
@@ -609,11 +622,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             });
                             ui.weak("화면이 바뀔 때만 전송합니다.");
                             if self.button(ui, "save", "저장·적용", available && !session.is_null()) {
-                                actions.push(Action::Api("device-settings", json!({
-                                    "adapterId": device["adapterId"],
-                                    "deviceId": device["id"],
-                                    "maxFps": self.max_fps
-                                })));
+                                actions.push(Action::Api("device-settings", device_params(device, json!({"maxFps": self.max_fps}))));
                             }
                         });ui.add_space(14.0);card(ui,"Stream Deck",|ui|{ui.label("밝기·버튼 동작은 Stream Deck에서 설정합니다.");if self.button(ui,"prepare","Stream Deck 준비",available && value["fake"]!=true){actions.push(Action::PrepareHost);}});
                     }
@@ -623,12 +632,20 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             let serial=string(&session["settings"]["identity"],"childSerial");ui.label(RichText::new(format!("가상 일련번호  {}",if serial.is_empty(){"연결 시 부여"}else{serial})).size(11.0).color(MUTED));ui.add_space(18.0);
                             card(ui,"연결",|ui|{let (label,color)=status(session);ui.colored_label(color,if closing {"연결 종료 중"}else{label});
                                 if let Some(address)=session["networkAddress"].as_str(){ui.label(format!("네트워크 주소  {address}"));}
-                                if session["runtime"]["desired"]==true {if self.button(ui,"disconnect","연결 해제",available){actions.push(Action::Api("disconnect-device",json!({"adapterId":device["adapterId"],"deviceId":device["id"]})));}}
-                                else if self.button(ui,"connect","연결",available){actions.push(Action::Api("connect-device",json!({"adapterId":device["adapterId"],"deviceId":device["id"]})));}
+                                let (button, label, command) = if session["runtime"]["desired"] == true {
+                                    ("disconnect", "연결 해제", "disconnect-device")
+                                } else {
+                                    ("connect", "연결", "connect-device")
+                                };
+                                if self.button(ui, button, label, available) {
+                                    actions.push(Action::Api(command, device_params(device, json!({}))));
+                                }
                                 if let Some(error)=session["runtime"]["error"].as_str(){ui.colored_label(ERROR,local_error(error));}
                                 if let Some(firmware)=session["firmware"].as_str(){ui.weak(format!("펌웨어  {firmware}"));}
                                 self.virtual_device_setting(ui,value,available,&mut actions);
-                                if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){actions.push(Action::VirtualDevice(json!({"adapterId":device["adapterId"],"deviceId":device["id"],"displayName":device["displayName"]})));}
+                                if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){
+                                    actions.push(Action::VirtualDevice(device_params(device, json!({"displayName": device["displayName"]}))));
+                                }
                                 if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak("USB 기기 대기 중 · 가상 기기 연결 유지");}
                                 if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak("USB 재연결 시 자동으로 연결합니다.");}
                                 for warning in session["warnings"].as_array().into_iter().flatten(){if let Some(message)=compatibility_warning(string(warning,"code")){ui.colored_label(WARNING,message);}}
@@ -692,14 +709,20 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
             let mut done = false;
             egui::Modal::new(egui::Id::new("rename-backup")).show(ui.ctx(),|ui|{ui.heading("백업 이름 변경");ui.text_edit_singleline(&mut name);ui.horizontal(|ui|{
                 if ui.button("취소").clicked(){done=true;}
-                if ui.add_enabled(!name.trim().is_empty() && name.chars().count()<=100,egui::Button::new("저장")).clicked(){actions.push(Action::Api("backup-rename",json!({"adapterId":device["adapterId"],"deviceId":device["id"],"id":id,"name":name})));done=true;}
+                if ui.add_enabled(!name.trim().is_empty() && name.chars().count()<=100,egui::Button::new("저장")).clicked(){
+                    actions.push(Action::Api("backup-rename", device_params(device, json!({"id": id, "name": name}))));
+                    done = true;
+                }
             });});
             self.rename_backup = if done { None } else { Some((id, name)) };
         }
         if let Some((id, name)) = self.delete_backup.clone() {
             egui::Modal::new(egui::Id::new("delete-backup")).show(ui.ctx(),|ui|{ui.heading("백업 삭제");ui.label(format!("‘{name}’ 백업을 삭제하시겠습니까?"));ui.weak("현재 프로필과 플러그인은 유지됩니다.");ui.horizontal(|ui|{
                 if ui.button("취소").clicked(){self.delete_backup=None;}
-                if ui.button("삭제").clicked(){actions.push(Action::Api("backup-delete",json!({"adapterId":device["adapterId"],"deviceId":device["id"],"id":id})));self.delete_backup=None;}
+                if ui.button("삭제").clicked(){
+                    actions.push(Action::Api("backup-delete", device_params(device, json!({"id": id}))));
+                    self.delete_backup = None;
+                }
             });});
         }
         if state.review.is_object() {
@@ -837,7 +860,10 @@ impl eframe::App for StreamDog {
                 },
             }
         }
-        let (preferred_scale, virtual_enabled)=self.backend.state.lock().map(|state|(state.value["settings"]["virtualDeviceScale"].as_f64().unwrap_or(0.5) as f32,state.value["settings"]["virtualDeviceEnabled"]==true)).unwrap_or((0.5,false));
+        let (preferred_scale, virtual_enabled) = self.backend.state.lock().map(|state| {
+            let settings = &state.value["settings"];
+            (preferred_scale(settings) as f32, settings["virtualDeviceEnabled"] == true)
+        }).unwrap_or((DEFAULT_SCALE, false));
         if !virtual_enabled {
             self.pending_virtual = None;
             self.open_virtual_requested = false;
@@ -890,7 +916,7 @@ impl eframe::App for StreamDog {
                 .flatten()
                 .find(|device| string(device, "adapterId") == adapter)
             {
-                let key = format!("{}:{}", adapter, string(device, "id"));
+                let key = device_key(device);
                 let window = crate::virtual_device::VirtualDevice::start(
                     adapter,
                     string(device, "id").into(),
@@ -941,7 +967,7 @@ impl eframe::App for StreamDog {
                                     ui.ctx().clone(),
                                 ),
                             );
-                            if owner(&state.value, &params)
+                            if owner(&state.value, &params["adapterId"], &params["deviceId"])
                                 .is_none_or(|session| session["runtime"]["desired"] != true)
                             {
                                 self.backend.send(Command::Api("connect-device", params));

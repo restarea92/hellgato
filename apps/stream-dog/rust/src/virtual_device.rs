@@ -15,6 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const DEFAULT_SCALE: f32 = 0.5;
+
+pub(crate) fn preferred_scale(settings: &Value) -> f64 {
+    settings["virtualDeviceScale"].as_f64().unwrap_or(f64::from(DEFAULT_SCALE))
+}
+
 #[derive(Default)]
 struct LatestFrame {
     pixels: Option<egui::ColorImage>,
@@ -75,8 +81,8 @@ impl VirtualDevice {
             stopped: stopped.clone(),
             adapter: adapter.clone(),
             device: device.clone(),
-            scale: 0.5,
-            preferred_scale: 0.5,
+            scale: DEFAULT_SCALE,
+            preferred_scale: DEFAULT_SCALE,
             latest: latest.clone(),
             texture: None,
             layout: Value::Null,
@@ -905,8 +911,8 @@ impl VirtualDevice {
             stopped: Arc::new(AtomicBool::new(false)),
             adapter: "mirabox".into(),
             device: "native-qa".into(),
-            scale: 0.5,
-            preferred_scale: 0.5,
+            scale: DEFAULT_SCALE,
+            preferred_scale: DEFAULT_SCALE,
             latest: Arc::new(Mutex::new(LatestFrame::default())),
             texture: Some(context.load_texture(
                 "virtual-fixture",
