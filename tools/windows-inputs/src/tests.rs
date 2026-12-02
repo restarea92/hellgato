@@ -1,5 +1,56 @@
 use super::*;
 use std::cell::Cell;
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::thread;
+
+#[test]
+fn read_timeout_allows_slow_downloads_and_rejects_stalls() -> Result<()> {
+    let agent = download_agent(Duration::from_secs(1));
+    let read_body = |interval: Duration| -> Result<Vec<u8>, ureq::Error> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        thread::scope(|scope| {
+            let server = scope.spawn(move || -> std::io::Result<()> {
+                let (mut socket, _) = listener.accept()?;
+                for line in BufReader::new(&socket).lines() {
+                    if line?.is_empty() {
+                        break;
+                    }
+                }
+                socket.set_nodelay(true)?;
+                socket.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\na",
+                )?;
+                for byte in b"bcd" {
+                    thread::sleep(interval);
+                    if socket.write_all(&[*byte]).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            let result = agent
+                .get(&url)
+                .config()
+                .proxy(None)
+                .build()
+                .call()?
+                .body_mut()
+                .with_config()
+                .limit(4)
+                .read_to_vec();
+            server.join().unwrap()?;
+            result
+        })
+    };
+    assert_eq!(read_body(Duration::from_millis(450))?, b"abcd");
+    assert!(matches!(
+        read_body(Duration::from_millis(1500)),
+        Err(ureq::Error::Timeout(ureq::Timeout::PerRead))
+    ));
+    Ok(())
+}
 
 fn fixture() -> serde_json::Value {
     let files: Vec<_> = REQUIRED.iter().map(|name| json!({

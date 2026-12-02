@@ -200,13 +200,20 @@ fn prepare_sdk(
     Ok(selected_count)
 }
 
+fn download_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .user_agent("Hellgato-build")
+        .timeout_resolve(Some(timeout))
+        .timeout_connect(Some(timeout))
+        .timeout_per_read(Some(timeout))
+        .timeout_per_write(Some(timeout))
+        .build()
+        .new_agent()
+}
+
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let agent = ureq::Agent::config_builder()
-        .user_agent("Hellgato-build")
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .new_agent();
+    let agent = download_agent(Duration::from_secs(60));
     let fetch = |url: &str, limit: u64| -> Result<Vec<u8>> {
         Ok(agent
             .get(url)
