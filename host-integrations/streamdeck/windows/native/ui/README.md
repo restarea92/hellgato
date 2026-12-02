@@ -22,7 +22,7 @@ python host-integrations/streamdeck/windows/native/ui/build.py --test-host
 
 Dragging streams the latest value at a maximum of approximately 30 updates per second, with one request in flight and one pending value. Drag previews use `persist: false`; release, keyboard, and sun-button changes save the latest value with `persist: true`. Backend state does not overwrite the slider while a drag or final save is pending. There are no additional percentage or linking controls in the native row.
 
-The output is `work/build-native-ui/HellgatoNativeUiV2.dll`. Package that file as `native/HellgatoNativeUiV2.dll` and include `scripts/load-native-ui.py`. The Qt development kit is build-only. The extension uses Qt and the Microsoft C++ runtime already supplied by the installed Stream Deck; it does not ship another Qt runtime.
+The output is `work/build-native-ui/HellgatoNativeUiV2.dll`. The Windows bundle includes it as `native/HellgatoNativeUiV2.dll`. The Qt development kit is build-only. The extension uses Qt and the Microsoft C++ runtime supplied by Stream Deck.
 
 Run the isolated test host with a Qt `bin` directory on `PATH` and its platform plugin directory available. The test host listens on an ephemeral loopback port, serves an in-memory device, and verifies native row placement, authenticated controls, selection isolation, firmware controls, and same-process token refresh. It never opens a device.
 
@@ -31,7 +31,6 @@ $env:PATH = (Resolve-Path work/toolchain/qt-6.5.3/6.5.3/msvc2019_64/bin).Path + 
 $env:QT_PLUGIN_PATH = (Resolve-Path work/toolchain/qt-6.5.3/6.5.3/msvc2019_64/plugins).Path
 ./work/build-native-ui/HellgatoNativeUiTest.exe -platform offscreen
 ./work/build-native-ui/HellgatoNativeUiTest.exe -platform offscreen --reconnect-contract
-python -m unittest discover -s test -p test_native_ui.py
 ```
 
 The DLL is built against Qt 6.5.3 public APIs and was tested with Qt 6.5.3 and 6.11.1. The private rescan method restored both live network sockets after Hellgato was restarted while Stream Deck remained open. Isolated Qt tests cover retry timing, cancellation, unsupported hosts and leaving user dialogs untouched. Existing Qt libraries remain subject to their original licenses; the extension's source is available under the repository license.

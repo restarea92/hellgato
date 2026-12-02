@@ -8,7 +8,7 @@ The tested executable digest identifies the reviewed baseline. A different versi
 
 - [Startup support](native/startup/README.md): owned proxy DLL and executable-bound layout plan. The plan changes process memory on host startup, not `StreamDeck.exe` on disk. A genuine Stream Deck + cannot coexist with the shared layout patch.
 - [Native UI](native/ui/README.md): optional Qt extension, including independent knob brightness.
-- `python/hellgato_host`: legacy runtime compatibility and shared native-build preparation helpers. It is not shipped as a Python worker in the current app.
+- `python/hellgato_host` contains the helpers used to prepare the Windows build.
 
 Builds extract and verify a reviewed official Stream Deck reference into an isolated directory. Preparation never establishes that an arbitrary newer host has been physically tested. The installer automatically closes the apps and restores a previously running Stream Deck; a developer helper invocation does not provide that installer lifecycle.
 

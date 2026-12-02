@@ -1,8 +1,4 @@
-"""Preserved N4 image writer transforms from app/n4/display.py.
-
-Only vendor-required temporary PNGs use files. IPC always carries bounded bytes.
-The caller serializes operations and guards each individual native write deadline.
-"""
+"""N4 display transforms. The caller serializes writes and enforces their deadlines."""
 from io import BytesIO
 from pathlib import Path
 import tempfile
