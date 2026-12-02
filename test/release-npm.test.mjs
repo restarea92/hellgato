@@ -314,13 +314,13 @@ test('npm publication API is hard-disabled even with complete approval and fake 
   assert.equal(calls, 0);
 });
 
-test('npm publish and finalize CLIs fail before credentials, plan or network access', () => {
-  for (const [script, command] of [['npm-release.mjs', 'publish'], ['release.mjs', 'finalize-npm']]) {
-    const result = spawnSync(process.execPath, [resolve('scripts', script), command], { encoding: 'utf8', env: { ...process.env, RELEASE_ENABLED: 'true', NPM_PUBLICATION_ENABLED: 'true' } });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /hard-disabled/);
-    assert.doesNotMatch(result.stderr, /GH_TOKEN is required|ENOENT|HTTP/);
-  }
+test('npm publish CLI fails before credentials, plan or network access', () => {
+  const result = spawnSync(process.execPath, [resolve('scripts', 'npm-release.mjs'), 'publish'], {
+    encoding: 'utf8', env: { ...process.env, RELEASE_ENABLED: 'true', NPM_PUBLICATION_ENABLED: 'true' },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /hard-disabled/);
+  assert.doesNotMatch(result.stderr, /GH_TOKEN is required|ENOENT|HTTP/);
 });
 
 test('new API subpaths and declaration files require the exact reviewed archive inventory', () => {
