@@ -26,7 +26,7 @@ async function fixture(t, { version = '0.1.4', sourceEdit = false } = {}) {
   git(root, 'init', '-q', '--initial-branch=main');
   git(root, 'config', 'user.name', 'Draft test'); git(root, 'config', 'user.email', 'draft@example.invalid');
   await put(root, '.gitignore', 'dist/\n');
-  await put(root, 'installer/hellgato.iss', '#include "version.iss"\n');
+  await put(root, 'installer/stream-dog-rust.iss', '[Setup]\nAppVersion={#ReleaseVersion}\nVersionInfoVersion={#ReleaseVersionNumeric}\n');
   await put(root, 'app/main.py', '# reviewed source\n');
   await put(root, '.changeset/fix-windows.md', '---\n"@hellgato/windows-release": patch\n---\n\nFix Windows.\n');
   await put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
@@ -396,8 +396,18 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.match(build, /'Build source changed'/);
   assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
   assert.equal((workflow.match(/GH_TOKEN:/g) ?? []).length, 1);
+  assert.match(build, /contents: read/);
+  assert.doesNotMatch(build, /contents: write|GH_TOKEN:/);
+  assert.match(build, /if-no-files-found: error/);
   assert.doesNotMatch(workflow + build, /npm publish|git push|pull_request_target/);
   for (const [, action] of (workflow + '\n' + build).matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gm)) {
     if (!action.startsWith('./')) assert.match(action, /@[a-f0-9]{40}$/);
   }
+});
+
+test('version PRs have no permission or command to publish', async () => {
+  const versions = await readFile(new URL('../.github/workflows/versions.yml', import.meta.url), 'utf8');
+  assert.match(versions, /changesets\/action\/version@/);
+  assert.match(versions, /steps\.status\.outputs\.has_changesets == 'true'/);
+  assert.doesNotMatch(versions, /id-token: write|draft-windows-release\.mjs|changeset publish|npm publish/);
 });
