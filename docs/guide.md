@@ -36,7 +36,7 @@ The native virtual controller displays the composed canvas using the adapter's c
 
 Select a paired device and open **Backups**. Save to the default location or choose an external destination folder.
 
-Default snapshots live in `%LOCALAPPDATA%/Hellgato/stream-dog-rust/backups/<virtual-serial>`. The app can rename, manually reorder and delete them individually. Deleting a snapshot does not delete current Stream Deck data. External backups are not listed in the app.
+Default snapshots live in `%USERPROFILE%\AppData\Local\Hellgato\stream-dog-rust\backups\<virtual-serial>`. The app can rename, manually reorder and delete them individually. Deleting a snapshot does not delete current Stream Deck data. External backups are not listed in the app.
 
 A snapshot includes the selected device's profiles and Hellgato identity/settings, plus shared Stream Deck plugins, icons, assets and settings. Shared resources are not exclusive to that device. Linked development plugins with existing targets are copied as regular files. Other devices' profiles, existing backup archives, logs, dumps and bundled Node files are excluded. `backup.json` records files, their SHA-256 digests and any skipped shared links with missing targets.
 
@@ -64,6 +64,6 @@ An `.hga` is a ZIP package containing an adapter executable, dependencies and a 
 
 Check adapter installation state, USB ownership and the Stream Deck connection status first. An untested-version warning is a compatibility notice, not proof of a failed connection. Reopen the window from the tray before starting another copy.
 
-Diagnostics are `frame-events.jsonl` and `last-session.json` under `%LOCALAPPDATA%/Hellgato/stream-dog-rust`; additional sessions use `devices/<session-id>`. **Do not share `control.json` or `native-ui.json`: they contain authentication tokens.** Redact personal paths and profile content from reports.
+Stream Dog writes `frame-events.jsonl` and `last-session.json` to `%USERPROFILE%\AppData\Local\Hellgato\stream-dog-rust` by default. Additional sessions use `devices/<session-id>` beneath it. **Do not share `control.json` or `native-ui.json`: they contain authentication tokens.** Redact personal paths and profile content from reports.
 
 [Report an issue](https://github.com/restarea92/hellgato/issues) with app version, model, VID/PID, firmware, Stream Deck version and the exact failing action. Use the short [hardware checklist](compatibility/hardware-testing.md) for a new model. Development commands live in the [Rust app README](https://github.com/restarea92/hellgato/blob/main/apps/stream-dog/rust/README.md).

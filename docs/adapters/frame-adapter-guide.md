@@ -29,7 +29,7 @@ responses to stdout; diagnostic logs belong on stderr. The message limit is
 | `discover` | Return only supported devices, with IDs stable across restarts. Avoid initialization writes. |
 | `open` | Select `deviceId`, report actual firmware and compatibility warnings, and bind `sessionId` and `generation`. |
 | `frame` | Accept `{jpeg,width,height}` containing one complete baseline RGB JPEG. |
-| `control` | Apply supported volatile brightness/sleep/wake controls; reject unsupported commands. |
+| `control` | Apply supported controls such as brightness, sleep and wake. Report an error for unsupported commands. |
 | `close` | Release native handles and ownership, then return `{status:"closed"}`. |
 
 Replies are `{id,result}` or `{id,error:{code,message}}`. Release native resources

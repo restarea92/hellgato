@@ -2,7 +2,7 @@
 
 Device-neutral session composition for a Stream Deck network bridge. This package connects an explicitly selected adapter, physical device, mapping profile, and optional host-readiness provider to `@hellgato/core`.
 
-This reusable SDK is separate from the [Windows Node/Rust app](../../apps/stream-dog/rust/README.md). The experimental Python sidecar export remains a legacy integration; current Windows `.hga` packages use the [frame adapter protocol](../../docs/adapters/frame-adapter-guide.md). Importing this package does not install a device worker.
+The experimental N4 sidecar binding requires a separately supplied worker. The [Windows Node/Rust app](https://github.com/restarea92/hellgato/blob/main/apps/stream-dog/rust/README.md) uses the [frame adapter protocol](https://github.com/restarea92/hellgato/blob/main/docs/adapters/frame-adapter-guide.md) for its `.hga` packages.
 
 ## Public entry points
 

@@ -9,12 +9,12 @@
 ## Get started
 
 1. Install the official [Stream Deck app](https://www.elgato.com/downloads), then run Hellgato setup. Setup closes both apps automatically, removes the owned legacy Python runtime, and retains settings, profiles and plugins. Stream Deck reopens if it was running.
-2. Open Stream Dog and choose the matching adapter. Discover and connect a USB controller, or open its virtual device to use it without hardware.
+2. Open Stream Dog and choose the matching adapter. Discover and connect a USB controller. To use it without hardware, enable **Use virtual device** in Settings, then open the virtual device from the adapter card.
 3. In Stream Deck, add the Network Device at `127.0.0.1:5343` and confirm pairing if it does not appear automatically.
 
 Node and Rust workers are bundled. Python is not required. Closing the window keeps the core running in the tray; use Quit to disconnect.
 
-Connection retention is on by default. The optional native virtual controller shows the same composed screen and accepts mouse input. Drag its body to move it, use the dial controls in 45-degree steps, and change its default 50% size in Settings. Showing or hiding it is independent of the connection setting.
+Stream Dog keeps the paired device connected to Stream Deck when USB is unplugged by default. See [Everyday use](docs/guide.md#everyday-use) for connection settings and virtual controller gestures.
 
 ## Compatibility
 
@@ -22,7 +22,7 @@ Windows setup includes the Mirabox N4 Pro adapter. Display output, controls, scr
 
 Tested with Stream Deck **7.6.0.23012** and N4 Pro E firmware **V4.N4 Pro E.02.010**. Untested versions show compatibility warnings. Multiple physical devices remain unverified. Simultaneous use with a genuine Stream Deck +, physical dial holds and standby-image upload are unsupported.
 
-The unsigned installer adds owned startup support that adjusts Stream Deck process memory on launch; it does not rewrite `StreamDeck.exe`. Automatic updates are not enabled. Read the [user guide](docs/guide.md) before installation.
+The unsigned installer adds owned startup support that adjusts Stream Deck process memory on launch; it does not rewrite `StreamDeck.exe`. Choose **File → Check for updates** to check for a newer release. See the [installation guide](docs/guide.md#installation-and-updates).
 
 ## How it works
 
