@@ -11,7 +11,7 @@ import { syncReleaseMetadata } from '../scripts/sync-release-metadata.mjs';
 import { preflight } from '../scripts/draft-windows-release.mjs';
 
 const APP = '@hellgato/windows-release';
-const paths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.changeset/config.json', '.changeset/README.md', '.release/components.json', 'installer/hellgato.iss',
+const paths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.changeset/config.json', '.changeset/README.md', '.release/components.json', 'installer/stream-dog-rust.iss',
   'apps/site/package.json', 'apps/stream-dog/rust/Cargo.toml', 'apps/stream-dog/rust/Cargo.lock',
   ...['core', 'hellgato', 'windows-release'].flatMap(name => [`packages/${name}/package.json`, `packages/${name}/CHANGELOG.md`])];
 async function fixture(t, changesets = []) {

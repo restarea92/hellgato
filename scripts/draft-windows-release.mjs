@@ -58,8 +58,11 @@ function metadata(root, sourceSha, version) {
   const definitions = [...include.matchAll(/^#define AppVersion "([^"\r\n]+)"[ \t]*$/gm)].map(m => m[1]);
   const numeric = [...include.matchAll(/^#define AppVersionNumeric "([^"\r\n]+)"[ \t]*$/gm)].map(m => m[1]);
   check(JSON.stringify(definitions) === JSON.stringify([version]) && JSON.stringify(numeric) === JSON.stringify([`${version}.65535`]), 'Installer metadata does not match Windows version');
-  const source = blob(root, sourceSha, 'installer/hellgato.iss').toString('utf8');
-  check([...source.matchAll(/^#include "version.iss"[ \t]*$/gm)].length === 1 && !/^#define AppVersion(?:Numeric)?\b/m.test(source), 'Installer must use generated version metadata');
+  const source = blob(root, sourceSha, 'installer/stream-dog-rust.iss').toString('utf8');
+  for (const [field, define] of [['AppVersion', 'ReleaseVersion'], ['VersionInfoVersion', 'ReleaseVersionNumeric']]) {
+    const lines = source.split(/\r?\n/).filter(line => line.startsWith(`${field}=`));
+    check(lines.length === 1 && lines[0] === `${field}={#${define}}`, `Installer must use the build's ${define}`);
+  }
   const notes = blob(root, sourceSha, `docs/releases/${version}.md`);
   const text = notes.toString('utf8');
   check(notes.length <= 60_000 && text.trim().length > 30 && /^# [^\r\n]+\n\n\S/.test(text) && text.split('\n')[0].endsWith(` ${version}`) && !text.includes(MARKER), 'Missing or invalid versioned release notes');

@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app/n4'))
-import startup_plan
-from compatibility import Executable, IncompatibleError, ORIGINAL, PATCHED, resolve
-from feedback import build_feedback, resolve_feedback
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host-integrations/streamdeck/windows/python'))
+from hellgato_host import startup_plan
+from hellgato_host.compatibility import Executable, IncompatibleError, ORIGINAL, PATCHED, resolve
+from hellgato_host.feedback import build_feedback, resolve_feedback
 
 
 class PlanReader:

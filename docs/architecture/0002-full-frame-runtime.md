@@ -1,6 +1,6 @@
 # Full-frame runtime
 
-The current Windows beta has three product boundaries:
+The Windows app has three runtime components.
 
 | Component | Owns | Entry |
 | --- | --- | --- |
@@ -8,7 +8,7 @@ The current Windows beta has three product boundaries:
 | Headless Node core | Stream Deck sessions, virtual identities, retained canvas, scheduling, backups and reconnect supervision | `apps/stream-dog/node/frame-runtime.mjs` |
 | Independent device adapter | Discovery, actual firmware reporting, physical layout, input translation and USB output | `adapters/mirabox-rust` or an installed `.hga` |
 
-The Rust host helper owns Stream Deck discovery, startup ownership and optional native extension attachment. The reusable SDK in `packages/core` and `packages/hellgato` supplies the network bridge/session contracts. Python remains in legacy source and native build tooling, outside the shipped runtime.
+The Rust host helper manages Stream Deck discovery and startup integration. The reusable SDK in `packages/core` and `packages/hellgato` supplies the network bridge and session contracts. The experimental SDK sidecar and native build tools use Python. The Windows app ships its own Node and Rust runtime.
 
 ## Input and display
 

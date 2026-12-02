@@ -12,4 +12,4 @@ Choose checks for the changed boundary; ordinary PR CI only checks whitespace an
 
 Runtime/fleet simulation and rendered UI commands are in the [Rust app README](../apps/stream-dog/rust/README.md#verification). They do not prove physical USB behavior; use the [hardware checklist](../docs/compatibility/hardware-testing.md).
 
-Python `test_*.py`, historical `candidate-*` suites and old release coordinator tests cover legacy interfaces. They are retained for changes to those interfaces, not required as a blanket migration gate. `helpers/`, `fixtures/` and `typechecks/` hold test inputs and consumers, not alternate apps.
+The Python suites cover the experimental Mirabox SDK sidecar and Windows native build helpers. The installed app uses the Rust and Node checks above.

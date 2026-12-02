@@ -1,4 +1,4 @@
-"""Bounded saved screensaver preparation, adapted from app/n4/animation.py."""
+"""Decode saved screensavers within the device frame budget."""
 
 from bisect import bisect_right
 from io import BytesIO

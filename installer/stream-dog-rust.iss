@@ -1,11 +1,12 @@
 #ifndef BundleDir
   #error BundleDir is required
 #endif
+#include "version.iss"
 #ifndef ReleaseVersion
-  #define ReleaseVersion "0.2.0"
+  #define ReleaseVersion AppVersion
 #endif
 #ifndef ReleaseVersionNumeric
-  #define ReleaseVersionNumeric "0.2.0.65535"
+  #define ReleaseVersionNumeric AppVersionNumeric
 #endif
 [Setup]
 AppId={{FB7179C2-B55A-487C-B462-C50E15F91B1B}
