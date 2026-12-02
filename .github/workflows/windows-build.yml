@@ -58,7 +58,8 @@ jobs:
           rustup toolchain install 1.98.1 --profile minimal
           if($LASTEXITCODE){throw 'Rust installation failed'}
           rustup default 1.98.1
-          pnpm install --frozen-lockfile
+          # TypeScript must resolve declaration filenames instead of extensionless store paths.
+          pnpm install --frozen-lockfile --package-import-method=copy
           if($LASTEXITCODE){throw 'Dependency installation failed'}
           npm install --prefix work/tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
           if($LASTEXITCODE){throw 'Pinned npm installation failed'}
