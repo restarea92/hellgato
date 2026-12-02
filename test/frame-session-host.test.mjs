@@ -239,3 +239,70 @@ test('a queued vibration control cannot write after the USB connection changes',
   assert.equal(await readFile(writes, 'utf8'), 'false\n');
   assert.equal(session.getState().vibrationEnabled, false);
 });
+
+test('stream latency averages fresh submissions during observation and resets on connection changes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'hellgato-frame-latency-'));
+  const present = join(directory, 'usb-present');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(present, 'attached');
+  const session = await startFullFrameSession({
+    adapter: { command: process.execPath, args: ['-e', usbWorker, present] },
+    target: { fixture: true, geometry: { encoderCount: 0 } }, deviceId: 'paired-usb', keepConnected: true,
+    host: { executable: present }, hostProbe: { command: process.execPath,
+      args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:1}))', '--'] },
+  });
+  t.after(() => session.stop());
+  const { bridges } = await import('hellgato');
+  const bridge = bridges.at(-1);
+  await until(() => session.getState().framesSubmitted > 0);
+  let now = Math.ceil(performance.now()) + 1000;
+  t.mock.method(performance, 'now', () => now);
+  let color = 0;
+  async function send(duration, control = 'fill', afterReceive = () => {}) {
+    const previous = session.getState().framesSubmitted;
+    now += 100;
+    bridge.emit('output', { type: 'control', control, color: [++color, 0, 0] });
+    afterReceive();
+    now += duration;
+    await until(() => session.getState().framesSubmitted > previous);
+  }
+  await send(90, 'fill', () => assert.equal(session.streamLatency(true), null));
+  assert.equal(session.streamLatency(true), null);
+  await send(20);
+  const firstCompletion = now;
+  await send(40);
+  assert.equal(session.streamLatency(true), 30);
+  await send(90, 'wake');
+  assert.equal(session.streamLatency(true), 30);
+  now = firstCompletion + 1000;
+  assert.equal(session.streamLatency(true), 40);
+  now += 140;
+  assert.equal(session.streamLatency(true), null);
+  assert.equal(session.getState().timings.imageUpdateToSubmitted, undefined);
+
+  await send(20);
+  bridge.childConnected = false; bridge.emit('connection');
+  assert.equal(session.streamLatency(true), null);
+  bridge.childConnected = true; bridge.emit('connection');
+  await send(70, 'wake');
+  assert.equal(session.streamLatency(true), null);
+  await send(10);
+  assert.equal(session.streamLatency(true), 10);
+  await rm(present);
+  await until(() => !session.getState().deviceConnected);
+  assert.equal(session.streamLatency(true), null);
+  await send(30);
+  assert.equal(session.streamLatency(true), null);
+  await writeFile(present, 'attached');
+  await until(() => session.getState().deviceConnected);
+  assert.equal(session.streamLatency(true), null);
+  await send(50);
+  assert.equal(session.streamLatency(true), 50);
+  assert.equal(session.streamLatency(false), null);
+  await send(60);
+  assert.equal(session.streamLatency(true), null);
+  await send(25);
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  await send(80);
+  assert.equal(session.streamLatency(true), null);
+});

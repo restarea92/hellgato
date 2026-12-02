@@ -103,6 +103,32 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   let lcdEpoch = saver.epoch, lcdAssembling = false, pendingLcdFrames = 0;
   let normalBrightness = config.brightness ?? 52;
   let layout;
+  const latencySamples = [];
+  let latencyLease, viewStartedAt, connectionStartedAt = 0;
+  const latencyEnabled = () => (preview || latencyLease) && !state.stopping &&
+    state.deviceConnected && (fake || state.hostConnected);
+  const resetLatency = () => {
+    latencySamples.length = 0;
+    if (preview || latencyLease) connectionStartedAt = performance.now();
+    if (state.timings.imageUpdateToSubmitted) state.timings.imageUpdateToSubmitted.lastMs = null;
+  };
+  const trimLatency = now => {
+    while (latencySamples.length && now - latencySamples[0].completedAt >= 1000) latencySamples.shift();
+  };
+  function streamLatency(active) {
+    if (!active || state.stopping) {
+      clearTimeout(latencyLease); latencyLease = undefined; latencySamples.length = 0;
+      return null;
+    }
+    const now = performance.now();
+    if (latencyLease) latencyLease.refresh();
+    else {
+      viewStartedAt = now;
+      latencyLease = setTimeout(() => streamLatency(false), 1500).unref();
+    }
+    trimLatency(now);
+    return latencySamples.length ? latencySamples.reduce((sum, sample) => sum + sample.ms, 0) / latencySamples.length : null;
+  }
   const finished = new Promise(resolveFinished => { stoppedResolve = resolveFinished; });
   const Adapter = config.keepConnected ? PersistentFrameAdapter : FrameAdapterProcess;
   const adapter = new Adapter({ command: config.adapter.command,
@@ -114,6 +140,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   };
   adapter.on('physical', value => {
     physicalGeneration++;
+    resetLatency();
     state.deviceConnected = value.connected; state.usbError = value.error;
     if (!value.connected) {
       for (const [id, input] of physicalPresses) {
@@ -143,6 +170,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   async function stop() {
     if (stopping) return stopping;
     state.stopping = true; clearInterval(readinessTimer);
+    streamLatency(false); resetLatency();
     abortSignal?.removeEventListener('abort', abort);
     stopping = (async () => {
       bridge?.releaseInputs();
@@ -180,8 +208,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     return sourceOps;
   }
 
-  async function restoreNormal(backgroundColor) {
-    const result = await renderer.request('restore', { backgroundColor, receivedAt: performance.now() });
+  async function restoreNormal(backgroundColor, receivedAt = null) {
+    const result = await renderer.request('restore', { backgroundColor, receivedAt });
     if (result.changed) state.screensaverRestores++;
     await scheduler.barrier(async () => {
       if (sleeping) await adapter.request('control', { control: 'wake' });
@@ -193,7 +221,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     if (result.visibleChanged) scheduler.request();
     scheduler.resume();
   }
-  async function control(payload) {
+  async function control(payload, receivedAt = null) {
     log('display-control', { control: payload.control, surface: payload.surfaceId, value: payload.value, color: payload.color });
     if (payload.control === 'knobBrightness') {
       if (!state.knobBrightnessSupported || !Number.isInteger(payload.value) || payload.value < 0 || payload.value > 100) {
@@ -222,10 +250,10 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     if (['clear', 'fill'].includes(payload.control)) {
       const color = payload.color ?? [0, 0, 0];
       if ((!payload.surfaceId || payload.surfaceId === 'lcd') && saver.consumeWakeClear(color)) {
-        await restoreNormal(color); return;
+        await restoreNormal(color, receivedAt); return;
       }
       if ((!payload.surfaceId || payload.surfaceId === 'lcd') && saver.active) saver.wake();
-      const result = await renderer.request('clear', { surface: payload.surfaceId, color, receivedAt: performance.now() });
+      const result = await renderer.request('clear', { surface: payload.surfaceId, color, receivedAt });
       if (result.visibleChanged) scheduler.request();
       return;
     }
@@ -237,7 +265,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       if (saver.active && payload.control === 'brightness' && payload.value < normalBrightness) return;
       if (saver.active || payload.control === 'wake' && sleeping) {
         saver.wake();
-        await restoreNormal();
+        await restoreNormal(undefined, receivedAt);
       }
       const mustWake = sleeping || payload.control === 'wake';
       await scheduler.barrier(async () => {
@@ -257,13 +285,13 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
         (payload.surfaceId === 'touch' ? !layout?.strip : !layout?.keys?.some(key => key.id === payload.surfaceId))) {
       state.ignoredHostUpdates++; return;
     }
-    const receivedAt = performance.now();
     if (state.stopping) return;
+    const receivedAt = latencyEnabled() ? performance.now() : null;
     const isLcd = payload.type === 'frame' && payload.surfaceId === 'lcd';
     const frameEpoch = lcdEpoch;
     if (isLcd) { pendingLcdFrames++; lcdAssembling = false; }
     if (payload.type === 'frame' && payload.surfaceId === 'touch' && lastInputAt !== null) {
-      measure('inputToNextTouchUpdate', receivedAt - lastInputAt); lastInputAt = null;
+      measure('inputToNextTouchUpdate', (receivedAt ?? performance.now()) - lastInputAt); lastInputAt = null;
     }
     const bytes = payload.type === 'frame' ? Buffer.byteLength(payload.data ?? '', 'base64') : 0;
     if (++sourceCount > 128 || (sourceBytes += bytes) > 8 * 1024 * 1024) { fail(new Error('Source update limit exceeded')); return; }
@@ -302,7 +330,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
         }
         const result = await renderer.request('touch', { data: Buffer.from(payload.data, 'base64'), region: payload.region, receivedAt });
         if (result.visibleChanged) scheduler.request();
-      } else if (payload.type === 'control') await control(payload);
+      } else if (payload.type === 'control') await control(payload, receivedAt);
     }).catch(fail).finally(() => { sourceCount--; sourceBytes -= bytes; if (isLcd) pendingLcdFrames--; });
   }
 
@@ -355,9 +383,19 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
         const started = performance.now();
         const submitted = await adapter.request('frame', { jpeg: Buffer.from(frame.wireJpeg).toString('base64'),
           width: frame.wireWidth, height: frame.wireHeight, generation });
-        measure('adapterRoundTrip', performance.now() - started);
+        const completedAt = performance.now();
+        measure('adapterRoundTrip', completedAt - started);
         measure('render', frame.renderMs);
-        if (frame.sourceReceivedAt !== null) measure('imageUpdateToSubmitted', performance.now() - frame.sourceReceivedAt);
+        const receivedAt = frame.sourceReceivedAt;
+        if (latencyEnabled() && !submitted.virtual && receivedAt !== null &&
+            receivedAt >= connectionStartedAt && frame.revision !== lastFrame?.revision) {
+          const ms = completedAt - receivedAt;
+          if (preview) measure('imageUpdateToSubmitted', ms);
+          if (latencyLease && receivedAt >= viewStartedAt) {
+            trimLatency(completedAt);
+            latencySamples.push({ completedAt, ms });
+          }
+        }
         if (frame.overlayActive && !state.screensaverActive) state.screensaverEntries++;
         if (frame.overlayActive !== state.screensaverActive) log('display-layer', { layer: frame.overlayActive ? 'screensaver' : 'normal' });
         state.screensaverActive = frame.overlayActive;
@@ -419,6 +457,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       bridge.on('connection', () => {
         if (!bridge.childConnected) { physicalPresses.clear(); virtualPresses.clear(); }
         const connected = bridge.primaryConnected && bridge.childConnected;
+        if (connected !== state.hostConnected) resetLatency();
         if (connected && !state.hostConnected) state.hostConnections++;
         state.hostConnected = connected; state.everHostConnected ||= connected;
         log('host-connection', { primary: bridge.primaryConnected, child: bridge.childConnected }); publish();
@@ -438,7 +477,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });
-    onReady({ stop, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
+    onReady({ stop, streamLatency, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
       if (state.stopping) return Promise.reject(new Error('Session is stopping'));
       const operation = sourceOps.then(async () => {
         if (settings.brightness !== undefined) await control({ control: 'brightness', value: settings.brightness });

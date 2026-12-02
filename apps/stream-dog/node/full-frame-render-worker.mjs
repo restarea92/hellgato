@@ -46,7 +46,7 @@ async function handle({ id, method, params = {} }) {
   if (method === 'restore') {
     const result = compositor.dismissOverlay(params.backgroundColor);
     if (result.changed) metrics.overlayRestores++;
-    sourceReceivedAt = params.receivedAt ?? null;
+    if (result.visibleChanged) sourceReceivedAt = params.receivedAt ?? null;
     return result;
   }
   if (method === 'clear') {

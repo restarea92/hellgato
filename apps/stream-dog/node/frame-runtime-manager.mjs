@@ -95,6 +95,7 @@ export class FrameRuntimeManager {
   #backupTask;
   #frame = null;
   #frameSequence = 0;
+  #streamOwner;
   constructor(config, { preview, createSession, discover, adapterRegistry } = {}, savedSettings) {
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
@@ -210,6 +211,16 @@ export class FrameRuntimeManager {
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
       backups: structuredClone(this.#backups),
       sessions: [...this.#children].map(([id, manager]) => ({ id, ...manager.getState() })) };
+  }
+  streamState({ adapterId, deviceId }) {
+    const state = this.getState();
+    const selected = deviceId && [state, ...state.sessions].find(({ settings }) =>
+      settings.selectedAdapterId === adapterId && settings.selectedDeviceId === deviceId);
+    const owner = selected === state ? this : this.#children.get(selected?.id);
+    if (this.#streamOwner !== owner) this.#streamOwner?.#supervisor.streamLatency(false);
+    this.#streamOwner = owner;
+    if (owner) selected.streamLatencyMs = owner.#supervisor.streamLatency(true);
+    return state;
   }
   frame(params) {
     const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
