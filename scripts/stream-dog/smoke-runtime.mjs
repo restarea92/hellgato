@@ -43,6 +43,7 @@ try {
   const metadata = await require('sharp')(jpeg).metadata();
   assert.deepEqual([metadata.width, metadata.height], [connected.display.width, connected.display.height]);
   const knobControls = devices[0].capabilities?.features?.knobBrightness?.status === 'native';
+  const restoredVibration = adapterId === 'mirabox' ? true : null;
   const nativeControl = async (payload, status = 200) => {
     const response = await fetch(runtime.descriptor.endpoint + '/control', { method: 'POST',
       headers: { Authorization: `Bearer ${runtime.descriptor.token}` },
@@ -69,24 +70,25 @@ try {
       const result = await nativeControl({ action: 'vibration', value });
       assert.equal(result.ok, true); assert.equal(result.state.vibrationEnabled, value);
     }
-    assert.equal(Object.hasOwn(runtime.manager.getState().settings, 'vibrationEnabled'), false);
+    const key = JSON.stringify([adapterId, devices[0].id]);
+    assert.equal(runtime.manager.getState().settings.vibrationByDevice[key], restoredVibration);
   } else {
     await nativeControl({ action: 'vibration', value: true }, 400);
   }
   const oldPid = connected.adapterPid, oldAttempt = connected.runtime.attempt;
   process.kill(oldPid);
   const recovered = await waitFor(runtime, state => state.runtime.state === 'running' &&
-    state.deviceConnected && state.adapterPid > 0 && state.adapterPid !== oldPid && state.screensaverRestores >= 1);
+    state.deviceConnected && state.adapterPid > 0 && state.adapterPid !== oldPid &&
+    state.screensaverRestores >= 1 && state.vibrationEnabled === restoredVibration);
   assert.equal(recovered.runtime.attempt, oldAttempt);
-  assert.ok(recovered.adapterPid > 0);
-  assert.equal(runtime.manager.nativeState().vibrationEnabled, null);
   if (knobControls) assert.equal(runtime.manager.nativeState().knobBrightness, 61);
   await command('settings', { brightness: 65, maxFps: 30 });
   const configured = await waitFor(runtime, state => state.runtime.state === 'running' && state.settings.brightness === 65 && state.maxFps === 30);
   assert.equal(configured.runtime.attempt, recovered.runtime.attempt);
   await runtime.close();
   runtime = await startFrameRuntime(config);
-  const resumed = await waitFor(runtime, state => state.runtime.state === 'running' && state.screensaverRestores >= 1);
+  const resumed = await waitFor(runtime, state => state.runtime.state === 'running' &&
+    state.screensaverRestores >= 1 && state.vibrationEnabled === restoredVibration);
   assert.deepEqual(resumed.settings.identity, initial);
   if (knobControls) assert.equal(runtime.manager.nativeState().knobBrightness, 61);
   await command('disconnect');

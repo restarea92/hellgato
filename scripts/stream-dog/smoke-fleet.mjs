@@ -16,9 +16,16 @@ try {
   let state=await wait(value=>value.screensaverRestores>=1 && value.sessions[0]?.screensaverRestores>=1);
   assert.deepEqual([state.display.width,state.sessions[0].display.width],[800,600]);
   const identities=[state.settings.identity.childSerial,state.sessions[0].settings.identity.childSerial];assert.notEqual(...identities);
-  const secondary=state.sessions[0].adapterPid,secondaryAttempt=state.sessions[0].runtime.attempt;process.kill(state.adapterPid);
-  state=await wait(value=>value.runtime.attempt>1 && value.runtime.state==='running' && value.screensaverRestores>=1);
-  assert.equal(state.sessions[0].adapterPid,secondary);assert.equal(state.sessions[0].runtime.attempt,secondaryAttempt);
+  const primary = state.adapterPid;
+  const primaryAttempt = state.runtime.attempt;
+  const secondary = state.sessions[0].adapterPid;
+  const secondaryAttempt = state.sessions[0].runtime.attempt;
+  process.kill(primary);
+  state = await wait(value => value.runtime.state === 'running' && value.deviceConnected &&
+    value.adapterPid > 0 && value.adapterPid !== primary && value.screensaverRestores >= 1);
+  assert.equal(state.runtime.attempt, primaryAttempt);
+  assert.equal(state.sessions[0].adapterPid, secondary);
+  assert.equal(state.sessions[0].runtime.attempt, secondaryAttempt);
   await runtime.close();runtime=await startFrameRuntime(config);
   state=await wait(value=>value.screensaverRestores>=1 && value.sessions[0]?.screensaverRestores>=1);
   assert.deepEqual([state.settings.identity.childSerial,state.sessions[0].settings.identity.childSerial],identities);
