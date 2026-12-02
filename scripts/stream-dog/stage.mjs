@@ -42,7 +42,7 @@ function copyPackage(name, caller, destination, copied) {
 }
 
 export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stream-dog-sdk'), withGui = true,
-  vendor = resolve(root, 'work/references/mirabox/Python-SDK/src/StreamDock/Transport/TransportDLL'),
+  vendor = resolve(root, 'work/references/mirabox-native/Python-SDK/src/StreamDock/Transport/TransportDLL'),
   startupDirectory = 'C:/Program Files/Elgato/StreamDeck',
   nativeUi = resolve(root, 'work/build-native-ui-package/HellgatoNativeUiV2.dll'),
   node = resolve(root, 'work/build-runtime/node.exe') } = {}) {

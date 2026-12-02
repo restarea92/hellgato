@@ -77,7 +77,7 @@ jobs:
           Start-Process $setup -ArgumentList '/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="'+$env:RUNNER_TEMP+'/InnoSetup"') -WindowStyle Hidden -Wait
       - name: Build native components and reference layout
         run: |
-          python host-integrations/streamdeck/windows/native/ui/build.py --output work/build-native-ui-package
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
           if($LASTEXITCODE){throw 'Native UI build failed'}
           python host-integrations/streamdeck/windows/native/startup/build.py
           if($LASTEXITCODE){throw 'Startup support build failed'}

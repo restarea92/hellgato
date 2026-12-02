@@ -10,4 +10,4 @@
 | Rebuild app icons | `cargo run --release --locked --manifest-path tools/maintenance/Cargo.toml --bin build-icons` |
 | Build the website | `node apps/site/build.mjs` |
 
-The Windows host integration still uses Python for its native build steps. Follow [Windows release operations](../docs/windows-releases.md) to build and publish the installer.
+Python is required to build and prepare the Stream Deck startup component. Follow [Windows release operations](../docs/windows-releases.md) to build and publish the installer.

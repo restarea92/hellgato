@@ -11,16 +11,16 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
+#[cfg(windows)]
+mod native_ui;
 mod qt;
 
 const REPO: &str = "MiraboxSpace/StreamDock-Device-SDK";
 const REVISION: &str = "87ff56674cb3772dc2a13376d174c33c37964607";
 const NODE: &str = "24.19.0";
-const SDK_PREFIX: &str = "Python-SDK/src/StreamDock/";
-const REQUIRED: [&str; 4] = [
+const SDK_PREFIX: &str = "Python-SDK/src/StreamDock/Transport/TransportDLL/";
+const REQUIRED: [&str; 2] = [
     "LICENSE",
-    "Python-SDK/src/StreamDock/DeviceManager.py",
-    "Python-SDK/src/StreamDock/Devices/StreamDockN4Pro.py",
     "Python-SDK/src/StreamDock/Transport/TransportDLL/transport.dll",
 ];
 
@@ -62,8 +62,9 @@ impl Inventory {
         for file in &value.files {
             let path = &file.path;
             let allowed = path == "LICENSE"
-                || (path.starts_with(SDK_PREFIX)
-                    && (path.ends_with(".dll") || path.ends_with(".py")));
+                || path
+                    .strip_prefix(SDK_PREFIX)
+                    .is_some_and(|file| file.ends_with(".dll") && !file.contains('/'));
             ensure!(
                 allowed
                     && path.split('/').all(|part| !matches!(part, "" | "." | "..")
@@ -115,10 +116,8 @@ fn check_cache(root: &Path, files: &[SdkFile]) -> Result<()> {
             .to_str()
             .context("Invalid SDK path")?
             .replace('\\', "/");
-        let bytecode = name.ends_with(".pyc") && name.split('/').any(|part| part == "__pycache__");
         ensure!(
-            metadata.is_file()
-                && (names.contains(name.as_str()) || name == "revision.txt" || bytecode),
+            metadata.is_file() && (names.contains(name.as_str()) || name == "revision.txt"),
             "Unexpected SDK cache entry: {name}"
         );
     }
@@ -160,20 +159,14 @@ fn ensure_pinned_file(
 fn prepare_sdk(
     root: &Path,
     inventory: &Inventory,
-    full_sdk: bool,
     fetch: impl Fn(&str, u64) -> Result<Vec<u8>>,
 ) -> Result<usize> {
     check_cache(root, &inventory.files)?;
-    let mut selected_count = 0;
     for file in &inventory.files {
-        let selected = full_sdk || file.path == "LICENSE" || file.path.ends_with(".dll");
         let path = root.join(&file.path);
         let (bytes, cached) = match fs::read(&path) {
             Ok(bytes) => (bytes, true),
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                if !selected {
-                    continue;
-                }
                 let url = format!(
                     "https://raw.githubusercontent.com/{REPO}/{REVISION}/{}",
                     file.path
@@ -194,10 +187,9 @@ fn prepare_sdk(
         if !cached {
             atomic_write(&path, &bytes)?;
         }
-        selected_count += usize::from(selected);
     }
     atomic_write(&root.join("revision.txt"), REVISION.as_bytes())?;
-    Ok(selected_count)
+    Ok(inventory.files.len())
 }
 
 fn download_agent(timeout: Duration) -> ureq::Agent {
@@ -225,21 +217,21 @@ fn main() -> Result<()> {
             .read_to_vec()?)
     };
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let full_sdk = match args.as_slice() {
-        [] => false,
-        [flag] if flag == "--full-sdk" => true,
+    match args.as_slice() {
+        [] => {}
+        #[cfg(windows)]
+        [flag, options @ ..] if flag == "--native-ui" => return native_ui::build(&root, options),
         [flag] if flag == "--qt" => {
             return qt::prepare(&root.join("work/toolchain/qt-6.5.3"), fetch)
         }
         [flag, folder] if flag == "--qt" => return qt::prepare(Path::new(folder), fetch),
-        _ => bail!("Usage: hellgato-windows-inputs [--full-sdk | --qt [cache-directory]]"),
-    };
+        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host]]"),
+    }
     let manifest = fs::read(root.join("vendor/mirabox-sdk/manifest.json"))?;
     let inventory = Inventory::parse(&manifest)?;
     let count = prepare_sdk(
-        &root.join("work/references/mirabox"),
+        &root.join("work/references/mirabox-native"),
         &inventory,
-        full_sdk,
         fetch,
     )?;
 
