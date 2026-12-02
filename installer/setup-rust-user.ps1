@@ -1,4 +1,4 @@
-param([ValidateSet('Prepare','Configure','Launch','Restart','PrepareHost','RemoveHost')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
+param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','PrepareHost','RemoveHost')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -Mode Prepare -InstallDir $InstallDir -ContextFile $ContextFile -Autostart $Autostart
@@ -41,6 +41,18 @@ function Close-RustUpgradeApps([string]$legacy,[string]$destination,[string]$loc
     Close-InstalledApps $legacy $destination $localData
 }
 
+function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
+    foreach ($name in @('Hellgato','Hellgato Stream Dog','Hellgato N4 Pro')) {
+        $value = [string]$Run.GetValue($name, '')
+        foreach ($target in $Targets) {
+            if ($value -ieq $target -or $value.StartsWith(('"' + $target + '"'), [StringComparison]::OrdinalIgnoreCase)) {
+                $name
+                break
+            }
+        }
+    }
+}
+
 function Invoke-RustUserSetup {
     $destination=Test-RustInstallPath $InstallDir
     $localData=[Environment]::GetFolderPath('LocalApplicationData')
@@ -48,6 +60,22 @@ function Invoke-RustUserSetup {
     $startup=[Environment]::GetFolderPath('Startup')
     $shell=New-Object -ComObject WScript.Shell
     $targets=@((Join-Path $legacy 'Hellgato.exe'),(Join-Path $destination 'Hellgato.exe'),(Join-Path $destination 'HellgatoStreamDog.exe'))
+    if($taskMode -eq 'ReadAutostart'){
+        $enabled = $false
+        foreach ($name in @('Hellgato N4 Pro.lnk','Hellgato Stream Dog.lnk')) {
+            $path = Join-Path $startup $name
+            if ((Test-OwnedShortcut $path $targets $shell) -and $shell.CreateShortcut($path).Arguments -eq '--background') {
+                $enabled = $true
+            }
+        }
+        $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+        if ($run) {
+            try { if (@(Get-OwnedStartupRunNames $run $targets).Count) { $enabled = $true } }
+            finally { $run.Dispose() }
+        }
+        [IO.File]::WriteAllText($ContextFile, "[User]`r`nAutostart=$([int]$enabled)`r`n", [Text.Encoding]::Unicode)
+        return
+    }
     if($taskMode -in @('PrepareHost','RemoveHost')){
         $config=Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw|ConvertFrom-Json
         if($taskMode -eq 'PrepareHost' -and (Get-FileHash -LiteralPath $config.service.host.executable -Algorithm SHA256).Hash -ine $config.service.host.executableSha256){Write-Warning 'Untested Stream Deck build: connection is allowed; native layout preparation is unavailable.';return}
@@ -76,7 +104,7 @@ function Invoke-RustUserSetup {
             if(Test-Path -LiteralPath $path){if(-not (Test-OwnedShortcut $path $targets $shell)){throw 'A same-name startup shortcut belongs to another app'};Remove-Item -LiteralPath $path}
         }
         $run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
-        if($run){try{foreach($name in @('Hellgato','Hellgato Stream Dog','Hellgato N4 Pro')){$value=[string]$run.GetValue($name,'');if($value -and ($targets|Where-Object {$value.StartsWith(('"'+$_+'"'),[StringComparison]::OrdinalIgnoreCase) -or $value -ieq $_})){$run.DeleteValue($name,$false)}}}finally{$run.Dispose()}}
+        if($run){try{foreach($name in @(Get-OwnedStartupRunNames $run $targets)){$run.DeleteValue($name,$false)}}finally{$run.Dispose()}}
         if($Autostart -eq '1'){$link=$shell.CreateShortcut((Join-Path $startup 'Hellgato Stream Dog.lnk'));$link.TargetPath=$exe;$link.Arguments='--background';$link.WorkingDirectory=$destination;$link.IconLocation=Join-Path $destination 'assets\hellgato-app.ico';$link.Save()}
     }
 }
