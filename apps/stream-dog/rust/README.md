@@ -11,6 +11,7 @@ Use Node 24, the pinned pnpm, Rust and the Windows x64 toolchain from the reposi
 
 ```powershell
 pnpm install --frozen-lockfile
+cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
 pnpm stage:windows-sdk
 cargo build --release --manifest-path adapters/mirabox-rust/Cargo.toml
 cargo build --release --manifest-path host-integrations/streamdeck/windows/rust/Cargo.toml
@@ -19,12 +20,10 @@ node scripts/stream-dog/stage.mjs --destination work/stream-dog-bundle
 ./work/stream-dog-bundle/HellgatoStreamDog.exe
 ```
 
-Prepare inputs before staging: the reviewed Node executable, native Qt extension,
-owned startup files and manufacturer DLLs. The manual **Windows Rust build**
-workflow documents clean-machine preparation using an extracted official host
-reference; staging defaults use the existing local preparation paths. It verifies
-and copies them into a fresh portable directory; Python runtime files are
-rejected. Keep the bundle together. This command does not replace an installed app.
+The Rust input tool prepares Node and the manufacturer DLLs. For a clean build,
+prepare the native components before staging as shown in the
+[Windows Rust build workflow](../../../.github/workflows/windows-build.yml).
+Staging validates the inputs and creates a portable directory. Keep its contents together.
 
 The app imports paired identity from persistent `settings.json` and stores its
 preferences under `%USERPROFILE%/AppData/Local/Hellgato/stream-dog-rust`.
@@ -39,25 +38,11 @@ Build the installer from a verified bundle with the existing Inno Setup compiler
 
 ## Verification
 
-The development app keeps the virtual host connection alive without hardware by
-default. Turning retention off closes the host connection on USB loss and retries
-automatically when USB returns. The native virtual controller is disabled by
-default; enable **Use virtual device** before showing it. Disabling it releases
-its frame polling, images and textures without interrupting physical output.
-`--virtual-device` opens an enabled selected controller, including
-when an instance is already running. The floating window retains application
-focus for action targets, supports key down/up and touch gestures, and turns a
-dial by angular dragging or its hover minus/plus arrows. The drag gauge follows
-the nearest direction on a fixed eight-position grid, with 45-degree output steps. Click without
-dragging sends a dial click. The controller
-uses a rounded gunmetal 2D body generated from adapter layout and
-control metadata. Its default size is 50%; Settings offers DPI-aware 25% steps without
-changing the stream or disconnecting the host. Only the device body is shown;
-drag its empty areas to move it, and show/hide it from the management app.
-Moving the window does not require activation. Idle opacity is applied once to
-the entire native window, and stays fully visible throughout a held gesture.
-Held gestures follow window mouse-down/up events, including when an elevated
-application is active; global button polling is not used to cancel them.
+See [Everyday use](../../../docs/guide.md#everyday-use) for connection retention,
+virtual controller settings, gestures and sizing. With **Use virtual device**
+enabled, `--virtual-device` opens the selected controller in the running instance
+or starts the app. When testing with an elevated application in focus, check
+that a held gesture lasts until the controller window receives mouse-up.
 
 Native fixture cases `virtual-2d`, `virtual-hover`, `virtual-knob`,
 `virtual-knob-hover`, `virtual-knob-pressed`, `virtual-293s` and `virtual-custom`

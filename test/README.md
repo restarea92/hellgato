@@ -7,6 +7,7 @@ Choose checks for the changed boundary; ordinary PR CI only checks whitespace an
 | Current frame runtime | `node --test test/frame-*.test.mjs test/full-frame-*.test.mjs` |
 | Rust GUI, device or host worker | `cargo test --manifest-path <crate>/Cargo.toml` for the affected crate |
 | Public SDK | `pnpm test:npm`, `pnpm typecheck` |
+| Windows build inputs | `cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml` |
 | Version metadata | `pnpm test:version`, `pnpm release:metadata:check` |
 | Installer migration | `powershell -NoProfile -File test/test_installer_migration.ps1` |
 

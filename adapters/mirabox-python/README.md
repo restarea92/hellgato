@@ -16,10 +16,10 @@ Source-development entry point (from an installed wheel, no repository imports):
 
     hellgato-mirabox-worker --sdk-path C:\absolute\prepared-sdk\src --build-id <manifest-build-id>
 
-The source candidate is tested on Python 3.12 and targets the existing product
-Python 3.13 toolchain. The optional `physical` extra pins Pillow. The vendor SDK
-is separately prepared from the pinned repository revision; it is not downloaded
-on import or startup. Production callers must validate the executable, native
+The development environment uses Python 3.13. The optional `physical` extra pins Pillow.
+From the repository root, prepare the pinned vendor SDK with
+`cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --full-sdk`.
+Production callers must validate the executable, native
 files and source inventory against a manifest before starting the process.
 An independent public worker ZIP is a later delivery gate, not supplied here.
 
