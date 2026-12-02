@@ -56,7 +56,7 @@ for (const [name, width, height, scale, scenario] of cases) {
     assert.ok(pixel(left + dx + 0.5, top + 180).every(value => Math.abs(value - gray) <= tolerance),
       'Sidebar boundary lost its three reference strokes, allowing fractional-scale antialiasing');
   }
-  for (const key of ['device:n4-test', 'tab:device', 'adapters', 'settings']) {
+  for (const key of ['device:mirabox:n4-test', 'tab:device', 'adapters', 'settings']) {
     const bounds = layout.hitboxes[key]; assert.ok(bounds && bounds[0] >= 0 && bounds[2] <= width, `Missing or clipped ${key}`);
   }
   results.push({ name, pixels: layout.pixels, referenceColors: true, threePixelBoundary: true });

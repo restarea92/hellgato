@@ -15,12 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const DEFAULT_SCALE: f32 = 0.5;
-
-pub(crate) fn preferred_scale(settings: &Value) -> f64 {
-    settings["virtualDeviceScale"].as_f64().unwrap_or(f64::from(DEFAULT_SCALE))
-}
-
 #[derive(Default)]
 struct LatestFrame {
     pixels: Option<egui::ColorImage>,
@@ -52,7 +46,6 @@ pub struct VirtualDevice {
     adapter: String,
     device: String,
     scale: f32,
-    preferred_scale: f32,
     latest: Arc<Mutex<LatestFrame>>,
     texture: Option<egui::TextureHandle>,
     layout: Value,
@@ -70,6 +63,7 @@ impl VirtualDevice {
     pub fn start(
         adapter: String,
         device: String,
+        scale: f32,
         commands: SyncSender<Command>,
         status: Arc<Mutex<Status>>,
         context: egui::Context,
@@ -81,8 +75,7 @@ impl VirtualDevice {
             stopped: stopped.clone(),
             adapter: adapter.clone(),
             device: device.clone(),
-            scale: DEFAULT_SCALE,
-            preferred_scale: DEFAULT_SCALE,
+            scale,
             latest: latest.clone(),
             texture: None,
             layout: Value::Null,
@@ -275,8 +268,7 @@ impl VirtualDevice {
         self.body().size() * (self.scale * 800.0 / width)
     }
     pub fn set_preferred_scale(&mut self, scale: f32, context: &egui::Context) {
-        if self.preferred_scale != scale {
-            self.preferred_scale = scale;
+        if self.scale != scale {
             self.scale = scale;
             self.native_configured = false;
             context.send_viewport_cmd_to(
@@ -911,8 +903,7 @@ impl VirtualDevice {
             stopped: Arc::new(AtomicBool::new(false)),
             adapter: "mirabox".into(),
             device: "native-qa".into(),
-            scale: DEFAULT_SCALE,
-            preferred_scale: DEFAULT_SCALE,
+            scale: 0.5,
             latest: Arc::new(Mutex::new(LatestFrame::default())),
             texture: Some(context.load_texture(
                 "virtual-fixture",
@@ -1203,6 +1194,14 @@ mod tests {
                 assert!(p.inverse(p.project(point, 0.0)).distance(point) < 0.01);
             }
         }
+    }
+    #[test]
+    fn new_window_uses_the_saved_scale_before_its_first_frame() {
+        let context = egui::Context::default();
+        let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
+        let state = Arc::new(Mutex::new(Status::default()));
+        let window = VirtualDevice::start("fixture".into(), "selected".into(), 1.25, commands, state, context);
+        assert_eq!(window.lock().unwrap().scale, 1.25);
     }
     #[test]
     fn preferred_size_defaults_to_half_and_resizes_without_changing_aspect() {

@@ -314,8 +314,17 @@ export class FrameRuntimeManager {
       case 'virtual-device': {
         if (!this.#settings.virtualDeviceEnabled) throw new Error('Virtual device is disabled');
         const adapter = this.#registry.resolve(params.adapterId);
-        const device = this.#devices.find(item => item.adapterId === adapter.id) ?? { ...virtualFrameDevice(adapter.id, adapter.target), displayName: adapter.name };
-        if (!this.#devices.some(item => item.id === device.id && item.adapterId === device.adapterId)) {
+        const devices = this.#withPairedDevices(this.#devices).filter(item => item.adapterId === adapter.id);
+        let device;
+        if (params.deviceId !== undefined) {
+          device = devices.find(item => item.id === params.deviceId);
+          if (!device) throw new Error('Unknown virtual device');
+        } else {
+          if (devices.length > 1) throw new Error('Select a device before opening its virtual controller');
+          [device] = devices;
+        }
+        if (!device) {
+          device = { ...virtualFrameDevice(adapter.id, adapter.target), displayName: adapter.name };
           this.#devices.push(device); this.#save();
         }
         await this.#command('connect-device', { adapterId: device.adapterId, deviceId: device.id });

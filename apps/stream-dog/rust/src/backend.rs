@@ -35,6 +35,7 @@ pub struct Status {
 pub struct Backend {
     pub commands: SyncSender<Command>,
     pub state: Arc<Mutex<Status>>,
+    pub opened_virtuals: Receiver<(String, String)>,
 }
 
 impl Backend {
@@ -45,10 +46,12 @@ impl Backend {
             ..Default::default()
         }));
         let worker_state = state.clone();
-        std::thread::spawn(move || run(bundle, state_dir, fake, receiver, worker_state, context));
+        let (opened, opened_virtuals) = mpsc::channel();
+        std::thread::spawn(move || run(bundle, state_dir, fake, receiver, worker_state, context, opened));
         Self {
             commands: sender,
             state,
+            opened_virtuals,
         }
     }
     pub fn send(&self, command: Command) {
@@ -67,6 +70,7 @@ fn run(
     commands: Receiver<Command>,
     state: Arc<Mutex<Status>>,
     context: egui::Context,
+    opened_virtual: mpsc::Sender<(String, String)>,
 ) {
     if !fake {
         let autostart = crate::autostart::configure(None);
@@ -106,8 +110,17 @@ fn run(
                     break;
                 }
                 Ok(Command::Api(action, params)) => {
-                    let result =
-                        http::request(&core.endpoint, &core.token, Some((action, &params)));
+                    let result = http::request(&core.endpoint, &core.token, Some((action, &params)))
+                        .and_then(|reply| {
+                            if action == "virtual-device" {
+                                let device = &reply["result"]["device"];
+                                let (Some(adapter), Some(id)) = (device["adapterId"].as_str(), device["id"].as_str()) else {
+                                    return Err("가상 기기 응답에 기기 식별자가 없습니다.".into());
+                                };
+                                let _ = opened_virtual.send((adapter.into(), id.into()));
+                            }
+                            Ok(())
+                        });
                     if let Ok(mut value) = state.lock() {
                         if action == "install-package" && result.is_ok() {
                             value.review = Value::Null;

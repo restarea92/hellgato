@@ -13,7 +13,7 @@ use std::{
 pub fn fixture(connected: bool) -> Status {
     Status {
         value: json!({"schemaVersion":1,"fake":false,
-        "settings":{"selectedAdapterId":"mirabox","selectedDeviceId":"n4-test","maxFps":60,"virtualDeviceEnabled":true,"fastInputIntervalMs":4,"identity":{"childSerial":"HGMOCK000003"}},
+        "settings":{"selectedAdapterId":"mirabox","selectedDeviceId":"n4-test","maxFps":60,"virtualDeviceEnabled":true,"virtualDeviceScale":0.5,"fastInputIntervalMs":4,"identity":{"childSerial":"HGMOCK000003"}},
         "adapters":[{"id":"mirabox","name":"Mirabox N4 Pro","version":"0.1.0","source":"official","available":true},{"id":"hellgato-simulator","name":"8-key simulator","version":"0.1.0","source":"official","available":true}],
         "devices":[{"id":"n4-test","adapterId":"mirabox","displayName":"N4 Pro · USB","modelId":"n4-pro"}],
         "runtime":{"desired":connected,"state":if connected { "running" } else { "idle" }},
@@ -251,6 +251,42 @@ mod tests {
             vec![egui::Event::PointerMoved(position), event(true)],
         );
         draw(context, view, state, vec![event(false)])
+    }
+    #[test]
+    fn virtual_shortcut_and_adapter_card_follow_the_selected_device() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(true);
+        let mut second = state.value["devices"][0].clone();
+        second["id"] = json!("second");
+        let devices = state.value["devices"].as_array_mut().unwrap();
+        devices.push(second.clone());
+        second["adapterId"] = json!("external");
+        devices.push(second);
+        let expected = json!({"adapterId":"mirabox","deviceId":"second"});
+        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
+        click(&context, &mut view, &state, "device:external:second");
+        assert_eq!(view.virtual_shortcut(&state.value), Some(json!({"adapterId":"external","deviceId":"second"})));
+        click(&context, &mut view, &state, "device:mirabox:second");
+        assert_eq!(view.virtual_shortcut(&state.value), Some(expected.clone()));
+        view.open_adapters();
+        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
+        assert_eq!(click(&context, &mut view, &state, "virtual:mirabox"),
+                   vec![Action::Api("virtual-device", expected)]);
+    }
+    #[test]
+    fn virtual_shortcut_before_discovery_uses_only_an_unambiguous_adapter() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let view = View::new(&context);
+        let mut state = fixture(false).value;
+        assert_eq!(view.virtual_shortcut(&state), Some(json!({"adapterId":"mirabox","deviceId":"n4-test"})));
+        state["settings"] = json!({});
+        state["devices"] = json!([]);
+        assert_eq!(view.virtual_shortcut(&state), Some(json!({"adapterId":"mirabox"})));
+        state["adapters"].as_array_mut().unwrap().push(json!({"id":"external","available":true}));
+        assert_eq!(view.virtual_shortcut(&state), None);
     }
     #[test]
     fn update_check_is_available_from_the_file_menu_with_no_device_connected() {

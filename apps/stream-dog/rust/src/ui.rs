@@ -2,7 +2,6 @@ use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
     update::Updater,
-    virtual_device::{preferred_scale, DEFAULT_SCALE},
 };
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 use serde_json::{json, Value};
@@ -57,7 +56,6 @@ pub struct StreamDog {
     tray: Option<crate::tray::Tray>,
     virtuals:
         BTreeMap<String, std::sync::Arc<std::sync::Mutex<crate::virtual_device::VirtualDevice>>>,
-    pending_virtual: Option<String>,
     open_virtual_requested: bool,
 }
 pub fn string<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -97,6 +95,8 @@ pub(crate) fn status(value: &Value) -> (&'static str, Color32) {
 fn local_error(message: &str) -> &str {
     if message.contains("Disconnect before") {
         "이 기기는 이미 연결되어 있습니다. 연결을 유지한 상태로 목록을 표시합니다."
+    } else if message.contains("Select a device before opening its virtual controller") {
+        "목록에서 가상 기기로 열 장치를 선택하세요."
     } else {
         message
     }
@@ -132,7 +132,6 @@ impl StreamDog {
             closing: false,
             tray,
             virtuals: BTreeMap::new(),
-            pending_virtual: None,
             open_virtual_requested: virtual_on_start,
         }
     }
@@ -184,6 +183,27 @@ impl View {
         self.page = Page::Adapters;
     }
     pub fn open_backups(&mut self) { self.page = Page::Backups; }
+    fn selected_device<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        value["devices"].as_array()?.iter().find(|device| device_key(device) == self.selected)
+    }
+    pub(crate) fn virtual_shortcut(&self, value: &Value) -> Option<Value> {
+        if let Some(device) = self.selected_device(value) {
+            return Some(device_params(device, json!({})));
+        }
+        let settings = &value["settings"];
+        if let Some(adapter) = settings["selectedAdapterId"].as_str() {
+            let mut params = json!({"adapterId":adapter});
+            if let Some(id) = settings["selectedDeviceId"].as_str() {
+                params["deviceId"] = json!(id);
+            }
+            return Some(params);
+        }
+        let mut available = value["adapters"].as_array()?.iter().filter(|adapter| {
+            adapter["available"] == true && (value["fake"] == true || adapter["id"] != "hellgato-simulator")
+        });
+        let adapter = available.next()?;
+        available.next().is_none().then(|| json!({"adapterId":adapter["id"]}))
+    }
     fn button(&mut self, ui: &mut egui::Ui, id: &str, text: &str, enabled: bool) -> bool {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         self.hitboxes.insert(id.into(), response.rect);
@@ -227,9 +247,7 @@ impl View {
                 self.select(value, device);
             }
         }
-        let selected = value["devices"].as_array().and_then(|items| {
-            items.iter().find(|device| device_key(device) == self.selected)
-        });
+        let selected = self.selected_device(value);
         let device = selected.unwrap_or(&Value::Null);
         let session = owner(value, &device["adapterId"], &device["id"]).unwrap_or(&Value::Null);
         let available = !closing && !state.starting && value["schemaVersion"] == 1;
@@ -393,8 +411,7 @@ impl View {
                                 vec2(ui.available_width(), 48.0),
                                 egui::Sense::click(),
                             );
-                            self.hitboxes
-                                .insert(format!("device:{}", string(entry, "id")), rect);
+                            self.hitboxes.insert(format!("device:{id}"), rect);
                             if self.selected == id || response.hovered() {
                                 ui.painter().rect_filled(
                                     rect,
@@ -541,7 +558,12 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));ui.weak(if adapter["source"]=="official" {"공식 제공"}else{"사용자 추가 · 안전성 미확인"});ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
                             if let Some(error)=adapter["error"].as_str(){ui.colored_label(ERROR,error);}
                             if self.button(ui,&format!("discover:{}",string(adapter,"id")),"기기 검색",available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
-                            if self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){actions.push(Action::VirtualDevice(json!({"adapterId":adapter["id"]})));}
+                            if self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
+                                let params = selected.filter(|device| device["adapterId"] == adapter["id"])
+                                    .map(|device| device_params(device, json!({})))
+                                    .unwrap_or_else(|| json!({"adapterId":adapter["id"]}));
+                                actions.push(Action::Api("virtual-device", params));
+                            }
                         });ui.add_space(10.0);}
                     }
                     Page::Settings=>{
@@ -575,7 +597,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         });ui.add_space(14.0);card(ui,"가상 기기",|ui|{
                             self.virtual_device_setting(ui,value,available,&mut actions);
                             ui.weak("미사용 시 가상 창의 프레임 수신·디코딩을 중지합니다. 실제 기기의 출력과 연결은 유지합니다.");
-                            let previous = preferred_scale(&value["settings"]);
+                            let Some(previous) = value["settings"]["virtualDeviceScale"].as_f64() else { return };
                             let mut scale = previous;
                             ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
                             ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
@@ -860,19 +882,23 @@ impl eframe::App for StreamDog {
                 },
             }
         }
-        let (preferred_scale, virtual_enabled) = self.backend.state.lock().map(|state| {
-            let settings = &state.value["settings"];
-            (preferred_scale(settings) as f32, settings["virtualDeviceEnabled"] == true)
-        }).unwrap_or((DEFAULT_SCALE, false));
-        if !virtual_enabled {
-            self.pending_virtual = None;
-            self.open_virtual_requested = false;
+        let Ok(state) = self.backend.state.lock() else { return };
+        let settings = &state.value["settings"];
+        if state.stopped { context.send_viewport_cmd(egui::ViewportCommand::Close); }
+        let scale = settings["virtualDeviceScale"].as_f64();
+        let enabled = settings["virtualDeviceEnabled"].as_bool();
+        drop(state);
+        if enabled == Some(false) {
             for window in std::mem::take(&mut self.virtuals).into_values() {
                 if let Ok(mut window) = window.lock() { window.shutdown(context); }
             }
         }
-        for window in self.virtuals.values(){if let Ok(mut window)=window.lock(){window.set_preferred_scale(preferred_scale,context);window.flush();}}
-        if self.backend.state.lock().is_ok_and(|state|state.stopped){context.send_viewport_cmd(egui::ViewportCommand::Close);}
+        for window in self.virtuals.values() {
+            if let Ok(mut window) = window.lock() {
+                if let Some(scale) = scale { window.set_preferred_scale(scale as f32, context); }
+                window.flush();
+            }
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let state = self
@@ -892,41 +918,24 @@ impl eframe::App for StreamDog {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let virtual_enabled = state.value["settings"]["virtualDeviceEnabled"] == true;
-        if self.open_virtual_requested && !virtual_enabled { self.open_virtual_requested = false; }
-        if self.open_virtual_requested && virtual_enabled && state.value["schemaVersion"] == 1 {
-            if let Some(adapter) = state.value["settings"]["selectedAdapterId"]
-                .as_str()
-                .or_else(|| {
-                    state.value["adapters"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .and_then(|a| a["id"].as_str())
-                })
-            {
-                self.pending_virtual = Some(adapter.into());
-                self.backend
-                    .send(Command::Api("virtual-device", json!({"adapterId":adapter})));
-                self.open_virtual_requested = false;
+        if self.open_virtual_requested && state.value["schemaVersion"] == 1 {
+            self.open_virtual_requested = false;
+            if virtual_enabled {
+                if let Some(params) = self.view.virtual_shortcut(&state.value) {
+                    self.backend.send(Command::Api("virtual-device", params));
+                } else {
+                    self.view.open_adapters();
+                }
             }
         }
-        if let Some(adapter) = self.pending_virtual.clone().filter(|_| virtual_enabled) {
-            if let Some(device) = state.value["devices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|device| string(device, "adapterId") == adapter)
-            {
-                let key = device_key(device);
-                let window = crate::virtual_device::VirtualDevice::start(
-                    adapter,
-                    string(device, "id").into(),
-                    self.backend.commands.clone(),
-                    self.backend.state.clone(),
-                    ui.ctx().clone(),
-                );
-                self.virtuals.insert(key, window);
-                self.pending_virtual = None;
-            }
+        for (adapter, id) in self.backend.opened_virtuals.try_iter() {
+            if !virtual_enabled { continue; }
+            let Some(scale) = state.value["settings"]["virtualDeviceScale"].as_f64() else { continue };
+            let window = self.virtuals.entry(format!("{adapter}:{id}")).or_insert_with(|| {
+                crate::virtual_device::VirtualDevice::start(adapter, id, scale as f32,
+                    self.backend.commands.clone(), self.backend.state.clone(), ui.ctx().clone())
+            });
+            if let Ok(mut window) = window.lock() { window.visible = true; }
         }
         for window in self.virtuals.values() {
             crate::virtual_device::VirtualDevice::show_viewport(window.clone(), ui.ctx());
@@ -942,37 +951,13 @@ impl eframe::App for StreamDog {
                 Action::Api(name, params) => self.backend.send(Command::Api(name, params)),
                 Action::VirtualDevice(params) => {
                     if !virtual_enabled { continue; }
-                    let adapter = string(&params, "adapterId").to_string();
-                    if params["deviceId"].is_null() {
-                        self.pending_virtual = Some(adapter);
-                        self.backend.send(Command::Api("virtual-device", params));
-                    } else {
-                        let key = format!("{}:{}", adapter, string(&params, "deviceId"));
-                        if let Some(window) = self.virtuals.get(&key) {
-                            if let Ok(mut window) = window.lock() {
-                                if window.visible {
-                                    window.hide();
-                                } else {
-                                    window.visible = true;
-                                }
-                            }
-                        } else {
-                            self.virtuals.insert(
-                                key,
-                                crate::virtual_device::VirtualDevice::start(
-                                    adapter,
-                                    string(&params, "deviceId").into(),
-                                    self.backend.commands.clone(),
-                                    self.backend.state.clone(),
-                                    ui.ctx().clone(),
-                                ),
-                            );
-                            if owner(&state.value, &params["adapterId"], &params["deviceId"])
-                                .is_none_or(|session| session["runtime"]["desired"] != true)
-                            {
-                                self.backend.send(Command::Api("connect-device", params));
-                            }
+                    let key = format!("{}:{}", string(&params, "adapterId"), string(&params, "deviceId"));
+                    if let Some(window) = self.virtuals.get(&key) {
+                        if let Ok(mut window) = window.lock() {
+                            if window.visible { window.hide(); } else { window.visible = true; }
                         }
+                    } else {
+                        self.backend.send(Command::Api("virtual-device", params));
                     }
                 }
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
