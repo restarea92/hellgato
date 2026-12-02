@@ -295,6 +295,39 @@ test('unsupported models keep native knob controls disabled', async t => {
   await assert.rejects(f.manager.command('native-control', { serial: f.identity.childSerial, action: 'knobBrightness', value: 30 }), /unavailable/);
 });
 
+test('virtual controllers use the requested device when an adapter discovers multiple devices', async t => {
+  const f = await managerFixture(t);
+  const adapterId = f.manifest.id;
+  await f.manager.command('settings', { virtualDeviceEnabled: true });
+  await f.manager.command('discover', { adapterId });
+  await assert.rejects(f.manager.command('virtual-device', { adapterId }), /Select a device/);
+  await assert.rejects(f.manager.command('virtual-device', { adapterId, deviceId: 'missing' }), /Unknown virtual device/);
+  assert.equal(f.starts.length, 0);
+  const token = 'a'.repeat(64);
+  const api = await createFrameRuntimeApi({ token, port: 0, manager: f.manager });
+  t.after(() => api.close());
+  const response = await fetch(api.url + '/api/command', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'virtual-device', params: { adapterId, deviceId: 'device-2' } }),
+  });
+  assert.equal(response.status, 200);
+  const { result: { device } } = await response.json();
+  assert.deepEqual(device, f.devices[1]);
+  await until(() => f.starts.length === 1);
+  assert.equal(f.starts[0].deviceId, device.id);
+});
+
+test('an adapter without hardware reopens the same virtual device', async t => {
+  const f = await managerFixture(t);
+  const adapterId = f.manifest.id;
+  await f.manager.command('settings', { virtualDeviceEnabled: true });
+  const first = await f.manager.command('virtual-device', { adapterId });
+  assert.equal(first.device.virtual, true);
+  const reopened = await f.manager.command('virtual-device', { adapterId });
+  assert.equal(reopened.device.id, first.device.id);
+  assert.equal(f.manager.getState().devices.length, 1);
+});
+
 test('disabling the virtual controller persists without restarting the physical session or host retention', async t => {
   const f = await managerFixture(t);
   const device = { adapterId: f.manifest.id, deviceId: 'device-1' };
