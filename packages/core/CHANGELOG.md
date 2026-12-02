@@ -1,5 +1,11 @@
 # @hellgato/core
 
+## 0.2.2
+
+### Patch Changes
+
+- 9eb1722: Report the bound child port when using an ephemeral port, cancel host checks after repeated session starts, and release sidecar devices after an open times out or is cancelled.
+
 ## 0.2.1
 
 ### Patch Changes
