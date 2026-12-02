@@ -897,6 +897,7 @@ impl eframe::App for StreamDog {
             if let Ok(mut window) = window.lock() {
                 if let Some(scale) = scale { window.set_preferred_scale(scale as f32, context); }
                 window.flush();
+                window.reveal_when_sized(context);
             }
         }
     }

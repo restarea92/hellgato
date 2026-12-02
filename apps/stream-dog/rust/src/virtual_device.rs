@@ -54,6 +54,7 @@ pub struct VirtualDevice {
     pending: VecDeque<Value>,
     commands: SyncSender<Command>,
     interactive: bool,
+    native_reveal_pending: bool,
     native_configured: bool,
     native_alpha: u8,
     native_extent: [u32; 2],
@@ -84,6 +85,7 @@ impl VirtualDevice {
             pending: VecDeque::new(),
             commands,
             interactive: true,
+            native_reveal_pending: true,
             native_configured: false,
             native_alpha: 255,
             native_extent: [0, 0],
@@ -211,6 +213,7 @@ impl VirtualDevice {
             self.event(json!({"type":"key","index":index,"state":"up"}));
         }
         self.visible = false;
+        self.native_reveal_pending = true;
         self.native_configured = false;
         self.flush();
     }
@@ -244,7 +247,7 @@ impl VirtualDevice {
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_window_level(egui::WindowLevel::AlwaysOnTop)
-                .with_visible(true)
+                .with_visible(false)
                 .with_active(false)
                 .with_resizable(false),
             move |context, _| {
@@ -259,6 +262,19 @@ impl VirtualDevice {
                     .show(context, |ui| state.paint(ui));
             },
         );
+    }
+    pub fn reveal_when_sized(&mut self, context: &egui::Context) {
+        if !self.visible || !self.native_reveal_pending {
+            return;
+        }
+        let id = viewport_id(&self.adapter, &self.device);
+        // Winit shows new Windows viewports before applying the requested size.
+        if context.input(|input| {
+            input.raw.viewports.get(&id).is_some_and(|viewport| viewport.inner_rect.is_some())
+        }) {
+            context.send_viewport_cmd_to(id, egui::ViewportCommand::Visible(true));
+            self.native_reveal_pending = false;
+        }
     }
     fn native_title(&self) -> String {
         format!("Hellgato Virtual · {}:{}", self.adapter, self.device)
@@ -917,6 +933,7 @@ impl VirtualDevice {
             pending: VecDeque::new(),
             commands,
             interactive: false,
+            native_reveal_pending: false,
             native_configured: false,
             native_alpha: 255,
             native_extent: [0, 0],
@@ -1202,6 +1219,38 @@ mod tests {
         let state = Arc::new(Mutex::new(Status::default()));
         let window = VirtualDevice::start("fixture".into(), "selected".into(), 1.25, commands, state, context);
         assert_eq!(window.lock().unwrap().scale, 1.25);
+    }
+    #[test]
+    fn native_window_stays_hidden_until_the_viewport_has_bounds() {
+        let context = egui::Context::default();
+        context.set_embed_viewports(false);
+        let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
+        let state = Arc::new(Mutex::new(Status::default()));
+        let id = viewport_id("fixture", "selected");
+        let window = VirtualDevice::start(
+            "fixture".into(), "selected".into(), 1.25, commands, state, context.clone(),
+        );
+        let draw = |input| {
+            let mut output = context.run_ui(input, |ui| {
+                window.lock().unwrap().reveal_when_sized(ui.ctx());
+                VirtualDevice::show_viewport(window.clone(), ui.ctx());
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let reveal_requested = |output: &egui::FullOutput| {
+            output.viewport_output[&id].commands.iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Visible(true)))
+        };
+        let before = draw(egui::RawInput::default());
+        assert_eq!(before.viewport_output[&id].builder.visible, Some(false));
+        assert!(!reveal_requested(&before));
+
+        let mut sized = egui::RawInput::default();
+        let size = window.lock().unwrap().window_size();
+        sized.viewports.entry(id).or_default().inner_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+        assert!(reveal_requested(&draw(sized.clone())));
+        assert!(!reveal_requested(&draw(sized)));
     }
     #[test]
     fn preferred_size_defaults_to_half_and_resizes_without_changing_aspect() {
