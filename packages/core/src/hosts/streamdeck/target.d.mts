@@ -17,6 +17,7 @@ export interface PrimaryTransport extends TransportServer {
     dropClient(): void;
 }
 export interface ChildTransport extends TransportServer {
+    port: number;
     sleepSeconds: number;
     keyStates: Uint8Array;
     encoderPressMask: number;

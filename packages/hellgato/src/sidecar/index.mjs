@@ -85,6 +85,7 @@ export function createSidecarAdapter(options) {
     let process = null, status = 'idle', starting = null, stopping = null, epoch = 0, counter = 0;
     let current = null, generation = 0, processGeneration = 0, lastInput = -1, hello = null, buffer = Buffer.alloc(0);
     let closing = null;
+    let openOutcomeUnknown = false;
     const pending = new Map();
     let queue = [], queuedBytes = 0, writing = false, stopRequested = false, tearingDown = null;
     const closedProcesses = new WeakMap();
@@ -230,7 +231,7 @@ export function createSidecarAdapter(options) {
                 throw error('ERR_IPC_PROTOCOL', 'Unknown worker notification');
             const value = message.params;
             if (message.method === 'input') {
-                if (!current || value.generation !== generation || value.deviceId !== current)
+                if (!current || openOutcomeUnknown || value.generation !== generation || value.deviceId !== current)
                     return;
                 const event = validateInputEvent(value);
                 if (event.sequence <= lastInput)
@@ -423,14 +424,21 @@ export function createSidecarAdapter(options) {
         // Explicit generations belong to the caller's session. A fresh worker may be
         // reused by a new session starting at one; implicit opens still increment.
         integer(nextGeneration, processGeneration + 1, Number.MAX_SAFE_INTEGER, 'generation');
+        const openEpoch = epoch;
         generation = processGeneration = nextGeneration;
         lastInput = -1;
         current = deviceId;
+        openOutcomeUnknown = false;
         try {
             return await request('open', { deviceId, generation, ...(sessionId ? { sessionId } : {}) }, { signal });
         }
         catch (cause) {
-            current = null;
+            if (epoch === openEpoch && generation === nextGeneration && current === deviceId) {
+                // A sent request can acquire the device after the caller stops waiting.
+                openOutcomeUnknown = cause instanceof SidecarError && plain(cause.details) && cause.details.outcome === 'unknown';
+                if (!openOutcomeUnknown)
+                    current = null;
+            }
             throw cause;
         }
     }
@@ -442,7 +450,11 @@ export function createSidecarAdapter(options) {
         if (!current)
             return Promise.resolve({ status: 'closed' });
         const deviceId = current, openGeneration = generation, processEpoch = epoch;
-        const promise = request('close', { deviceId, generation, ...(options.releaseReason ? { releaseReason: options.releaseReason } : {}) }, options).then(result => {
+        const promise = request('close', { deviceId, generation, ...(options.releaseReason ? { releaseReason: options.releaseReason } : {}) }, options).catch(cause => {
+            if (openOutcomeUnknown && cause instanceof SidecarError && cause.code === 'ERR_DEVICE_CLOSED')
+                return { status: 'closed' };
+            throw cause;
+        }).then(result => {
             if (epoch === processEpoch && generation === openGeneration && current === deviceId)
                 current = null;
             return result;
@@ -452,6 +464,8 @@ export function createSidecarAdapter(options) {
         return promise;
     }
     function active(payload) {
+        if (openOutcomeUnknown && current)
+            throw error('ERR_DEVICE_BUSY', 'Close the device after an unconfirmed open before sending output');
         if (!current)
             throw error('ERR_DEVICE_CLOSED', 'Open a device before sending output');
         if (payload.deviceId !== undefined && payload.deviceId !== current)

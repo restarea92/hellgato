@@ -14,6 +14,7 @@ export interface PrimaryTransport extends TransportServer {
   dropClient(): void;
 }
 export interface ChildTransport extends TransportServer {
+  port: number;
   sleepSeconds: number; keyStates: Uint8Array; encoderPressMask: number;
   sendKeyEvent(index: number, state: 'down' | 'up'): void;
   sendDial(event: Parameters<Bridge['sendDial']>[0]): void;
