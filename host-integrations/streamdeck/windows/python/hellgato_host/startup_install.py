@@ -19,15 +19,6 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def default_executable():
-    return Path(os.environ['ProgramFiles']) / 'Elgato/StreamDeck/StreamDeck.exe'
-
-
-def startup_dll(root):
-    candidates = [Path(root) / 'native/version.dll', Path(root) / 'work/build-native-startup/version.dll']
-    return next((path for path in candidates if path.is_file()), candidates[0])
-
-
 def owned_files(folder):
     """An altered or unrelated file blocks both replacement and removal."""
     folder = Path(folder)
