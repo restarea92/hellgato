@@ -10,7 +10,7 @@ const options = { number: 12, sha, result: 'success', runUrl: 'https://github.co
 
 test('correct only the version action introduction, preserving its generated changelogs', () => {
   const body = versionPullRequestBody(original);
-  assert.match(body, /Merging an SDK version bump starts public npm publishing for @hellgato\/core and hellgato/);
+  assert.match(body, /Merging an SDK version bump stages @hellgato\/core and hellgato for approval on npm/);
   assert.match(body, /starts the stable GitHub installer release/);
   assert.equal(body.slice(body.indexOf('\n')), original.slice(original.indexOf('\n')));
   assert.equal(versionPullRequestBody(body), body);

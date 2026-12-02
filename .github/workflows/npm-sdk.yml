@@ -10,7 +10,7 @@ on:
       - 'test/fixtures/**'
       - 'LICENSE'
       - 'scripts/*npm*.mjs'
-      - 'scripts/publish-sdk.mjs'
+      - 'scripts/stage-sdk.mjs'
       - 'scripts/*cora*.mjs'
       - 'scripts/build-typescript.mjs'
       - 'scripts/release-policy.mjs'
@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact stable SDK version on main to publish or resume
+        description: Exact stable SDK version on main to stage for npm approval
         type: string
         required: true
 
@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      publish: ${{ steps.version.outputs.publish }}
+      stage: ${{ steps.version.outputs.stage }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -73,17 +73,17 @@ jobs:
           }
 
           const version = sdkVersion('HEAD');
-          let publish;
+          let stage;
           if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
             if (version !== process.env.EXPECTED_VERSION) throw new Error('The requested version differs from main');
-            publish = true;
+            stage = true;
           } else {
             execFileSync('git', ['merge-base', '--is-ancestor', process.env.BEFORE, 'HEAD']);
             const change = compareStable(version, sdkVersion(process.env.BEFORE));
             if (change < 0) throw new Error('SDK version decreased');
-            publish = change > 0;
+            stage = change > 0;
           }
-          appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `stage=${stage}\n`);
           JS
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - name: Install pinned tools and dependencies
@@ -103,7 +103,7 @@ jobs:
           pnpm run test:npm
       - name: Save verified SDK packages
         id: upload
-        if: steps.version.outputs.publish == 'true'
+        if: steps.version.outputs.stage == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-packages-${{ github.run_id }}-${{ github.run_attempt }}
@@ -111,12 +111,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  publish:
+  stage:
     needs: verify
     if: >-
       github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      needs.verify.outputs.publish == 'true'
+      needs.verify.outputs.stage == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -136,7 +136,7 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned npm CLI
         run: |
-          npm install --prefix "$RUNNER_TEMP/sdk-tools" npm@11.9.0 --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/sdk-tools" npm@11.21.3 --ignore-scripts --no-audit --no-fund
           echo "$RUNNER_TEMP/sdk-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -144,15 +144,15 @@ jobs:
           path: dist/npm
           merge-multiple: true
           digest-mismatch: error
-      - name: Publish verified packages using npm trusted publishing
+      - name: Stage verified packages for approval on npm
         run: |
           git fetch --no-tags --depth=1 origin refs/heads/main
           for pkg in core hellgato; do
             current=$(git show "FETCH_HEAD:packages/$pkg/package.json" | jq -er .version)
             tested=$(jq -er .version "packages/$pkg/package.json")
             if [[ "$current" != "$tested" ]]; then
-              echo "main now selects $pkg@$current, stopping publication of $tested" >&2
+              echo "main now selects $pkg@$current, stopping staging of $tested" >&2
               exit 1
             fi
           done
-          node scripts/publish-sdk.mjs dist/npm
+          node scripts/stage-sdk.mjs dist/npm

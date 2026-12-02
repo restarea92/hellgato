@@ -5,7 +5,7 @@ Windows version increases on merge to `main`, **Windows release** builds the exa
 merged commit, verifies the installer and checksum, and publishes `v<version>`
 as the latest stable GitHub release. Ordinary merges and unchanged versions
 leave the published release alone. When the same PR also increases the SDK
-version, the separate npm SDK workflow publishes the SDK packages.
+version, the separate npm SDK workflow stages the packages for approval on npm.
 
 The release contains `Hellgato-<version>-Setup.exe`, the matching `.sha256`
 sidecar, and `build-manifest.json`. Publication requires GitHub's SHA-256 asset
