@@ -1,6 +1,7 @@
 """Candidate worker physical mechanisms under native mocks, never hardware evidence."""
 import base64
 from dataclasses import dataclass
+from hashlib import sha256
 import io
 import json
 import os
@@ -27,6 +28,19 @@ from hellgato_mirabox.transport.mirabox import MiraboxBackend, device_identity, 
 from hellgato_mirabox.transport.ownership import RuntimeOwnership, MUTEX_NAME
 from hellgato_mirabox.transport.shutdown import close_device
 from hellgato_mirabox.worker import Worker, physical_working_directory
+
+
+def sequence_digest(records):
+    """Fingerprint ordered writes for comparison with the v0.4.2 encoder."""
+    return sha256(json.dumps(records, separators=(',', ':')).encode()).hexdigest()
+
+
+def frame_digest(calls):
+    frames = []
+    for call in calls:
+        data, *geometry = call.args
+        frames.append([sha256(data).hexdigest(), *geometry])
+    return sequence_digest(frames)
 
 
 def cancelled():
@@ -331,7 +345,13 @@ class DisplayStateTests(unittest.TestCase):
         self.assertEqual(self.device.set_seondscreen_image.call_count, 4)
 
     def test_saved_frames_are_byte_identical_to_legacy_for_each_format_and_timing(self):
-        from app.n4.animation import NativeAnimation as LegacyAnimation
+        expected = {
+            'png': '724ac86027bfb10cf8ebd60d782d0f55e8c1595cfa692cfce1507efb058d1daf',
+            'jpg': '2d1eec554237e663a1fe803e76ed5ecbf3138e0c5a8ff374b46b006fddb496e5',
+            'gif': '5185950d9b8b80730464f70a904331008ddf24117019feea62a6d4d5cef697c8',
+            'webp': '4f79679671a6f32d2812cde2130bd0d8fd454e6078ff6e1a0ddaa0be3d0b27df',
+            'bmp': '49810cb06bbd71733ae37d3a4be47df7a185dc6d259ff7c8e015c418c458e22b',
+        }
         # Asymmetric transparent source detects rotation, centering and alpha changes.
         first = Image.new('RGBA', (128, 72), (0, 0, 0, 0))
         first.paste((255, 0, 0, 128), (0, 0, 64, 36))
@@ -346,10 +366,11 @@ class DisplayStateTests(unittest.TestCase):
                     first.convert('RGB').save(path)
                 else:
                     first.save(path)
-                actual, baseline = NativeAnimation(path), LegacyAnimation(path)
-                for now in (0, .01, .07, .1, .199, .2, .27, 5.01):
-                    self.assertEqual(actual.frame(now), baseline.frame(now))
-                self.assertEqual(actual.frame(6, restart=True), baseline.frame(6, restart=True))
+                animation = NativeAnimation(path)
+                frames = [animation.frame(now) for now in (0, .01, .07, .1, .199, .2, .27, 5.01)]
+                frames.append(animation.frame(6, restart=True))
+                self.assertEqual(sequence_digest([sha256(frame).hexdigest() if frame else None for frame in frames]),
+                                 expected[extension])
 
 
 class StripPolicyTests(unittest.TestCase):
@@ -358,20 +379,14 @@ class StripPolicyTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
 
     def test_frame_mode_is_byte_identical_to_legacy_baseline_and_partial_transform(self):
-        from app.n4.display import DisplayMirror
-        device, legacy_device = Mock(), Mock()
+        device = Mock()
         writer = DisplayWriter(device, self.temporary.name, 'frame')
-        legacy = DisplayMirror(legacy_device, Path(self.temporary.name), strip_mode='frame')
         first = Image.new('RGB', (20, 10), 'red')
         writer.touch(first, (30, 8, 20, 10), lambda: None)
-        legacy.strip.paste(first, (30, 8))
-        legacy._write_strip(legacy.strip, (30, 8, 20, 10))
         second = Image.new('RGB', (30, 20), 'blue')
         writer.touch(second, (200, 15, 30, 20), lambda: None)
-        legacy.strip.paste(second, (200, 15))
-        legacy._write_strip(legacy.strip, (200, 15, 30, 20))
         actual = device.transport.set_background_frame_stream.call_args_list
-        self.assertEqual(actual, legacy_device.transport.set_background_frame_stream.call_args_list)
+        self.assertEqual(frame_digest(actual), '36c01013b0617924d9f160884ebbe4443b14befaa3bbe5bfbf172a1ba3ee8623')
         self.assertEqual(actual[0].args[1:], (800, 130, 0, 0))
         self.assertEqual(actual[1].args[1:], (30, 20, 570, 85))
         device.set_seondscreen_image.assert_not_called()
@@ -462,27 +477,34 @@ class StripPolicyTests(unittest.TestCase):
 
 
     def test_lcd_rotation_crop_and_panel_png_bytes_match_legacy(self):
-        from app.n4.display import DisplayMirror
+        expected_writes = {
+            'panels': 'ebda6dc45af12bdb7b4079a028089b0dbdb7db3a4b873620e0132f138e85acf1',
+            'frame': '4f91b016ccf092f5e017a4826d2b00ad0901965a754463f367cda5050047e450',
+        }
+        expected_frames = {
+            'panels': 'c913b8918718deef41a18f9abd0487d09e8515df305b34b7e0a5338131261744',
+            'frame': '010e2cbf7ca54a3944ae63dff01faee86416c4efdde5f6cae562af02630cf0b0',
+        }
         canvas = Image.new('RGB', (800, 480))
         for y in range(480):
             for x in range(800):
                 canvas.putpixel((x, y), (x % 256, y % 256, (x + y) % 256))
         for mode in ('panels', 'frame'):
             with self.subTest(mode=mode):
-                device, legacy_device = Mock(), Mock()
-                observed, expected = [], []
-                def capture(target, kind):
-                    return lambda index, path: target.append((kind, index, Path(path).read_bytes()))
-                for target, record in ((device, observed), (legacy_device, expected)):
-                    target.set_key_image.side_effect = capture(record, 'key')
-                    target.set_seondscreen_image.side_effect = capture(record, 'panel')
+                device = Mock()
+                observed = []
+
+                def capture(kind):
+                    return lambda index, path: observed.append((kind, index, Path(path).read_bytes()))
+
+                device.set_key_image.side_effect = capture('key')
+                device.set_seondscreen_image.side_effect = capture('panel')
                 writer = DisplayWriter(device, self.temporary.name, mode)
-                baseline = DisplayMirror(legacy_device, Path(self.temporary.name), strip_mode=mode)
                 writer.lcd(canvas, lambda: None)
-                baseline._show_lcd(canvas)
-                self.assertEqual(observed, expected)
-                self.assertEqual(device.transport.set_background_frame_stream.call_args_list,
-                                 legacy_device.transport.set_background_frame_stream.call_args_list)
+                self.assertEqual(sequence_digest([(kind, index, sha256(data).hexdigest()) for kind, index, data in observed]),
+                                 expected_writes[mode])
+                self.assertEqual(frame_digest(device.transport.set_background_frame_stream.call_args_list),
+                                 expected_frames[mode])
                 self.assertEqual([index for kind, index, _ in observed if kind == 'key'], list(range(1, 11)))
                 for kind, index, data in observed:
                     if kind == 'key':
