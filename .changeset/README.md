@@ -19,6 +19,6 @@ pnpm test:version
 
 Merging the reviewed Windows version bump triggers the stable GitHub installer release. See [release operations](../docs/windows-releases.md) for verification and manual recovery. A merged SDK version bump triggers the npm SDK workflow, which tests the packed SDK and publishes `@hellgato/core` followed by `hellgato`.
 
-Configure GitHub Actions as the npm trusted publisher on both packages with repository `restarea92/hellgato`, workflow `release.yml`, and an empty environment. To publish the existing stable version or resume a partial release, run that workflow on `main` with the exact SDK `version`.
+Configure GitHub Actions as the npm trusted publisher on both packages with repository `restarea92/hellgato`, workflow `npm-sdk.yml`, and an empty environment. To publish the existing stable version or resume a partial release, run that workflow on `main` with the exact SDK `version`.
 
 The SDK examples use the 0.2.1 API on Node 24. Check registry availability with `npm view hellgato versions`. To use an unpublished checkout, run `pnpm build:npm` and `pnpm pack:npm`, then install both generated tarballs together in the consumer project.

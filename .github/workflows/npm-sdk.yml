@@ -22,7 +22,7 @@ on:
       - 'package.json'
       - 'pnpm-*.yaml'
       - 'tsconfig.sdk*.json'
-      - '.github/workflows/release.yml'
+      - '.github/workflows/npm-sdk.yml'
   push:
     branches: [main]
     paths: ['packages/core/package.json', 'packages/hellgato/package.json']
