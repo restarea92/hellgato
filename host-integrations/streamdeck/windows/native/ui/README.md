@@ -16,8 +16,8 @@ Build with Visual Studio C++ Build Tools and the pinned Qt development kit:
 
 ```powershell
 cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
-python host-integrations/streamdeck/windows/native/ui/build.py
-python host-integrations/streamdeck/windows/native/ui/build.py --test-host
+cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui
+cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --test-host
 ```
 
 Dragging streams the latest value at a maximum of approximately 30 updates per second, with one request in flight and one pending value. Drag previews use `persist: false`; release, keyboard, and sun-button changes save the latest value with `persist: true`. Backend state does not overwrite the slider while a drag or final save is pending. There are no additional percentage or linking controls in the native row.

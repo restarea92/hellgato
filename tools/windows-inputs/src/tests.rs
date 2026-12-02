@@ -65,13 +65,14 @@ fn fixture() -> serde_json::Value {
 fn inventory_is_pinned_and_paths_are_unique_and_relative() {
     let checked_in =
         Inventory::parse(include_bytes!("../../../vendor/mirabox-sdk/manifest.json")).unwrap();
-    assert_eq!(checked_in.files.len(), 38);
+    assert_eq!(checked_in.files.len(), 10);
     let check = |value| Inventory::parse(&serde_json::to_vec(&value).unwrap()).is_err();
     for name in [
         "LICENSE",
-        "Python-SDK/src/StreamDock/./escape.py",
-        "Python-SDK/src/StreamDock/../escape.py",
-        "Python-SDK/src/StreamDock/devicemanager.py",
+        "Python-SDK/src/StreamDock/Transport/TransportDLL/./escape.dll",
+        "Python-SDK/src/StreamDock/Transport/TransportDLL/../escape.dll",
+        "Python-SDK/src/StreamDock/Transport/TransportDLL/TRANSPORT.dll",
+        "Python-SDK/src/StreamDock/Transport/TransportDLL/worker.py",
         "C:/file.dll",
         "Python-SDK/src/StreamDock/tool.exe",
     ] {
@@ -107,23 +108,20 @@ fn sdk_cache_fetches_only_missing_files_and_preserves_corrupt_entries() -> Resul
         calls.set(calls.get() + 1);
         Ok(url.strip_prefix(&prefix).unwrap().as_bytes().to_vec())
     };
-    assert!(prepare_sdk(&sdk, &inventory, false, |_, _| Ok(b"corrupt".to_vec())).is_err());
+    assert!(prepare_sdk(&sdk, &inventory, |_, _| Ok(b"corrupt".to_vec())).is_err());
     assert!(!sdk.join("LICENSE").exists());
     assert!(!sdk.join("revision.txt").exists());
-    assert_eq!(prepare_sdk(&sdk, &inventory, false, fetch)?, 2);
-    assert_eq!(calls.get(), 2);
-    assert!(!sdk.join(REQUIRED[1]).exists());
-    assert_eq!(prepare_sdk(&sdk, &inventory, true, fetch)?, REQUIRED.len());
+    assert_eq!(prepare_sdk(&sdk, &inventory, fetch)?, REQUIRED.len());
     assert_eq!(calls.get(), REQUIRED.len());
     assert_eq!(fs::read(sdk.join("revision.txt"))?, REVISION.as_bytes());
-    assert_eq!(prepare_sdk(&sdk, &inventory, false, fetch)?, 2);
+    assert_eq!(prepare_sdk(&sdk, &inventory, fetch)?, REQUIRED.len());
     assert_eq!(calls.get(), REQUIRED.len());
     fs::remove_file(sdk.join(REQUIRED[1]))?;
-    prepare_sdk(&sdk, &inventory, true, fetch)?;
+    prepare_sdk(&sdk, &inventory, fetch)?;
     assert_eq!(calls.get(), REQUIRED.len() + 1);
     for name in [REQUIRED[1], "LICENSE"] {
         fs::write(sdk.join(name), "stale")?;
-        assert!(prepare_sdk(&sdk, &inventory, false, fetch).is_err());
+        assert!(prepare_sdk(&sdk, &inventory, fetch).is_err());
         assert_eq!(fs::read(sdk.join(name))?, b"stale");
         fs::write(sdk.join(name), name)?;
     }
