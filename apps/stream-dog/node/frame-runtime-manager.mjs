@@ -433,7 +433,9 @@ export class FrameRuntimeManager {
         if (!this.#settings.selectedDeviceId) throw new Error('Select a discovered device');
         this.#settings.connectionDesired = true; this.#save(); this.#supervisor.connect(); break;
       case 'disconnect':
-        this.#settings.connectionDesired = false; this.#save(); await this.#supervisor.disconnect(); break;
+        this.#settings.connectionDesired = false; this.#save(); await this.#supervisor.disconnect();
+        if (this.#hostWarnings.some(warning => warning.code === 'HOST_NATIVE_UI_UNAVAILABLE')) this.#hostIdentity = undefined;
+        break;
       case 'settings': {
         const next = { ...this.#settings };
         for (const key of ['brightness', 'maxFps', 'keepConnected', 'virtualDeviceEnabled', 'virtualDeviceScale', 'fastInputEnabled']) {
