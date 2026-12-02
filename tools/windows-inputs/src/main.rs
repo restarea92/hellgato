@@ -11,6 +11,7 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
+mod artifacts;
 #[cfg(windows)]
 mod native_ui;
 mod qt;
@@ -221,11 +222,16 @@ fn main() -> Result<()> {
         [] => {}
         #[cfg(windows)]
         [flag, options @ ..] if flag == "--native-ui" => return native_ui::build(&root, options),
+        [flag, folder] if flag == "--verify-bundle" => return artifacts::verify_bundle(Path::new(folder)),
+        [flag, file] if flag == "--sha256" => {
+            println!("{}", artifacts::sha256(Path::new(file))?);
+            return Ok(());
+        }
         [flag] if flag == "--qt" => {
             return qt::prepare(&root.join("work/toolchain/qt-6.5.3"), fetch)
         }
         [flag, folder] if flag == "--qt" => return qt::prepare(Path::new(folder), fetch),
-        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host]]"),
+        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host] | --verify-bundle folder | --sha256 file]"),
     }
     let manifest = fs::read(root.join("vendor/mirabox-sdk/manifest.json"))?;
     let inventory = Inventory::parse(&manifest)?;
