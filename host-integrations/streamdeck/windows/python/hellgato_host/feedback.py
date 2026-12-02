@@ -221,22 +221,3 @@ def build_feedback(base, allocation, spec):
     require(len(image) < 0x1000, 'Feedback code exceeded its executable page')
     return bytes(image), patches, {'allocation': hex(allocation), 'slots': hex(slots), 'stats': hex(stats),
                                   'activeMs': ACTIVE_MS, 'pollMs': POLL_MS, 'slotCount': SLOT_COUNT}
-
-
-def install_feedback(kernel, process, base, spec, read, write):
-    import ctypes as c
-    for guard in spec['guards']:
-        expected = bytes.fromhex(guard['original'])
-        require(read(base + guard['rva'], len(expected)) == expected, 'Loaded feedback code changed')
-    allocation = kernel.VirtualAllocEx(process, None, 0x3000, 0x3000, 0x04)
-    if not allocation:
-        raise c.WinError(c.get_last_error())
-    image, patches, report = build_feedback(base, allocation, spec)
-    write(allocation, image)
-    protection = c.c_ulong()
-    if not kernel.VirtualProtectEx(process, allocation, 0x1000, 0x20, c.byref(protection)):
-        raise c.WinError(c.get_last_error())
-    for rva, original, patched in patches:
-        require(read(base + rva, len(original)) == original, 'Feedback patch site changed')
-        write(base + rva, patched)
-    return report

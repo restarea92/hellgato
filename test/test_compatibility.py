@@ -1,4 +1,3 @@
-import copy
 from pathlib import Path
 import struct
 import sys
@@ -7,8 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host-integrations/streamdeck/windows/python'))
-from hellgato_host.compatibility import (Executable, IncompatibleError, ORIGINAL, ORIGINAL_GRID,
-                           TARGET_GRID, resolve, validate_controllers)
+from hellgato_host.compatibility import Executable, IncompatibleError, ORIGINAL, resolve
 
 
 def fixture(shift=0):
@@ -81,18 +79,6 @@ def fixture(shift=0):
     return exe, ctor + len(prefix), tail + 12
 
 
-def controllers(final=False):
-    grid = TARGET_GRID if final else ORIGINAL_GRID
-    width = 5 if final else 4
-    return [dict(address='0x1000', controller=1, width=width, height=2,
-                 fields=[1, width, 2, 0, 0, 800, 480, 120, 120, 120, 120, 100, 100],
-                 coordinateVector=[0x2000, 0x2000 + len(grid) * 8, 0x2000 + len(grid) * 8],
-                 coordinatePairs=grid),
-            dict(address='0x1050', controller=2, width=4, height=1,
-                 fields=[2, 4, 1, 0, 3, 800, 100, *([0xffffffff] * 6)],
-                 coordinateVector=[0x3000, 0x3008, 0x3008], coordinatePairs=[(0, 380)])]
-
-
 class CompatibilityTest(unittest.TestCase):
     def resolve_fixture(self, exe):
         with patch('hellgato_host.compatibility.Executable', return_value=exe):
@@ -143,25 +129,6 @@ class CompatibilityTest(unittest.TestCase):
     def test_invalid_pe_is_incompatible(self):
         with self.assertRaises(IncompatibleError):
             resolve(b'not an executable')
-
-    def test_live_layout_before_and_after(self):
-        validate_controllers(controllers())
-        validate_controllers(controllers(True), final=True)
-        with self.assertRaises(IncompatibleError):
-            validate_controllers(controllers(), final=True)
-
-    def test_live_field_stride_vector_and_coordinate_changes_are_rejected(self):
-        changes = [lambda d: d[0]['fields'].__setitem__(7, 121),
-                   lambda d: d[1].__setitem__('address', '0x1060'),
-                   lambda d: d[0]['coordinateVector'].__setitem__(2, 0x2080),
-                   lambda d: d[0]['coordinatePairs'].__setitem__(0, (14, 12)),
-                   lambda d: d.append(copy.deepcopy(d[0]))]
-        for change in changes:
-            data = copy.deepcopy(controllers())
-            change(data)
-            with self.assertRaises(IncompatibleError):
-                validate_controllers(data)
-
 
 if __name__ == '__main__':
     unittest.main()

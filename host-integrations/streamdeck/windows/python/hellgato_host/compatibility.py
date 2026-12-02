@@ -16,8 +16,6 @@ INCOMPATIBLE = 20
 MESSAGE = 'This Stream Deck build has an unsupported internal structure.'
 ORIGINAL = bytes.fromhex('ba0400000041b802000000')
 PATCHED = bytes.fromhex('ba0500000041b802000000')
-ORIGINAL_GRID = [(x, y) for y in (12, 172) for x in (13, 232, 451, 670)]
-TARGET_GRID = [(13 + col * 164, y) for y in (12, 172) for col in range(5)]
 
 
 class IncompatibleError(Exception):
@@ -195,28 +193,3 @@ def resolve(data):
             'rva': constructor, 'original': ORIGINAL.hex(), 'patched': PATCHED.hex(),
             'startupBreakpoint': {'rva': breakpoint, 'original': image[breakpoint:breakpoint + 6].hex()},
             'vtables': {'CORA Plus': cora, 'USB Plus': usb}, 'guards': guards}
-
-
-def validate_controllers(descriptors, *, final=False):
-    require(len(descriptors) == 2, 'Expected exactly two Plus controllers')
-    keys = [d for d in descriptors if d['controller'] == 1]
-    encoders = [d for d in descriptors if d['controller'] == 2]
-    require(len(keys) == len(encoders) == 1, 'Unexpected Plus controller kinds')
-    key, encoder = keys[0], encoders[0]
-    require(int(encoder['address'], 16) - int(key['address'], 16) == 80, 'Controller stride changed')
-    width = key['width']
-    require(width in ((5,) if final else (4, 5)), 'Unexpected keypad width')
-    require(key['fields'][:13] == [1, width, 2, 0, 0, 800, 480, 120, 120, 120, 120, 100, 100],
-            'Keypad descriptor layout changed')
-    require(encoder['fields'][:13] == [2, 4, 1, 0, 3, 800, 100, *([0xffffffff] * 6)],
-            'Encoder descriptor layout changed')
-    for descriptor in descriptors:
-        vector = descriptor.get('coordinateVector', [])
-        require(len(vector) == 3, 'Missing coordinate vector bounds')
-        begin, end, capacity = vector
-        pairs = [tuple(pair) for pair in descriptor.get('coordinatePairs', [])]
-        require(begin > 0 and begin % 8 == 0 and end == capacity and end - begin == len(pairs) * 8,
-                'Coordinate vector bounds changed')
-        expected = [(0, 380)] if descriptor is encoder else (TARGET_GRID if final else ORIGINAL_GRID)
-        require(pairs == expected, 'Coordinate layout changed')
-    return key
