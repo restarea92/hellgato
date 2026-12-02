@@ -40,9 +40,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.19.0'
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13.7'
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
       - id: metadata
         env:
@@ -66,7 +63,6 @@ jobs:
           npm install --prefix work/tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
           if($LASTEXITCODE){throw 'Pinned npm installation failed'}
           (Join-Path $pwd 'work/tooling/node_modules/.bin') >> $env:GITHUB_PATH
-          python -m pip install pefile==2024.8.26
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
           if($LASTEXITCODE){throw 'Reviewed inputs failed'}
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
@@ -79,7 +75,7 @@ jobs:
         run: |
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
           if($LASTEXITCODE){throw 'Native UI build failed'}
-          python host-integrations/streamdeck/windows/native/startup/build.py
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup
           if($LASTEXITCODE){throw 'Startup support build failed'}
           $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
           Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
@@ -89,9 +85,6 @@ jobs:
           if($extract.ExitCode -ne 0){throw 'Reference extraction failed'}
           $executables=@(Get-ChildItem -LiteralPath $reference -Recurse -Filter StreamDeck.exe)
           if($executables.Count -ne 1 -or (Get-FileHash $executables[0].FullName -Algorithm SHA256).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Reference executable changed'}
-          $env:PYTHONPATH=Join-Path $pwd 'host-integrations/streamdeck/windows/python'
-          python -c 'from hellgato_host.startup_install import install;import sys;install(sys.argv[1],sys.argv[2])' $executables[0].FullName (Join-Path $pwd 'work/build-native-startup/version.dll')
-          if($LASTEXITCODE){throw 'Reference layout preparation failed'}
           $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
       - name: Build Node and Rust application
         env:
@@ -107,7 +100,15 @@ jobs:
             cargo build --release --locked --manifest-path "$crate/Cargo.toml"
             if($LASTEXITCODE){throw "Rust build failed: $crate"}
           }
-          node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory (Get-Content work/startup-reference-path.txt)
+          $reference = (Get-Content work/startup-reference-path.txt)
+          $executable = Join-Path $reference 'StreamDeck.exe'
+          $plan = Join-Path $pwd 'work/build-native-startup/HellgatoStartup.plan'
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --startup-plan $executable $plan
+          if($LASTEXITCODE){throw 'Startup plan generation failed'}
+          $hostWorker = Join-Path $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'
+          & $hostWorker --prepare --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path $pwd 'work/build-native-startup/version.dll') --plan $plan
+          if($LASTEXITCODE){throw 'Reference layout preparation failed'}
+          node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference
           if($LASTEXITCODE){throw 'Runtime staging failed'}
           ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
           if($LASTEXITCODE){throw 'Installer build failed'}

@@ -267,6 +267,61 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    fn fixture_contents(folder: &Path) -> BTreeMap<std::ffi::OsString, Vec<u8>> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_second_replacement_restores_all_files_and_removes_staging() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+        for first_existed in [true, false] {
+            let folder = removal_fixture("rollback");
+            if !first_existed {
+                fs::remove_file(folder.join(DLL)).unwrap();
+            }
+            fs::write(folder.join("unrelated.txt"), b"preserve").unwrap();
+            let before = fixture_contents(&folder);
+            let locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(folder.join(PLAN))
+                .unwrap();
+
+            let replacements = BTreeMap::from([
+                (DLL, b"new first".to_vec()),
+                (PLAN, b"new second".to_vec()),
+                (MANIFEST, b"new third".to_vec()),
+            ]);
+            assert!(replace_files(&folder, &replacements).is_err());
+            drop(locked);
+            assert_eq!(fixture_contents(&folder), before);
+            clean_removal_fixture(folder);
+        }
+    }
+
+    #[test]
+    fn matching_hashes_do_not_grant_ownership_to_a_foreign_manifest() {
+        let folder = removal_fixture("foreign-owner");
+        let manifest = folder.join(MANIFEST);
+        let mut record: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        record["owner"] = json!("another application");
+        fs::write(manifest, serde_json::to_vec(&record).unwrap()).unwrap();
+        let before = fixture_contents(&folder);
+
+        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
+        assert_eq!(fixture_contents(&folder), before);
+        clean_removal_fixture(folder);
+    }
+
     #[cfg(windows)]
     #[test]
     fn removal_can_retry_after_a_sharing_violation() {

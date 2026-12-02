@@ -11,9 +11,13 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
+mod artifacts;
+#[cfg(windows)]
+mod native_startup;
 #[cfg(windows)]
 mod native_ui;
 mod qt;
+mod startup_plan;
 
 const REPO: &str = "MiraboxSpace/StreamDock-Device-SDK";
 const REVISION: &str = "87ff56674cb3772dc2a13376d174c33c37964607";
@@ -221,11 +225,21 @@ fn main() -> Result<()> {
         [] => {}
         #[cfg(windows)]
         [flag, options @ ..] if flag == "--native-ui" => return native_ui::build(&root, options),
+        #[cfg(windows)]
+        [flag, options @ ..] if flag == "--native-startup" => return native_startup::build(&root, options),
+        [flag, executable, output] if flag == "--startup-plan" => {
+            return startup_plan::generate(Path::new(executable), &std::path::absolute(output)?);
+        }
+        [flag, folder] if flag == "--verify-bundle" => return artifacts::verify_bundle(Path::new(folder)),
+        [flag, file] if flag == "--sha256" => {
+            println!("{}", artifacts::sha256(Path::new(file))?);
+            return Ok(());
+        }
         [flag] if flag == "--qt" => {
             return qt::prepare(&root.join("work/toolchain/qt-6.5.3"), fetch)
         }
         [flag, folder] if flag == "--qt" => return qt::prepare(Path::new(folder), fetch),
-        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host]]"),
+        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host] | --native-startup [--output path] [--test] | --startup-plan exe output | --verify-bundle folder | --sha256 file]"),
     }
     let manifest = fs::read(root.join("vendor/mirabox-sdk/manifest.json"))?;
     let inventory = Inventory::parse(&manifest)?;

@@ -7,7 +7,7 @@ use std::process::Command;
 
 const MODULES: [&str; 4] = ["Core", "Gui", "Widgets", "Network"];
 
-fn build_environment() -> Result<BTreeMap<OsString, OsString>> {
+pub(crate) fn build_environment() -> Result<BTreeMap<OsString, OsString>> {
     let program_files =
         std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| r"C:\Program Files (x86)".into());
     let installer =
@@ -52,13 +52,21 @@ fn build_environment() -> Result<BTreeMap<OsString, OsString>> {
         "Visual Studio activation failed: {}",
         output.status
     );
-    let (pairs, remainder) = output.stdout.as_chunks::<2>();
+    activated_environment(std::env::vars_os(), &output.stdout)
+}
+
+fn activated_environment(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    output: &[u8],
+) -> Result<BTreeMap<OsString, OsString>> {
+    let (pairs, remainder) = output.as_chunks::<2>();
     ensure!(
         remainder.is_empty(),
         "Invalid Visual Studio environment encoding"
     );
     let wide: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-    let mut environment: BTreeMap<OsString, OsString> = std::env::vars_os()
+    let mut environment: BTreeMap<OsString, OsString> = inherited
+        .into_iter()
         .map(|(key, value)| (key.to_ascii_uppercase(), value))
         .collect();
     let decoded = String::from_utf16(&wide)?;
@@ -92,14 +100,7 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
     let output = absolute(output)?;
     std::fs::create_dir_all(&output)?;
     let environment = build_environment()?;
-    let compiler = std::env::split_paths(
-        environment
-            .get(OsStr::new("PATH"))
-            .context("Missing MSVC PATH")?,
-    )
-    .map(|dir| dir.join("cl.exe"))
-    .find(|file| file.is_file())
-    .context("MSVC compiler not found")?;
+    let compiler = msvc_tool(&environment, OsStr::new("cl.exe"))?;
     let directory = absolute(root.join("host-integrations/streamdeck/windows/native/ui"))?;
     let (source_name, artifact_name) = if test_host {
         ("test_host.cpp", "HellgatoNativeUiTest.exe")
@@ -170,8 +171,54 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
     Ok(())
 }
 
-fn path_arg(prefix: &str, path: &Path) -> OsString {
+pub(crate) fn msvc_tool(
+    environment: &BTreeMap<OsString, OsString>,
+    name: &OsStr,
+) -> Result<PathBuf> {
+    let path = environment
+        .get(OsStr::new("PATH"))
+        .context("Missing MSVC PATH")?;
+    std::env::split_paths(path)
+        .map(|folder| folder.join(name))
+        .find(|file| file.is_file())
+        .with_context(|| format!("MSVC tool {} not found", name.to_string_lossy()))
+}
+
+pub(crate) fn path_arg(prefix: &str, path: &Path) -> OsString {
     let mut value = OsString::from(prefix);
     value.push(path);
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activation_replaces_the_inherited_path_case_insensitively() -> Result<()> {
+        for spelling in ["Path", "PATH", "path"] {
+            let inherited = [
+                ("Path".into(), r"C:\Windows".into()),
+                ("KEEP".into(), "yes".into()),
+            ];
+            let text = format!("{spelling}=C:\\MSVC\\bin;C:\\Windows\r\nLIB=C:\\도구=1\\lib\r\n");
+            let output: Vec<_> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let actual = activated_environment(inherited, &output)?;
+            assert_eq!(actual.len(), 3);
+            assert_eq!(
+                actual[OsStr::new("PATH")],
+                OsStr::new(r"C:\MSVC\bin;C:\Windows")
+            );
+            assert_eq!(actual[OsStr::new("LIB")], OsStr::new(r"C:\도구=1\lib"));
+            assert_eq!(actual[OsStr::new("KEEP")], OsStr::new("yes"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_incomplete_or_invalid_utf16() {
+        for output in [&[0x41][..], &[0x00, 0xd8]] {
+            assert!(activated_environment([], output).is_err());
+        }
+    }
 }
