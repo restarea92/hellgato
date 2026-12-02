@@ -4,13 +4,11 @@ This package runs independently of the Windows GUI, Node bridge and Stream Deck
 installation. Native USB still uses the explicitly prepared Mirabox Python SDK.
 This is retained for public SDK compatibility and legacy tests; the current Windows app uses the [Rust adapter](../mirabox-rust). Passing the fake backend is **not** physical-device support evidence.
 
-The bundled experimental firmware policy currently admits only the exact string
-`V4.N4 Pro E.02.010`, based on the historical product baseline. This is permission
-to run the isolated trial, not candidate hardware verification. Missing, unknown
-or different firmware is rejected before display initialization; no runtime
-override is provided. Discovery may briefly open only the native transport to
-read firmware, then closes it before returning the candidate descriptor. It does
-not initialize the screen or forward inputs. Open checks the firmware again.
+`V4.N4 Pro E.02.010` is the historical firmware baseline. The experimental
+sidecar also accepts unverified versions. Firmware strings must contain at least
+one non-whitespace character, fit within 128 characters and contain no ASCII
+control characters. Discovery briefly opens the transport to read the version.
+Opening the device checks that the version still matches the discovery result.
 
 Source-development entry point (from an installed wheel, no repository imports):
 

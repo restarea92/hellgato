@@ -20,7 +20,7 @@ def descriptor(device_id, firmware='', *, knob_supported=False, logo_supported=F
     features['showLogo'] = {'status': 'emulated' if logo_supported else 'unsupported', 'limitations': [
         'Explicit software PNG overlay only; no boot-logo write']}
     features.update({name: {'status': 'unverified', 'limitations': [limitation]} for name, limitation in (
-        ('display', 'Exact bundled experimental firmware admission only; new IPC path requires N4 hardware parity verification'),
+        ('display', 'Display output through this worker is unverified on N4 Pro hardware'),
         ('touch', 'Existing 112-to-100 calibration; new worker unverified'),
         ('reconnect', 'Explicit close/open and caller-owned state replay required'))})
     return {'id': device_id, 'adapterId': 'mirabox-n4-pro', 'modelId': 'n4-pro', 'firmware': firmware,
