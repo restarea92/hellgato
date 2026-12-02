@@ -6,6 +6,7 @@ import { basename, resolve, posix, win32 } from 'node:path';
 import { coraModulePath } from '../scripts/cora-paths.mjs';
 import { gzipSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
+import { oidcEnvironment, stageVerifiedPackages } from '../scripts/stage-sdk.mjs';
 import { MANIFEST, REPOSITORY, REGISTRY, NPM_VERSION, PACKAGES, UPSTREAM, PACKAGE_LAYOUT, VENDOR_MODULES, digest, archiveName, assertSources, selectedNpm, readTarball, inspectArchive, verifyArtifacts, readRegistryVersion, compareStable, simulatePublication as publishArtifacts, publishArtifacts as blockedPublishArtifacts, confirmPublished, resolveWindowsTool } from '../scripts/npm-release.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -499,4 +500,76 @@ test('completed beta retries refuse stable values on the beta alias', async () =
   let writes = 0;
   await assert.rejects(publishArtifacts(options, { environment, lookup: async name => ({ ...published(manifest.packages.find(p => p.name === name)), registryBeta: '1.0.0' }), run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /Confirmed beta/);
   assert.equal(writes, 0);
+});
+
+const STAGE_ID = '123e4567-e89b-42d3-a456-426614174000';
+const stageOutput = (pkg, extra = {}) => JSON.stringify({ [pkg.name]: {
+  name: pkg.name, version: pkg.version, integrity: pkg.integrity, stageId: STAGE_ID, ...extra,
+} });
+
+test('staging reports exact package receipts without waiting for public versions', async () => {
+  const { manifest } = fixture();
+  const receipts = [];
+  const submitted = [];
+  await stageVerifiedPackages(manifest.packages, {
+    lookup: async () => predecessor(),
+    stage: async pkg => { submitted.push(pkg.name); return stageOutput(pkg); },
+    report: receipt => receipts.push(receipt),
+  });
+  assert.deepEqual(submitted, ['@hellgato/core', 'hellgato']);
+  assert.deepEqual(receipts, manifest.packages.map(({ name, version, integrity }) =>
+    ({ name, version, status: 'staged', stageId: STAGE_ID, integrity })));
+});
+
+test('staging verifies both registry baselines before submitting either archive', async () => {
+  const { manifest } = fixture();
+  let writes = 0;
+  await assert.rejects(stageVerifiedPackages(manifest.packages, {
+    lookup: async name => name === 'hellgato' ? { missing: true, registryLatest: '1.0.0' } : predecessor(),
+    stage: async pkg => { writes++; return stageOutput(pkg); },
+    report: () => {},
+  }), /move hellgato latest backwards/);
+  assert.equal(writes, 0);
+});
+
+test('staging skips an already approved archive and reports an unconfirmed submission', async () => {
+  const { manifest } = fixture();
+  const receipts = [];
+  const submitted = [];
+  await assert.rejects(stageVerifiedPackages(manifest.packages, {
+    lookup: async name => name === '@hellgato/core' ? recorded(manifest.packages[0]) : predecessor(),
+    stage: async pkg => { submitted.push(pkg.name); return stageOutput(pkg, { integrity: 'unexpected' }); },
+    report: receipt => receipts.push(receipt),
+  }), /Check npm Staged Packages/);
+  assert.deepEqual(submitted, ['hellgato']);
+  assert.deepEqual(receipts.map(({ name, status }) => [name, status]), [['@hellgato/core', 'published']]);
+});
+
+test('a duplicate stage leaves a failing result and preserves the other receipt', async () => {
+  const { manifest } = fixture();
+  const receipts = [];
+  const submitted = [];
+  await assert.rejects(stageVerifiedPackages(manifest.packages, {
+    lookup: async () => predecessor(),
+    stage: async pkg => {
+      submitted.push(pkg.name);
+      if (pkg.name === '@hellgato/core') throw new Error('Stage already exists');
+      return stageOutput(pkg);
+    },
+    report: receipt => receipts.push(receipt),
+  }), /Check npm Staged Packages/);
+  assert.deepEqual(submitted, ['@hellgato/core', 'hellgato']);
+  assert.deepEqual(receipts.map(({ name, stageId }) => [name, stageId]), [['hellgato', STAGE_ID]]);
+});
+
+test('staging requires the original GitHub main branch and runner OIDC', () => {
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: REPOSITORY, GITHUB_REF: 'refs/heads/main',
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.invalid', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'fixture',
+    npm_config_registry: 'https://example.invalid', NODE_OPTIONS: '--require simulated' };
+  assert.equal(oidcEnvironment(env).ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'fixture');
+  assert.equal(oidcEnvironment(env).npm_config_registry, undefined);
+  assert.equal(oidcEnvironment(env).NODE_OPTIONS, undefined);
+  assert.throws(() => oidcEnvironment({ ...env, GITHUB_REF: 'refs/heads/agent/review' }), /original repository on main/);
+  assert.throws(() => oidcEnvironment({ ...env, NPM_ID_TOKEN: 'override' }), /GitHub-issued/);
+  assert.throws(() => oidcEnvironment({ ...env, ACTIONS_ID_TOKEN_REQUEST_TOKEN: undefined }), /requires GitHub OIDC/);
 });

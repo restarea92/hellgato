@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const REPOSITORY = 'restarea92/hellgato';
 const PREFIX = 'This PR was opened by the [Changesets release](https://github.com/changesets/action) GitHub action.';
-const INTRO = 'This PR prepares package and Windows app versions and changelogs for review. Merging a Windows version bump starts the stable GitHub installer release. Merging an SDK version bump starts public npm publishing for @hellgato/core and hellgato.';
+const INTRO = 'This PR prepares package and Windows app versions and changelogs for review. Merging a Windows version bump starts the stable GitHub installer release. Merging an SDK version bump stages @hellgato/core and hellgato for approval on npm.';
 const MARKER = '<!-- hellgato-version-build -->';
 const require = (value, message) => { if (!value) throw new Error(message); };
 
