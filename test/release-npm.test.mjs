@@ -524,11 +524,16 @@ test('staging reports exact package receipts without waiting for public versions
 test('staging verifies both registry baselines before submitting either archive', async () => {
   const { manifest } = fixture();
   let writes = 0;
-  await assert.rejects(stageVerifiedPackages(manifest.packages, {
-    lookup: async name => name === 'hellgato' ? { missing: true, registryLatest: '1.0.0' } : predecessor(),
-    stage: async pkg => { writes++; return stageOutput(pkg); },
-    report: () => {},
-  }), /move hellgato latest backwards/);
+  for (const [record, message] of [
+    [{ missing: true, registryLatest: '1.0.0' }, /move hellgato latest backwards/],
+    [null, /Existing npm package required for staging: hellgato/],
+  ]) {
+    await assert.rejects(stageVerifiedPackages(manifest.packages, {
+      lookup: async name => name === 'hellgato' ? record : predecessor(),
+      stage: async pkg => { writes++; return stageOutput(pkg); },
+      report: () => {},
+    }), message);
+  }
   assert.equal(writes, 0);
 });
 

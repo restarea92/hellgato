@@ -12,7 +12,8 @@ const STAGING_NPM_VERSION = '11.21.3';
 const STAGE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function registryState(pkg, record) {
-  if (!record || record.missing) {
+  invariant(record, `Existing npm package required for staging: ${pkg.name}`);
+  if (record.missing) {
     assertLatestCanAdvance(record, pkg);
     return 'missing';
   }
