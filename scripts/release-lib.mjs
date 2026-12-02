@@ -17,7 +17,6 @@ export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 export async function put(root, path, content) { await mkdir(dirname(resolve(root, path)), { recursive: true }); await writeFile(resolve(root, path), content); }
 export function safePath(path) { return typeof path === 'string' && /^[A-Za-z0-9@_.\/-]+$/.test(path) && !path.startsWith('/') && !path.split('/').some(p => !p || p === '.' || p === '..'); }
 export function gitFile(root, ref, path) { invariant(SHA.test(ref) && safePath(path), 'Unsafe Git object path'); try { return git(root, 'show', `${ref}:${path}`); } catch (error) { if (error.stderr?.toString().includes('does not exist') || error.stderr?.toString().includes('exists on disk')) return null; throw error; } }
-export function globMatch(path, pattern) { const regex = pattern.split('**').map(part => part.split('*').map(v => v.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*'); return new RegExp(`^${regex}$`).test(path); }
 export function pnpm(root, args, { capture = false } = {}) {
   const command = process.env.HELLGATO_PNPM || (process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm');
   return execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: capture ? 'pipe' : ['ignore', 'inherit', 'inherit'], shell: process.platform === 'win32', env: { ...process.env, CI: 'true' }, maxBuffer: 64 * 1024 * 1024 });

@@ -4,10 +4,9 @@ import { mkdtemp, rm, cp, mkdir, writeFile, readFile, symlink } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { ROOT, git, json, put, readJson, parseChangeset, pendingChangesets, parseWorkspacePackages } from '../scripts/release-lib.mjs';
+import { ROOT, git, json, put, readJson, configuration, parseChangeset, pendingChangesets, parseWorkspacePackages } from '../scripts/release-lib.mjs';
 import { generateReleasePlan, validateReleasePlan } from '../scripts/release-version.mjs';
 import { syncReleaseMetadata } from '../scripts/sync-release-metadata.mjs';
-import { checkReleaseImpact } from '../scripts/check-release-impact.mjs';
 
 async function fixture(t, { sourceRoot = ROOT } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-release-test-'));
@@ -27,7 +26,7 @@ async function fixture(t, { sourceRoot = ROOT } = {}) {
   await syncReleaseMetadata({ root });
   await put(root, '.gitignore', 'node_modules\n');
   await put(root, 'app/cora/bridge.mjs', 'export const value = 1;\n');
-  await put(root, 'app/hellgato.py', '# fixture\n');
+  await put(root, 'apps/stream-dog/rust/src/main.rs', '// fixture\n');
   await put(root, 'scripts/prepare-cora.mjs', '// upstream fixture\n');
   await symlink(resolve(ROOT, 'node_modules'), resolve(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   git(root, 'init', '--quiet', '--initial-branch=main');
@@ -88,49 +87,14 @@ test('no pending changesets creates no release intent', async t => {
   await assert.rejects(readFile(resolve(root, '.release/plan.json')), /ENOENT/);
 });
 
-test('impact shared source and upstream require Windows and npm', async t => {
-  for (const path of ['app/cora/bridge.mjs', 'scripts/prepare-cora.mjs', 'scripts/cora-paths.mjs', 'packages/core/src/contracts/index.mjs', 'packages/core/schemas/contracts.schema.json', 'packages/hellgato/src/session/index.mjs', 'packages/hellgato/src/adapters/mirabox-n4-pro/index.mjs', 'schemas/adapter.json', 'vendor/deckbridge/manifest.json']) {
-    const root = await fixture(t);
-    const base = git(root, 'rev-parse', 'HEAD').trim();
-    await put(root, path, '// changed shared implementation\n');
-    await change(root, 'missing-npm', ['@hellgato/windows-release']);
-    await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Missing changeset targets:.*npm/);
-    await change(root, 'include-npm', ['hellgato']);
-    assert.deepEqual((await checkReleaseImpact({ root, base, workingTree: true })).required, ['npm', 'windows']);
-  }
-});
-
-test('impact catches manual versions, unknown files, and new workspace', async t => {
+test('version configuration rejects unclassified packages', async t => {
   const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
-  await put(root, 'unknown-source.js', 'export {};\n');
-  await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Unclassified paths/);
-  await rm(resolve(root, 'unknown-source.js'));
   await put(root, 'packages/unclassified/package.json', json({ name: 'unclassified', version: '0.1.0' }));
-  await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Unclassified workspace/);
-  await rm(resolve(root, 'packages/unclassified'), { recursive: true });
-  const path = resolve(root, 'packages/windows-release/package.json');
-  const manifest = await readJson(path); manifest.version = '0.1.3'; await writeFile(path, json(manifest));
-  await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Manual package version/);
+  await assert.rejects(configuration(root), /Unclassified workspace/);
 });
 
-test('documentation empty changeset is explicit and does not bump', async t => {
-  const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
-  await put(root, 'docs/guide.md', 'Clarify installation instructions.\n');
-  await put(root, '.changeset/documentation-only.md', '---\n---\n\nClarify documentation without changing distributed behavior.\n');
-  assert.deepEqual((await checkReleaseImpact({ root, base, workingTree: true })).required, []);
+test('documentation-only changesets have no release targets', () => {
   assert.deepEqual(parseChangeset('---\n---\n\nExplain a documentation-only update.\n', 'empty').releases, []);
-});
-
-test('policy changes need scoped reasons and cannot bypass unknown paths', async t => {
-  const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
-  await put(root, 'scripts/release.mjs', '// reviewed release tooling\n');
-  await change(root, 'ordinary-change', ['@hellgato/windows-release']);
-  await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /scoped reviewable/);
-  await put(root, '.release/no-release/policy.json', json({ schemaVersion: 1, baseSha: base, reason: 'Release-policy refactor only; inspect permissions and artifact binding during review.', paths: ['scripts/release.mjs'] }));
-  await checkReleaseImpact({ root, base, workingTree: true });
 });
 
 test('full replay rejects changed generated notes even with recomputed hashes', async t => {
@@ -152,9 +116,9 @@ test('release plan rejects source edits and altered consumed contents', async t 
   await change(root, 'windows-patch', ['@hellgato/windows-release']);
   const baseSha = await commit(root);
   const plan = await generateReleasePlan({ root, baseSha });
-  await put(root, 'app/hellgato.py', '# unreviewed source change\n');
+  await put(root, 'apps/stream-dog/rust/src/main.rs', '// unreviewed source change\n');
   await assert.rejects(validateReleasePlan({ root, baseSha, structuralOnly: true }), /Unexpected source change/);
-  git(root, 'checkout', '--', 'app/hellgato.py');
+  git(root, 'checkout', '--', 'apps/stream-dog/rust/src/main.rs');
   plan.changesets[0].summary = 'Altered consumed summary without matching the original source.';
   await put(root, '.release/plan.json', json(plan));
   await assert.rejects(validateReleasePlan({ root, baseSha, structuralOnly: true }), /Consumed changeset contents/);
@@ -162,9 +126,8 @@ test('release plan rejects source edits and altered consumed contents', async t 
 
 test('workspace additions outside packages are not silently ignored', async t => {
   const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
   await put(root, 'pnpm-workspace.yaml', (await readFile(resolve(root, 'pnpm-workspace.yaml'), 'utf8')).replace('  - packages/core', '  - tools/new\n  - packages/core'));
-  await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Workspace membership differs/);
+  await assert.rejects(configuration(root), /Workspace membership differs/);
 });
 
 test('npm bootstrap records the verified public prerelease baseline without a source bump', async t => {
@@ -222,11 +185,10 @@ test('workspace parser accepts exact quoted members and comments without ignorin
 
 test('workspace additions with comments, quotes, or inline YAML fail closed', async t => {
   const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
   const baseline = await readFile(resolve(root, 'pnpm-workspace.yaml'), 'utf8');
   for (const extra of ['  - docs/unclassified # new public workspace', '  - "docs/unclassified" # new public workspace', "  - 'docs/unclassified' # new public workspace"]) {
     await put(root, 'pnpm-workspace.yaml', baseline.replace('packages:\n', `packages:\n${extra}\n`));
-    await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Workspace membership differs/);
+    await assert.rejects(configuration(root), /Workspace membership differs/);
   }
   for (const unsupported of [
     'packages: [packages/core, packages/hellgato, packages/windows-release, docs/unclassified]\nallowBuilds: {}\n',
@@ -237,34 +199,10 @@ test('workspace additions with comments, quotes, or inline YAML fail closed', as
     baseline + '\n---\npackages: [docs/unclassified]\n',
   ]) {
     await put(root, 'pnpm-workspace.yaml', unsupported);
-    await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Unsupported workspace YAML/);
+    await assert.rejects(configuration(root), /Unsupported workspace YAML/);
   }
 });
 
-
-test('stage-A worker, product, host, SDK inventory and staging changes affect Windows only', async t => {
-  const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
-  await change(root, 'windows-stage-a', ['@hellgato/windows-release']);
-  for (const path of ['adapters/mirabox-python/src/hellgato_mirabox/worker.py', 'apps/stream-dog/node/session.mjs', 'host-integrations/streamdeck/windows/python/prepare.py', 'vendor/mirabox-sdk/manifest.json', 'scripts/stage-windows-sdk.mjs', 'pyproject.toml', 'uv.lock']) {
-    await put(root, path, '# product runtime fixture\n');
-    assert.deepEqual((await checkReleaseImpact({ root, base, workingTree: true })).required, ['windows']);
-    await rm(resolve(root, path));
-  }
-});
-
-test('new architecture tests are classified but unknown runtime and script paths still fail', async t => {
-  const root = await fixture(t);
-  const base = git(root, 'rev-parse', 'HEAD').trim();
-  await put(root, '.changeset/contracts-tests.md', '---\n---\n\nAdd adapter contract fixtures without changing runtime behavior.\n');
-  await put(root, 'tests/contracts/fixture.json', '{}\n');
-  assert.deepEqual((await checkReleaseImpact({ root, base, workingTree: true })).required, []);
-  for (const path of ['adapters/unreviewed/driver.py', 'scripts/unreviewed-build.mjs', 'packages/unreviewed/src/index.mjs']) {
-    await put(root, path, '# unknown path\n');
-    await assert.rejects(checkReleaseImpact({ root, base, workingTree: true }), /Unclassified paths/);
-    await rm(resolve(root, path));
-  }
-});
 
 test('beta metadata cannot enter the stable release pipeline', async t => {
   const root = await fixture(t);
@@ -366,7 +304,7 @@ test('candidate generation and replay reject wrong branch, fake channels, tamper
   await put(root, '.release/candidate-plan.json', json(plan));
   await assert.rejects(validateCandidatePlan({ root }), /Noncanonical channel policy/);
   await put(root, '.release/candidate-plan.json', content);
-  await put(root, 'app/hellgato.py', '# unrelated source mutation\n');
+  await put(root, 'apps/stream-dog/rust/src/main.rs', '// unrelated source mutation\n');
   await assert.rejects(validateCandidatePlan({ root }), /Unexpected source change/);
 });
 
