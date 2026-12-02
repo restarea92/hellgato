@@ -753,8 +753,7 @@ mod windows_backend {
                         "read-writable-status",
                     )?;
                     disposition = super::classify_read(result, Some(writable != 0));
-                    // The vendor Python polling loop tolerates nonzero reads. Keep this
-                    // generic READ_FAILED observable and tolerate it only while writable.
+                    // The vendor polling loop tolerates nonzero reads.
                     if disposition == super::ReadDisposition::Empty && !self.read_compat_reported {
                         eprintln!("{{\"event\":\"native-diagnostic\",\"code\":\"NONBLOCKING_READ_FAILED_WRITABLE\",\"nativeCode\":\"0x04000202\"}}");
                         self.read_compat_reported = true;

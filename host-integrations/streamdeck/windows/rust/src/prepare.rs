@@ -354,7 +354,10 @@ mod tests {
         let folder = removal_fixture("replacement");
         fs::write(folder.join(DLL), b"replacement").unwrap();
 
-        assert_eq!(remove(&folder.join("StreamDeck.exe")).unwrap()["removed"], true);
+        assert_eq!(
+            remove(&folder.join("StreamDeck.exe")).unwrap()["removed"],
+            true
+        );
         assert_eq!(fs::read(folder.join(DLL)).unwrap(), b"replacement");
         assert!(!folder.join(PLAN).exists());
         assert!(!folder.join(MANIFEST).exists());

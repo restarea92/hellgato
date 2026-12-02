@@ -27,6 +27,8 @@ An existing tag, draft, or asset that conflicts with the selected build needs
 maintainer review. Keep the original artifact for a partial draft. A rebuild can
 produce different bytes even at the same commit.
 
-**Windows Rust build** can also be run by itself to produce an installer
-artifact. The runner extracts the reviewed Stream Deck MSI to generate the
-reference layout. The Windows input tool builds the startup proxy, generates its plan, and verifies the staged bundle. The build uses Rust, Node, MSVC and Inno Setup. The installer ships the Node and Rust runtime.
+Run **Windows Rust build** directly to produce an Actions artifact containing
+the installer, checksum and build manifest. The workflow extracts the verified
+Stream Deck MSI to prepare the reference layout. See the [Windows build
+guide](../apps/stream-dog/rust/README.md#build-and-run) for tool versions and
+local packaging commands.

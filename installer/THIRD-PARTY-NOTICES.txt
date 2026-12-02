@@ -15,7 +15,14 @@ Node.js 24.19.0 and bundled third-party components
 License: licenses/NODE-LICENSE.txt
 
 sharp and its Windows x64 binary
-Licenses: runtime/node_modules/sharp/LICENSE and runtime/node_modules/@img/sharp-win32-x64/LICENSE
+  runtime/node_modules/sharp/LICENSE
+  runtime/node_modules/@img/sharp-win32-x64/LICENSE
+Bundled library notices, including libvips
+  runtime/node_modules/@img/sharp-win32-x64/README.md
+Other installed sharp dependencies
+  runtime/node_modules/@img/colour/LICENSE.md
+  runtime/node_modules/detect-libc/LICENSE
+  runtime/node_modules/semver/LICENSE
 
 Wanted Sans, copyright 2024 The Wanted Sans Project Authors
 License: WantedSans-OFL.txt (SIL Open Font License 1.1)
