@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app/n4'))
-import startup_install as setup
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host-integrations/streamdeck/windows/python'))
+from hellgato_host import startup_install as setup
 
 
 class StartupInstallTest(unittest.TestCase):

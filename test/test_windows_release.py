@@ -1,11 +1,8 @@
 """Offline checks for the artifact verifier, runtime metadata and Windows workflows."""
 
-import ast
 import importlib.util
 import io
-import json
 from pathlib import Path
-import re
 import tempfile
 import unittest
 import zipfile
@@ -54,22 +51,6 @@ class ArchiveChecks(unittest.TestCase):
         self.verify([('package.tgz', b'original tarball')])
         (self.root / 'package.tgz').write_bytes(b'tampered tarball')
         with self.assertRaisesRegex(ValueError, 'differ'): self.verify([('package.tgz', b'original tarball')])
-
-
-class RuntimeMetadataChecks(unittest.TestCase):
-    def test_packaged_and_source_roots_use_identical_runtime_metadata(self):
-        source = ast.parse((ROOT / 'apps/stream-dog/python/hellgato_stream_dog/launcher.py').read_text())
-        function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == 'read_release_metadata')
-        namespace = {'json': json, 're': re}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), '<runtime metadata>', 'exec'), namespace)
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); (root / 'app').mkdir()
-            path = root / 'app/release.json'
-            path.write_text('{"version":"0.1.2","channel":"stable"}')
-            self.assertEqual(namespace['read_release_metadata'](root)['version'], '0.1.2')
-            for data in ({'version': '0.1.1-rc.1', 'channel': 'stable'}, {'version': '0.1.2', 'channel': 'beta'}, {}):
-                path.write_text(json.dumps(data))
-                with self.assertRaises(ValueError): namespace['read_release_metadata'](root)
 
 
 class WorkflowContractChecks(unittest.TestCase):

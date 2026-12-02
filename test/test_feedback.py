@@ -4,9 +4,9 @@ import sys
 import unittest
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app/n4'))
-from compatibility import IncompatibleError
-from feedback import ACTIVE_MS, PROLOGUE, NOTIFY_PROLOGUE, WAIT_BRANCH, build_feedback, resolve_feedback
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host-integrations/streamdeck/windows/python'))
+from hellgato_host.compatibility import IncompatibleError
+from hellgato_host.feedback import ACTIVE_MS, PROLOGUE, NOTIFY_PROLOGUE, WAIT_BRANCH, build_feedback, resolve_feedback
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_CODE
 from unicorn.x86_const import (UC_X86_REG_RAX, UC_X86_REG_RBX, UC_X86_REG_RCX,

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app/n4'))
-from compatibility import (Executable, IncompatibleError, ORIGINAL, ORIGINAL_GRID,
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host-integrations/streamdeck/windows/python'))
+from hellgato_host.compatibility import (Executable, IncompatibleError, ORIGINAL, ORIGINAL_GRID,
                            TARGET_GRID, resolve, validate_controllers)
 
 
@@ -95,7 +95,7 @@ def controllers(final=False):
 
 class CompatibilityTest(unittest.TestCase):
     def resolve_fixture(self, exe):
-        with patch('compatibility.Executable', return_value=exe):
+        with patch('hellgato_host.compatibility.Executable', return_value=exe):
             return resolve(exe.image)
 
     def test_relocated_layout_and_new_digest_are_accepted(self):
