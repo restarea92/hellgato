@@ -14,8 +14,13 @@ digests to match the verified build.
 
 If publication fails after the build, rerun the failed jobs to reuse the same
 artifact. To start a manual run, dispatch **Windows release** on `main` with the
-full merged version commit SHA and matching version. Choose **draft** to inspect
-the installer before publishing or **publish** to retry stable publication.
+full merged version commit SHA and matching version. Choose **draft** to build
+and inspect the installer. To publish the reviewed draft, dispatch again with
+the same SHA and version, choose **publish**, and enter the numeric **original
+artifact ID** from the installer artifact link on the draft-producing Windows
+release run. GitHub keeps that artifact for 14 days. Promotion verifies its
+bytes against the completed draft and skips the build. Leaving the artifact ID
+empty starts a fresh build.
 
 An existing tag, draft, or asset that conflicts with the selected build needs
 maintainer review. Keep the original artifact for a partial draft. A rebuild can

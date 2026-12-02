@@ -244,11 +244,28 @@ async function currentMain(api, selected) {
   check(pkg.encoding === 'base64' && typeof pkg.content === 'string', 'Missing current main version');
   check(JSON.parse(Buffer.from(pkg.content, 'base64')).version === selected.version, 'Stale source: current main has a different Windows version');
 }
-async function verifyRemoteBuild(api, context, build) {
-  const artifact = await api.request('GET', `actions/artifacts/${id(build.artifactId, 'artifact ID')}`);
-  check(artifact.id === Number(build.artifactId) && artifact.name === build.artifactName && artifact.expired === false && artifact.digest === `sha256:${build.artifactDigest}` && artifact.workflow_run?.id === Number(build.runId) && artifact.workflow_run?.head_sha === context.workflowSha && artifact.workflow_run?.head_branch === 'main', 'Original Actions artifact identity/digest mismatch');
-  const run = await api.request('GET', `actions/runs/${id(build.runId, 'run ID')}`);
-  check(run.id === Number(build.runId) && run.head_sha === context.workflowSha && run.head_branch === 'main' && run.event === context.eventName && run.path === '.github/workflows/windows-release.yml' && run.repository?.full_name === REPOSITORY, 'Unexpected artifact workflow provenance');
+async function remoteBuild(root, api, context, artifactId) {
+  const artifact = await api.request('GET', `actions/artifacts/${id(artifactId, 'artifact ID')}`);
+  const origin = artifact.workflow_run;
+  check(artifact.id === Number(artifactId) && artifact.expired === false && /^sha256:[0-9a-f]{64}$/.test(artifact.digest) &&
+    SHA.test(origin?.head_sha ?? '') && origin.head_branch === 'main', 'Original Actions artifact identity/digest mismatch');
+  const run = await api.request('GET', `actions/runs/${id(origin.id, 'run ID')}`);
+  check(run.id === origin.id && run.head_sha === origin.head_sha && run.head_branch === 'main' &&
+    run.path === '.github/workflows/windows-release.yml' && run.repository?.full_name === REPOSITORY, 'Unexpected artifact workflow provenance');
+  if (context.event.inputs?.original_artifact_id) {
+    check(context.eventName === 'workflow_dispatch' && context.event.inputs.publication === 'publish' &&
+      id(context.event.inputs.original_artifact_id, 'original artifact ID') === artifact.id, 'Select the original artifact explicitly for manual promotion');
+    check(run.status === 'completed' && ['workflow_dispatch', 'push'].includes(run.event) &&
+      (run.event !== 'push' || run.head_sha === context.sourceSha) &&
+      ancestor(root, context.sourceSha, run.head_sha) && ancestor(root, run.head_sha, context.workflowSha), 'Original artifact run must be a completed Windows release on the selected main history');
+  } else {
+    check(run.head_sha === context.workflowSha && run.event === context.eventName, 'Unexpected artifact workflow provenance');
+  }
+  const attempt = /^windows-installer-([1-9]\d*)-([1-9]\d*)$/.exec(artifact.name);
+  check(attempt && id(attempt[1], 'artifact run ID') === run.id, 'Invalid original artifact name');
+  const runAttempt = id(attempt[2], 'artifact run attempt');
+  if (context.event.inputs?.original_artifact_id) check(runAttempt <= id(run.run_attempt, 'original run attempt'), 'Original artifact attempt exceeds its workflow run');
+  return { runId: run.id, runAttempt, artifactId: artifact.id, artifactName: artifact.name, artifactDigest: artifact.digest.slice(7) };
 }
 function identity(selected, files) {
   return { schemaVersion: 1, sourceSha: selected.sourceSha, version: selected.version, files: files.map(({ name, size, sha256 }) => ({ name, size, sha256 })) };
@@ -293,7 +310,11 @@ export async function prepareDraft({ root = ROOT, context, build, api, publish =
   if (!selected.shouldRelease) return { status: 'no-version-increase' };
   const files = await readBuild({ root, selected, build });
   await currentMain(api, selected);
-  await verifyRemoteBuild(api, context, build);
+  const original = context.event.inputs?.original_artifact_id;
+  check(!original || publish, 'Original artifact reuse requires promotion');
+  const remote = await remoteBuild(root, api, context, build.artifactId);
+  check(remote.runId === Number(build.runId) && remote.artifactName === build.artifactName &&
+    remote.artifactDigest === build.artifactDigest, 'Original Actions artifact identity/digest mismatch');
   const releases = await pages(api, 'releases');
   for (const release of releases) {
     check(typeof release.draft === 'boolean' && typeof release.prerelease === 'boolean' && typeof release.tag_name === 'string', 'Unknown release state');
@@ -305,12 +326,13 @@ export async function prepareDraft({ root = ROOT, context, build, api, publish =
   const existingTag = await tagCommit(api, tag);
   check(existingTag === null || existingTag === selected.sourceSha, 'Existing tag points to a different commit; never moving it');
   let release = matching[0];
+  const binding = identity(selected, files);
+  if (original) check(release && release.body === releaseBody(selected, binding), 'Original artifact must match the reviewed release');
   if (release?.draft === false) {
     check(existingTag === selected.sourceSha && release.prerelease === false, 'Published release conflicts with selected stable source');
     if (publish) await verifyPublished(api, release, selected, files.map(file => file.name));
     return { status: 'already-public', releaseId: release.id };
   }
-  const binding = identity(selected, files);
   if (release) assertDraft(release, selected, binding);
   else {
     await currentMain(api, selected);
@@ -321,6 +343,7 @@ export async function prepareDraft({ root = ROOT, context, build, api, publish =
   const releaseId = id(release.id, 'release ID');
   let existing = await assetsFor(api, releaseId, files);
   const complete = existing.size === files.length;
+  if (original) check(complete, 'Complete the original draft before promoting its artifact');
   for (const file of files) {
     if (existing.has(file.name)) continue;
     await currentMain(api, selected);
@@ -356,8 +379,16 @@ async function cli() {
   } else if (['prepare', 'publish'].includes(process.argv[2])) {
     const publish = process.argv[2] === 'publish';
     check(!publish || context.eventName === 'push' || context.event.inputs?.publication === 'publish', 'Manual publication requires the publish choice');
-    const build = { sourceSha: env.BUILD_SOURCE_SHA, version: env.BUILD_VERSION, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, artifactId: env.BUILD_ARTIFACT_ID, artifactName: env.BUILD_ARTIFACT_NAME, artifactDigest: env.BUILD_ARTIFACT_DIGEST };
+    const reuse = context.event.inputs?.original_artifact_id;
+    const build = { sourceSha: env.BUILD_SOURCE_SHA, version: env.BUILD_VERSION,
+      runId: reuse ? env.BUILD_RUN_ID : env.GITHUB_RUN_ID, runAttempt: reuse ? env.BUILD_RUN_ATTEMPT : env.GITHUB_RUN_ATTEMPT,
+      artifactId: env.BUILD_ARTIFACT_ID, artifactName: env.BUILD_ARTIFACT_NAME, artifactDigest: env.BUILD_ARTIFACT_DIGEST };
     console.log(JSON.stringify(await prepareDraft({ context, build, publish, api: createGitHubApi({ token: env.GH_TOKEN, allowPublish: publish }) })));
-  } else throw new Error('Expected preflight, prepare, or publish');
+  } else if (process.argv[2] === 'original-artifact') {
+    const original = context.event.inputs?.original_artifact_id;
+    check(original && preflight({ context }).shouldRelease, 'Manual promotion requires a version commit and original artifact ID');
+    const build = await remoteBuild(ROOT, createGitHubApi({ token: env.ARTIFACT_READ_TOKEN }), context, original);
+    await appendFile(env.GITHUB_OUTPUT, `run-id=${build.runId}\nrun-attempt=${build.runAttempt}\nartifact-id=${build.artifactId}\nartifact-name=${build.artifactName}\nartifact-digest=${build.artifactDigest}\n`);
+  } else throw new Error('Expected preflight, original-artifact, prepare, or publish');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) cli().catch(error => { console.error(`Windows release failed: ${error.message}`); process.exitCode = 1; });
