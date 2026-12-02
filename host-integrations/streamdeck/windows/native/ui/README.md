@@ -15,7 +15,7 @@ On that exact Stream Deck executable, the authenticated `fastInputIntervalMs` se
 Build with Visual Studio C++ Build Tools and the pinned Qt development kit:
 
 ```powershell
-python host-integrations/streamdeck/windows/native/ui/prepare.py
+cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
 python host-integrations/streamdeck/windows/native/ui/build.py
 python host-integrations/streamdeck/windows/native/ui/build.py --test-host
 ```

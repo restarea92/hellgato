@@ -1,29 +1,19 @@
 # Pinned Mirabox SDK build inputs
 
-`manifest.json` is the reviewed Windows runtime inventory of
-MiraboxSpace/StreamDock-Device-SDK at commit
-`87ff56674cb3772dc2a13376d174c33c37964607`.
+`manifest.json` records the reviewed files from MiraboxSpace/StreamDock-Device-SDK
+at commit `87ff56674cb3772dc2a13376d174c33c37964607`. Each entry contains the
+case-sensitive path, byte count and Git blob SHA-1.
 
-The inventory was obtained from the complete, non-truncated Git tree at that
-exact commit. It includes the same root license and Python/DLL files selected by
-the previous build. Each entry binds its case-sensitive path, byte size and Git
-blob SHA-1 (`SHA1("blob " + decimal byte length + NUL + file bytes)`). These are
-Git object digests, not SHA-1 hashes of the file alone.
+Run `cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml` from
+the repository root. The Windows build downloads the license and nine DLLs.
+Add `-- --full-sdk` to include the 28 Python sources for the experimental
+Mirabox sidecar.
 
-`python scripts/prepare-windows.py` downloads only missing files from the pinned
-raw URLs, verifies all bytes before use, and refuses modified or unexpected
-cached files. A fully populated SDK cache makes zero SDK HTTP requests. Runtime
-provenance also records the SHA-256 of this inventory. There is no unauthenticated
-Git tree API request at build time and no token requirement. Builds still fetch
-the pinned Node executable and verify its official SHA-256 checksum separately.
+Both modes check cached files against the inventory and download missing inputs
+from immutable URLs. A complete cache for the selected mode needs no SDK network
+requests. The tool records the selected file count and inventory SHA-256 in
+`work/build-runtime/provenance.json` and checks Node against its official checksum.
 
-To update: review an immutable upstream revision, obtain its complete tree,
-review the selected source/DLL inventory and upstream licensing, update the
-revision and file digests together, then run cache-miss, cache-hit and corruption
-regression tests plus the Windows product build. Never regenerate this inventory
-from a moving branch during CI or accept a digest returned by the download being
-verified. Inventory changes require a Windows changeset. SDK unit tests and
-installer migration tests do not need this download.
-
-Inclusion does not assert that every upstream device model is supported by
-Hellgato. Hardware and redistribution validation remain separate release gates.
+When updating the SDK, review the upstream revision, file inventory and license
+together. Verify a cold cache, a warm cache and rejection of modified files.
+Include a Windows changeset for a shipped SDK update.

@@ -67,9 +67,9 @@ jobs:
           if($LASTEXITCODE){throw 'Pinned npm installation failed'}
           (Join-Path $pwd 'work/tooling/node_modules/.bin') >> $env:GITHUB_PATH
           python -m pip install pefile==2024.8.26
-          python scripts/prepare-windows.py
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
           if($LASTEXITCODE){throw 'Reviewed inputs failed'}
-          python host-integrations/streamdeck/windows/native/ui/prepare.py
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
           if($LASTEXITCODE){throw 'Qt build inputs failed'}
           $setup=Join-Path $env:RUNNER_TEMP 'innosetup.exe'
           Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup

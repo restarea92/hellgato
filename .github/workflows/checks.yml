@@ -66,7 +66,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Pinned uv installation failed' }
           uv sync --locked --no-install-workspace --python python
           if ($LASTEXITCODE) { throw 'Locked Python environment failed' }
-          & ./.venv/Scripts/python.exe scripts/prepare-windows.py
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
           if ($LASTEXITCODE) { throw 'Runtime preparation failed' }
           pnpm run prepare:cora
           if ($LASTEXITCODE) { throw 'CORA preparation failed' }
@@ -80,6 +80,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Python type checks failed' }
       - name: Test
         run: |
+          cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Windows input checks failed' }
           & ./.venv/Scripts/python.exe -m unittest discover -s test -p 'test_*.py'
           if ($LASTEXITCODE) { throw 'Python checks failed' }
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1
