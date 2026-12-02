@@ -1,5 +1,12 @@
 # @hellgato/windows-release
 
+## 0.4.3
+
+### Patch Changes
+
+- b925ee0: Keep device commands and virtual controls bound to the selected adapter when device IDs match.
+- 97cc722: Open the selected device's virtual controller at its saved size, including when multiple devices share an adapter.
+
 ## 0.4.2
 
 ### Patch Changes
