@@ -7,6 +7,7 @@
 | Build/check the reusable SDK | `build-npm.mjs`, `build-typescript.mjs`, `verify-npm.mjs`, `stage-windows-sdk.mjs` |
 | Prepare versions and generated metadata | `version-packages.mjs`, `sync-release-metadata.mjs`; [versioning guide](../.changeset/README.md) |
 | Prepare the pinned Node runtime and Mirabox SDK | `cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml` |
+| Rebuild app icons | `cargo run --release --locked --manifest-path tools/maintenance/Cargo.toml --bin build-icons` |
 | Build the website | `node apps/site/build.mjs` |
 
 The Windows host integration still uses Python for its native build steps. Follow [Windows release operations](../docs/windows-releases.md) to build and publish the installer.
