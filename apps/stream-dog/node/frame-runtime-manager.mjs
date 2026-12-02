@@ -22,6 +22,21 @@ function packageTask(action,data) {
 
 const run = promisify(execFile);
 const readJson = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+const DEFAULT_FAST_INPUT_INTERVAL_MS = 4;
+const HOST_INPUT_INTERVAL_MS = 50;
+const FAST_INPUT_PRESETS_MS = [0.125, DEFAULT_FAST_INPUT_INTERVAL_MS, HOST_INPUT_INTERVAL_MS];
+const validFastInputInterval = value => FAST_INPUT_PRESETS_MS.includes(value);
+
+function migrateFastInputInterval(settings) {
+  if (!Object.hasOwn(settings, 'fastInputIntervalMs')) {
+    return settings.fastInputEnabled === false ? HOST_INPUT_INTERVAL_MS : DEFAULT_FAST_INPUT_INTERVAL_MS;
+  }
+  const intervalMs = settings.fastInputIntervalMs;
+  if (typeof intervalMs !== 'number' || !(intervalMs >= 0 && intervalMs <= HOST_INPUT_INTERVAL_MS)) return intervalMs;
+  return FAST_INPUT_PRESETS_MS.reduce((nearest, preset) =>
+    Math.abs(intervalMs - preset) < Math.abs(intervalMs - nearest) ? preset : nearest);
+}
+
 export function writeRuntimeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
@@ -47,7 +62,7 @@ function initialSettings(config) {
     macAddress: [2, ...randomBytes(5)] };
   return { schemaVersion: 1, adapters: [], selectedAdapterId: null, selectedDeviceId: null,
     connectionDesired: false, keepConnected: true, virtualDeviceEnabled: false, virtualDeviceScale: 0.5,
-    fastInputEnabled: true, identity, brightness: 52, vibrationByDevice: {}, maxFps: 60 };
+    fastInputIntervalMs: DEFAULT_FAST_INPUT_INTERVAL_MS, identity, brightness: 52, vibrationByDevice: {}, maxFps: 60 };
 }
 
 function retiredBundledAdapter(record) {
@@ -57,7 +72,7 @@ function retiredBundledAdapter(record) {
 function validateSettings(value) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) || value.adapters.length > 64 ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
-      typeof value.fastInputEnabled !== 'boolean' ||
+      !validFastInputInterval(value.fastInputIntervalMs) ||
       ![0.25, 0.5, 0.75, 1, 1.25, 1.5].includes(value.virtualDeviceScale) ||
       !/^HGDOCK\d{6}$/.test(value.identity?.dockSerial) || !/^HGMOCK\d{6}$/.test(value.identity?.childSerial) ||
       !Array.isArray(value.identity.macAddress) || value.identity.macAddress.length !== 6 ||
@@ -86,7 +101,8 @@ export class FrameRuntimeManager {
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
     settings.virtualDeviceScale ??= 0.5;
-    settings.fastInputEnabled ??= true;
+    settings.fastInputIntervalMs = migrateFastInputInterval(settings);
+    delete settings.fastInputEnabled;
     settings.vibrationByDevice ??= {};
     if (!Object.hasOwn(settings, 'knobBrightness')) {
       settings.knobBrightness = null;
@@ -184,10 +200,12 @@ export class FrameRuntimeManager {
     return devices;
   }
   getState() {
+    const report = this.#fastInputReport;
+    const status = report && report.intervalMs === this.#nativeFastInputInterval() && performance.now() - report.at < 8000
+      ? report.status : 'unavailable';
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
       adapters: structuredClone(this.#adapters), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
-      fastInput: { status: this.#fastInputReport && performance.now() - this.#fastInputReport.at < 8000
-        ? this.#fastInputReport.status : 'unavailable' },
+      fastInput: { status, intervalMs: status === 'active' || status === 'inactive' ? report.intervalMs : null },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
       backups: structuredClone(this.#backups),
@@ -197,6 +215,9 @@ export class FrameRuntimeManager {
     const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
     return owner?.#frame ?? null;
   }
+  #nativeFastInputInterval() {
+    return this.#closing || this.#config.fake || !this.#config.nativeUi ? null : this.#settings.fastInputIntervalMs;
+  }
   nativeState() {
     const session = this.#sessionState;
     const physical = session?.deviceConnected === true && this.#supervisor.status().state === 'running';
@@ -205,7 +226,7 @@ export class FrameRuntimeManager {
     return { serial: this.#settings.identity.childSerial, model: session?.modelId ?? '',
       connected: session?.deviceConnected === true || this.#settings.keepConnected && session?.networkListening === true && this.#supervisor.status().state === 'running', hostConnected: session?.hostConnected === true,
       networkListening: session?.networkListening === true, connectionDesired: this.#supervisor.status().desired,
-      fastInputEnabled: !this.#closing && !this.#config.fake && !!this.#config.nativeUi && this.#settings.fastInputEnabled,
+      fastInputIntervalMs: this.#nativeFastInputInterval(),
       available, capabilities: { knobBrightness: available, vibration },
       knobBrightness: session?.knobBrightness ?? this.#settings.knobBrightness ?? this.#settings.brightness,
       vibrationEnabled: vibration ? session.vibrationEnabled ?? null : null,
@@ -327,10 +348,13 @@ export class FrameRuntimeManager {
       }
       case 'native-control': {
         if (params.action === 'fastInputStatus') {
-          if (this.#config.fake || !this.#config.nativeUi || !['inactive', 'active', 'unsupported', 'error'].includes(params.status)) {
+          const { status, intervalMs } = params;
+          if (!validFastInputInterval(intervalMs) || !['inactive', 'active', 'unsupported', 'error'].includes(status) ||
+              status === 'inactive' && intervalMs !== HOST_INPUT_INTERVAL_MS || status === 'active' && intervalMs === HOST_INPUT_INTERVAL_MS) {
             throw new Error('Invalid native input status');
           }
-          this.#fastInputReport = { status: params.status, at: performance.now() };
+          if (intervalMs !== this.#nativeFastInputInterval()) throw new Error('Stale or unavailable native input interval');
+          this.#fastInputReport = { status, intervalMs, at: performance.now() };
           return { ok: true };
         }
         const owner = [this, ...this.#children.values()].find(manager => manager.#settings.identity.childSerial === params.serial);
@@ -438,20 +462,24 @@ export class FrameRuntimeManager {
         break;
       case 'settings': {
         const next = { ...this.#settings };
-        for (const key of ['brightness', 'maxFps', 'keepConnected', 'virtualDeviceEnabled', 'virtualDeviceScale', 'fastInputEnabled']) {
+        for (const key of ['brightness', 'maxFps', 'keepConnected', 'virtualDeviceEnabled', 'virtualDeviceScale', 'fastInputIntervalMs']) {
           if (Object.hasOwn(params, key)) next[key] = params[key];
         }
         validateSettings(next);
-        if (Object.keys(params).every(key => ['virtualDeviceScale', 'virtualDeviceEnabled', 'fastInputEnabled'].includes(key))) {
-          this.#save(next); this.#settings = next; break;
+        const globalOnly = Object.keys(params).every(key => ['virtualDeviceScale', 'virtualDeviceEnabled', 'fastInputIntervalMs'].includes(key));
+        let restart = false;
+        if (!globalOnly) {
+          restart = next.keepConnected !== this.#settings.keepConnected || !await this.#supervisor.configure({
+            ...(Object.hasOwn(params, 'brightness') ? { brightness: next.brightness } : {}),
+            ...(Object.hasOwn(params, 'maxFps') ? { maxFps: next.maxFps } : {}),
+          });
+          if (restart) await this.#supervisor.disconnect();
         }
-        const reconnect = this.#settings.connectionDesired;
-        if (next.keepConnected === this.#settings.keepConnected && await this.#supervisor.configure({ ...(Object.hasOwn(params, 'brightness') ? { brightness: next.brightness } : {}),
-          ...(Object.hasOwn(params, 'maxFps') ? { maxFps: next.maxFps } : {}) })) {
-          this.#settings = next; this.#save(); break;
-        }
-        await this.#supervisor.disconnect(); this.#settings = next; this.#save();
-        if (reconnect) this.#supervisor.connect(); break;
+        this.#save(next);
+        if (next.fastInputIntervalMs !== this.#settings.fastInputIntervalMs) this.#fastInputReport = undefined;
+        this.#settings = next;
+        if (restart && next.connectionDesired) this.#supervisor.connect();
+        break;
       }
       default: throw new Error('Unknown management command');
     }

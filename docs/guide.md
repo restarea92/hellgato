@@ -28,7 +28,7 @@ Each device retains its own virtual identity, session and canvas. The core compo
 
 **Use virtual device** is off by default and independently enables the floating controller. Turn it off to close its windows and release their frame polling, decoded images and textures; physical output and connection retention are unaffected. When enabled, **Show / hide** controls visibility without changing the connection. Open it from the selected device or its adapter card, including when no USB device is present.
 
-In **Settings → Performance**, **Low-latency mode (5 ms)** is on by default and applies to the Stream Deck application on the verified 7.6.0.23012 build. Turn it off to restore the host's original input interval. The FPS limit applies to the selected device.
+In **Settings → Performance**, choose **Maximum performance** (0.125 ms), **High performance** (4 ms, the Stream Dog default), or **Off** (Elgato's 50 ms default). These modes set the Stream Deck input delay on the verified 7.6.0.23012 host. The N4 Pro E's USB input endpoint advertises a maximum polling rate of 8,000 Hz. The FPS limit applies to the selected device.
 
 The native virtual controller displays the composed canvas using the adapter's coordinates. Click keys and dial centers, use dial minus/plus triangles, or drag a dial along its fixed eight-direction grid. Touch regions support tap, hold and swipe. Drag empty body areas to move the window without changing the active application. Idle opacity applies to the whole window and stays fully visible during a held gesture. Settings controls its DPI-aware size in 25% steps, with 50% as the default.
 

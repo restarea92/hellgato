@@ -109,39 +109,91 @@ test('connection retention defaults on and persists independently of virtual fra
   assert.equal(JSON.parse(await readFile(f.config.settingsPath, 'utf8')).keepConnected, false);
 });
 
-test('fast input applies a global preference and reports the native state without restarting the device', async t => {
+test('fast input reports the applied global preset without restarting the device', async t => {
   const f = await managerFixture(t);
-  assert.equal(f.manager.getState().settings.fastInputEnabled, true);
-  assert.equal(f.manager.nativeState().fastInputEnabled, false);
-  assert.equal(f.manager.getState().fastInput.status, 'unavailable');
+  const unavailable = { status: 'unavailable', intervalMs: null };
+  const report = (status, intervalMs) => f.manager.command('native-control', { action: 'fastInputStatus', status, intervalMs });
+  assert.equal(f.manager.getState().settings.fastInputIntervalMs, 4);
+  assert.equal(f.manager.nativeState().fastInputIntervalMs, null);
+  assert.deepEqual(f.manager.getState().fastInput, unavailable);
+  await assert.rejects(report('active', 4), /unavailable/);
   await f.manager.command('discover', { adapterId: f.manifest.id });
   await f.manager.command('connect-device', { adapterId: f.manifest.id, deviceId: 'device-1' });
   await until(() => f.manager.getState().runtime.state === 'running');
 
   f.config.fake = false;
+  assert.equal(f.manager.nativeState().fastInputIntervalMs, null);
   f.config.nativeUi = { dllPath: 'fixture', configPath: 'fixture' };
-  assert.equal(f.manager.nativeState().fastInputEnabled, true);
-  await assert.rejects(f.manager.command('native-control', { action: 'fastInputStatus', status: 'invalid' }), /Invalid native input status/);
-  await f.manager.command('native-control', { action: 'fastInputStatus', status: 'active' });
-  assert.equal(f.manager.getState().fastInput.status, 'active');
-  await assert.rejects(f.manager.command('settings', { fastInputEnabled: 'false' }), /Invalid saved/);
-  await f.manager.command('settings', { fastInputEnabled: false });
-  assert.equal(f.manager.nativeState().fastInputEnabled, false);
-  await f.manager.command('native-control', { action: 'fastInputStatus', status: 'inactive' });
-  assert.equal(f.manager.getState().fastInput.status, 'inactive');
+  assert.equal(f.manager.nativeState().fastInputIntervalMs, 4);
+  for (const [status, intervalMs] of [['invalid', 4], ['active', 50], ['inactive', 4], ['active', undefined]]) {
+    await assert.rejects(report(status, intervalMs), /Invalid native input status/);
+  }
+  await report('active', 4);
+  assert.deepEqual(f.manager.getState().fastInput, { status: 'active', intervalMs: 4 });
+  for (const invalid of [-0.1, 0, 0.1, 5, 49.9, 50.1, '4', null, true]) {
+    await assert.rejects(f.manager.command('settings', { fastInputIntervalMs: invalid }), /Invalid saved/);
+    await assert.rejects(report('active', invalid), /Invalid native input status/);
+  }
+  await f.manager.command('settings', { fastInputIntervalMs: 0.125 });
+  const wireInterval = JSON.parse(JSON.stringify(f.manager.nativeState())).fastInputIntervalMs;
+  assert.equal(wireInterval, 0.125);
+  assert.deepEqual(f.manager.getState().fastInput, unavailable);
+  await assert.rejects(report('active', 4), /Stale/);
+  await report('unsupported', wireInterval);
+  assert.deepEqual(f.manager.getState().fastInput, { status: 'unsupported', intervalMs: null });
+  await report('error', wireInterval);
+  assert.deepEqual(f.manager.getState().fastInput, { status: 'error', intervalMs: null });
+  await report('active', wireInterval);
+  assert.deepEqual(f.manager.getState().fastInput, { status: 'active', intervalMs: 0.125 });
+  await f.manager.command('settings', { fastInputIntervalMs: 50 });
+  assert.equal(f.manager.nativeState().fastInputIntervalMs, 50);
+  await report('inactive', 50);
+  assert.deepEqual(f.manager.getState().fastInput, { status: 'inactive', intervalMs: 50 });
   assert.equal(f.starts.length, 1);
   assert.equal(f.manager.getState().runtime.state, 'running');
-  const saved = JSON.parse(await readFile(f.config.settingsPath, 'utf8'));
-  assert.equal(saved.fastInputEnabled, false);
+  await f.manager.close();
+  assert.equal(f.manager.nativeState().fastInputIntervalMs, null);
+  assert.deepEqual(f.manager.getState().fastInput, unavailable);
+});
 
-  const restored = new FrameRuntimeManager(f.config);
-  t.after(() => restored.close());
-  assert.equal(restored.getState().settings.fastInputEnabled, false);
-  delete saved.fastInputEnabled;
-  await writeFile(f.config.settingsPath, JSON.stringify(saved));
-  const migrated = new FrameRuntimeManager(f.config);
-  t.after(() => migrated.close());
-  assert.equal(migrated.getState().settings.fastInputEnabled, true);
+test('fast input migrates prior intervals to the closest preset and persists only the preset', async t => {
+  const f = await managerFixture(t);
+  await f.manager.command('settings', { fastInputIntervalMs: 0.125 });
+  const saved = JSON.parse(await readFile(f.config.settingsPath, 'utf8'));
+  assert.equal(saved.fastInputIntervalMs, 0.125);
+  assert.equal(Object.hasOwn(saved, 'fastInputEnabled'), false);
+
+  for (const [stored, intervalMs] of [
+    [{ fastInputIntervalMs: 0.125 }, 0.125],
+    [{ fastInputIntervalMs: 4 }, 4],
+    [{ fastInputIntervalMs: 50 }, 50],
+    [{ fastInputIntervalMs: 0 }, 0.125],
+    [{ fastInputIntervalMs: 0.1 }, 0.125],
+    [{ fastInputIntervalMs: 1 }, 0.125],
+    [{ fastInputIntervalMs: 5, fastInputEnabled: false }, 4],
+    [{ fastInputIntervalMs: 49.9 }, 50],
+    [{ fastInputEnabled: false }, 50],
+    [{ fastInputEnabled: true }, 4],
+    [{}, 4],
+  ]) {
+    const legacy = { ...saved };
+    delete legacy.fastInputIntervalMs;
+    await writeFile(f.config.settingsPath, JSON.stringify({ ...legacy, ...stored }));
+    const migrated = new FrameRuntimeManager(f.config);
+    t.after(() => migrated.close());
+    const settings = migrated.getState().settings;
+    const persisted = JSON.parse(await readFile(f.config.settingsPath, 'utf8'));
+    assert.equal(settings.fastInputIntervalMs, intervalMs);
+    assert.equal(persisted.fastInputIntervalMs, intervalMs);
+    assert.equal(Object.hasOwn(settings, 'fastInputEnabled'), false);
+    assert.equal(Object.hasOwn(persisted, 'fastInputEnabled'), false);
+  }
+  for (const invalid of [-0.1, 50.1, '4', null, true]) {
+    const stored = JSON.stringify({ ...saved, fastInputIntervalMs: invalid });
+    await writeFile(f.config.settingsPath, stored);
+    assert.throws(() => new FrameRuntimeManager(f.config), /Invalid saved/);
+    assert.equal(await readFile(f.config.settingsPath, 'utf8'), stored);
+  }
 });
 
 test('vibration is unknown by default and only successful USB writes update the saved setting', async t => {

@@ -1,9 +1,14 @@
 use serde_json::Value;
+use std::time::Duration;
 
 use crate::Result;
 
+#[cfg(windows)]
+mod hid_input;
+
 const READ_FAILED: u32 = 0x0400_0202;
 const READ_TIMEOUT: u32 = 0x0500_0302;
+const LEGACY_INPUT_WAIT: Duration = Duration::from_millis(5);
 
 #[derive(Debug, PartialEq, Eq)]
 enum ReadDisposition {
@@ -47,6 +52,13 @@ pub trait Backend {
             "Vibration control is unavailable",
         ))
     }
+    fn poll_timeout(&self) -> Duration {
+        LEGACY_INPUT_WAIT
+    }
+    #[cfg(windows)]
+    fn input_ready_event(&self) -> Option<*mut std::ffi::c_void> {
+        None
+    }
     fn poll(&mut self) -> Result<Vec<Vec<u8>>>;
     fn maintain(&mut self) -> Result<()>;
     fn close(&mut self) -> Result<()>;
@@ -71,7 +83,7 @@ impl LightState {
 
 #[cfg(windows)]
 mod windows_backend {
-    use super::{Backend, LightState};
+    use super::{hid_input::HidInput, Backend, LightState, LEGACY_INPUT_WAIT};
     use crate::{
         model::{self, Model},
         AdapterError, Result,
@@ -86,6 +98,9 @@ mod windows_backend {
         ptr,
         time::{Duration, Instant},
     };
+
+    const INPUT_REPORT_BYTES: u16 = 513;
+    const MAX_INPUT_REPORTS_PER_POLL: usize = 16;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -301,6 +316,7 @@ mod windows_backend {
         ownership: Option<Ownership>,
         devices: HashMap<String, Device>,
         handle: *mut c_void,
+        hid_input: Option<HidInput>,
         admitted: bool,
         close_failed: bool,
         read_compat_reported: bool,
@@ -318,6 +334,7 @@ mod windows_backend {
                 ownership: None,
                 devices: HashMap::new(),
                 handle: ptr::null_mut(),
+                hid_input: None,
                 admitted: false,
                 close_failed: false,
                 read_compat_reported: false,
@@ -497,7 +514,7 @@ mod windows_backend {
                     unsafe {
                         (library.report_size)(
                             self.handle,
-                            513,
+                            INPUT_REPORT_BYTES,
                             if model::current() == Model::S293 {
                                 513
                             } else {
@@ -556,6 +573,20 @@ mod windows_backend {
             if let Err(error) = initialized {
                 let _ = self.close();
                 return Err(error);
+            }
+            if model::current() == Model::Pro && device.usage_page == 0xffa0 {
+                match HidInput::open(&device.path, usize::from(INPUT_REPORT_BYTES)) {
+                    Ok(input) => {
+                        self.hid_input = Some(input);
+                        eprintln!(
+                            r#"{{"event":"native-diagnostic","code":"HID_ASYNC_INPUT_ENABLED"}}"#
+                        );
+                    }
+                    Err(error) => eprintln!(
+                        "{}",
+                        serde_json::json!({"event":"native-diagnostic","code":"HID_ASYNC_INPUT_UNAVAILABLE","error":error})
+                    ),
+                }
             }
             self.heartbeat_at = Instant::now() + Duration::from_secs(8);
             self.read_compat_reported = false;
@@ -679,16 +710,38 @@ mod windows_backend {
                 "vibration",
             )
         }
+        fn poll_timeout(&self) -> Duration {
+            if self.hid_input.is_some() {
+                self.heartbeat_at.saturating_duration_since(Instant::now())
+            } else {
+                LEGACY_INPUT_WAIT
+            }
+        }
+        fn input_ready_event(&self) -> Option<*mut c_void> {
+            self.hid_input.as_ref().map(HidInput::event_handle)
+        }
         fn poll(&mut self) -> Result<Vec<Vec<u8>>> {
             if self.handle.is_null() || !self.admitted || self.close_failed {
                 return Ok(Vec::new());
+            }
+            let mut packets = Vec::new();
+            if let Some(input) = &mut self.hid_input {
+                for _ in 0..MAX_INPUT_REPORTS_PER_POLL {
+                    let Some(mut report) = input.try_read()? else {
+                        break;
+                    };
+                    if report.first() == Some(&0) {
+                        report.remove(0);
+                    }
+                    packets.push(report);
+                }
+                return Ok(packets);
             }
             let (read, can_write) = {
                 let library = self.require_open()?;
                 (library.read, library.can_write)
             };
-            let mut packets = Vec::new();
-            for _ in 0..16 {
+            for _ in 0..MAX_INPUT_REPORTS_PER_POLL {
                 let mut bytes = [0_u8; 1024];
                 let mut length = bytes.len();
                 let result = unsafe { read(self.handle, bytes.as_mut_ptr(), &mut length, 0) };
@@ -750,6 +803,7 @@ mod windows_backend {
             Ok(())
         }
         fn close(&mut self) -> Result<()> {
+            self.hid_input = None;
             if self.handle.is_null() {
                 return Ok(());
             }
