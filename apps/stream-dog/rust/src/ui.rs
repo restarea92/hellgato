@@ -570,43 +570,35 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         });
                         ui.add_space(14.0);
                         card(ui, "성능", |ui| {
-                            let fast_input_status = string(&value["fastInput"], "status");
-                            let mut fast_input_enabled = value["settings"]["fastInputEnabled"]
-                                .as_bool()
-                                .unwrap_or(!fast_input_status.is_empty());
-                            let can_toggle = fast_input_enabled
-                                || matches!(fast_input_status, "active" | "inactive" | "error");
-                            let response = ui.add_enabled(
-                                available && can_toggle,
-                                egui::Checkbox::new(&mut fast_input_enabled, "저지연 모드 (5ms)"),
-                            );
-                            self.hitboxes.insert("fast-input-enabled".into(), response.rect);
-                            if response.changed() {
-                                actions.push(Action::Api(
-                                    "settings",
-                                    json!({"fastInputEnabled": fast_input_enabled}),
-                                ));
-                            }
-                            let status = match (fast_input_status, fast_input_enabled) {
-                                ("active", false) => Some(("기본 입력 간격으로 복원 중", MUTED)),
-                                ("inactive", true) => Some(("5ms 적용 중", MUTED)),
-                                ("unsupported", _) => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
-                                ("error", _) => Some(("Stream Deck 입력 설정을 변경하지 못했습니다.", ERROR)),
-                                ("unavailable", true) => Some(("Stream Deck 연결 대기 중", MUTED)),
+                            let saved_interval = value["settings"]["fastInputIntervalMs"]
+                                .as_f64().unwrap_or(4.0);
+                            let label = ui.label("Stream Deck 성능 모드");
+                            ui.horizontal_wrapped(|ui| {
+                                for (id, mode, interval) in [
+                                    ("fast-input-maximum", "최고 성능 (0.125 ms)", 0.125),
+                                    ("fast-input-high", "고성능 (4 ms)", 4.0),
+                                    ("fast-input-off", "사용하지 않음 (Elgato 기본값)", 50.0),
+                                ] {
+                                    let response = ui.add_enabled(
+                                        available,
+                                        egui::RadioButton::new(saved_interval == interval, mode),
+                                    ).labelled_by(label.id);
+                                    self.hitboxes.insert(id.into(), response.rect);
+                                    if response.clicked() && interval != saved_interval {
+                                        actions.push(Action::Api("settings", json!({"fastInputIntervalMs": interval})));
+                                    }
+                                }
+                            });
+                            ui.weak("N4 Pro E USB 입력 상한은 8,000 Hz입니다.");
+                            let status = match string(&value["fastInput"], "status") {
+                                "unsupported" => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
+                                "error" => Some(("Stream Deck 입력 간격을 변경하지 못했습니다.", ERROR)),
+                                "unavailable" if value["hostConnected"] == true => Some(("Stream Deck 적용 확인 중", MUTED)),
+                                "unavailable" => Some(("Stream Deck 연결 대기 중", MUTED)),
                                 _ => None,
                             };
                             if let Some((message, color)) = status {
                                 ui.colored_label(color, message);
-                            }
-                            if fast_input_enabled {
-                                ui.label(
-                                    RichText::new(concat!(
-                                        "저지연 모드는 기존 정품 엘가토 스트림덱보다 즉각적인 사용자 경험을 제공하지만, ",
-                                        "아직 많은 환경에서 테스트되지 않았습니다. 문제가 발생할 경우 저지연 모드를 해제해주세요."
-                                    ))
-                                    .small()
-                                    .color(WARNING),
-                                );
                             }
                             ui.add_space(8.0);
                             ui.label(selected.map(|device| string(device, "displayName")).unwrap_or("기기를 선택하세요."));

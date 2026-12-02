@@ -116,6 +116,13 @@ int controlColumn(QHBoxLayout *layout, QLabel *label, QWidget *field) {
     return fieldIndex;
 }
 
+int parseFastInputIntervalUs(const QJsonValue &value) {
+    const auto intervalMs = value.toDouble(-1.0);
+    for (const auto intervalUs : FastInputInterval::supportedIntervalsUs)
+        if (intervalMs == intervalUs / 1000.0) return intervalUs;
+    return -1;
+}
+
 struct DeviceControls {
     QPointer<QWidget> page;
     QPointer<QWidget> brightness;
@@ -162,7 +169,6 @@ public:
     void configure(const QJsonObject &config) {
         ++configEpoch_;
         revokeFastInput();
-        fastInputStatusPending_ = false;
         vibrationPending_ = false;
         config_ = config;
         state_ = QJsonObject();
@@ -248,33 +254,44 @@ private:
 
     void revokeFastInput() {
         fastInputLeaseUntil_ = 0;
-        reportedFastInputStatus_.clear();
+        if (fastInputIntervalUs_ != -1) {
+            ++fastInputReportRevision_;
+            fastInputIntervalUs_ = -1;
+            fastInputStatus_.clear();
+            fastInputStatusPending_ = false;
+            nextFastInputReportAt_ = 0;
+        }
         fastInput_.restore();
     }
 
     void syncFastInput() {
-        const auto enabled = state_["fastInputEnabled"];
-        if (config_["diagnosticsOnly"].toBool() || !enabled.isBool()) {
+        const auto intervalUs = parseFastInputIntervalUs(state_["fastInputIntervalMs"]);
+        if (config_["diagnosticsOnly"].toBool() || intervalUs < 0) {
             revokeFastInput();
             return;
         }
         fastInputLeaseUntil_ = clock_.elapsed() + 4200;
-        const auto status = QString::fromLatin1(fastInput_.update(isVerifiedStreamDeckBuild(), enabled.toBool()));
-        if (fastInputStatusPending_ ||
-            (reportedFastInputStatus_ == status && clock_.elapsed() < nextFastInputReportAt_)) return;
+        const auto status = QString::fromLatin1(fastInput_.update(isVerifiedStreamDeckBuild(), intervalUs));
+        if (fastInputIntervalUs_ != intervalUs || fastInputStatus_ != status) {
+            ++fastInputReportRevision_;
+            fastInputIntervalUs_ = intervalUs;
+            fastInputStatus_ = status;
+            fastInputStatusPending_ = false;
+            nextFastInputReportAt_ = 0;
+        }
+        if (fastInputStatusPending_ || clock_.elapsed() < nextFastInputReportAt_) return;
 
         fastInputStatusPending_ = true;
-        const auto epoch = configEpoch_;
-        const QJsonObject payload{{"action", "fastInputStatus"}, {"status", status}};
+        const auto revision = fastInputReportRevision_;
+        const QJsonObject payload{{"action", "fastInputStatus"}, {"status", status}, {"intervalMs", intervalUs / 1000.0}};
         auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, status, epoch] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, revision] {
             reply->deleteLater();
-            if (epoch != configEpoch_) return;
+            if (revision != fastInputReportRevision_) return;
             fastInputStatusPending_ = false;
             if (clock_.elapsed() < fastInputLeaseUntil_ && reply->error() == QNetworkReply::NoError &&
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
                 QJsonDocument::fromJson(reply->readAll()).object()["ok"].toBool()) {
-                reportedFastInputStatus_ = status;
                 nextFastInputReportAt_ = clock_.elapsed() + 3000;
             }
         });
@@ -583,9 +600,11 @@ private:
     QElapsedTimer clock_;
     quint64 configEpoch_ = 0;
     quint64 vibrationRevision_ = 0;
+    quint64 fastInputReportRevision_ = 0;
     qint64 fastInputLeaseUntil_ = 0;
     qint64 nextFastInputReportAt_ = 0;
-    QString reportedFastInputStatus_;
+    int fastInputIntervalUs_ = -1;
+    QString fastInputStatus_;
     std::vector<std::unique_ptr<DeviceControls>> controls_;
     bool statePending_ = false;
     bool controlPending_ = false;

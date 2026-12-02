@@ -78,6 +78,15 @@ int main(int argc, char **argv) {
     const QString endpoint = "http://127.0.0.1:" + QString::number(server.serverPort());
     QJsonArray requests;
     QJsonArray vibrationRequests;
+    QJsonArray fastInputRequests;
+    QElapsedTimer fastInputClock;
+    fastInputClock.start();
+    bool firstFastInputReplySent = false;
+    bool fractionalReportedBeforeOldReply = false;
+    bool unlistedPresetServed = false;
+    bool zeroPresetServed = false;
+    qint64 firstFractionalReportAt = -1;
+    qint64 fractionalRenewalAt = -1;
     QJsonObject state{{"serial", "HGMOCK000003"}, {"available", true}, {"connected", true},
                       {"knobBrightness", 64}, {"followDisplayBrightness", false},
                       {"capabilities", QJsonObject{{"vibration", true}}}, {"vibrationEnabled", QJsonValue::Null}};
@@ -95,8 +104,17 @@ int main(int argc, char **argv) {
             if (buffer->size() < split + 4 + length) return;
             const bool authenticated = headers.contains("Authorization: Bearer " + token.toUtf8());
             QJsonObject result;
-            if (headers.startsWith("GET /state")) result = state;
-            else {
+            bool delayFastInputReply = false;
+            if (headers.startsWith("GET /state")) {
+                result = state;
+                const auto intervalMs = state["fastInputIntervalMs"].toDouble(-1.0);
+                if (intervalMs == 0.1) {
+                    unlistedPresetServed = true;
+                    state["fastInputIntervalMs"] = 0;
+                } else if (intervalMs == 0) {
+                    zeroPresetServed = true;
+                }
+            } else {
                 auto payload = QJsonDocument::fromJson(buffer->mid(split + 4, length)).object();
                 payload["authenticated"] = authenticated;
                 if (payload["action"].toString() == "vibration") {
@@ -104,6 +122,22 @@ int main(int argc, char **argv) {
                     const bool accepted = authenticated && payload["serial"] == state["serial"] && payload["value"] == true;
                     if (accepted) state["vibrationEnabled"] = true;
                     result = QJsonObject{{"ok", accepted}, {"state", state}};
+                } else if (payload["action"].toString() == "fastInputStatus") {
+                    fastInputRequests.append(payload);
+                    const auto intervalMs = payload["intervalMs"].toDouble(-1.0);
+                    if (fastInputRequests.size() == 1 && intervalMs == 4) {
+                        delayFastInputReply = true;
+                        state["fastInputIntervalMs"] = 0.125;
+                    } else if (intervalMs == 0.125 && firstFractionalReportAt < 0) {
+                        firstFractionalReportAt = fastInputClock.elapsed();
+                        fractionalReportedBeforeOldReply = !firstFastInputReplySent;
+                    } else if (intervalMs == 0.125 && fractionalRenewalAt < 0) {
+                        fractionalRenewalAt = fastInputClock.elapsed();
+                        state["fastInputIntervalMs"] = 50;
+                    } else if (intervalMs == 50) {
+                        state["fastInputIntervalMs"] = 0.1;
+                    }
+                    result = QJsonObject{{"ok", authenticated}};
                 } else {
                     requests.append(payload);
                     if (payload["action"].toString() == "knobBrightness") state["knobBrightness"] = payload["value"];
@@ -111,9 +145,17 @@ int main(int argc, char **argv) {
                 }
             }
             const auto body = QJsonDocument(result).toJson(QJsonDocument::Compact);
-            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
-                          QByteArray::number(body.size()) + "\r\n\r\n" + body);
-            socket->disconnectFromHost();
+            const auto send = [socket, body] {
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            };
+            if (delayFastInputReply) {
+                QTimer::singleShot(2500, Qt::PreciseTimer, socket, [&, send] {
+                    firstFastInputReplySent = true;
+                    send();
+                });
+            } else send();
         });
         QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     });
@@ -283,21 +325,30 @@ int main(int argc, char **argv) {
         state["connected"] = false;
         state["capabilities"] = QJsonObject{{"vibration", false}};
         state["vibrationEnabled"] = QJsonValue::Null;
-        state["fastInputEnabled"] = true;
+        state["fastInputIntervalMs"] = 4;
     });
     QTimer::singleShot(7700, &app, [&] {
         results["nativePairingDialogNotClosed"] = discoveryCount == 0 && discoveryDialog && discoveryDialog->isVisible();
-        const auto status = requests.size() == 3 ? requests[2].toObject() : QJsonObject();
+        const auto status = fastInputRequests.at(0).toObject();
         results["fastInputRejectsUnverifiedHost"] = status["authenticated"].toBool() &&
-            status["action"].toString() == "fastInputStatus" && status["status"].toString() == "unsupported";
+            status["status"].toString() == "unsupported" && status["intervalMs"].toDouble(-1.0) == 4;
         const auto *vibration = window.findChild<QWidget *>("hellgatoVibrationRow");
         results["disconnectionHidesVibrationControls"] = vibration && vibration->isHidden() && !vibration->isEnabled();
         state["connected"] = true;
         state["capabilities"] = QJsonObject{{"vibration", true}};
     });
-    QTimer::singleShot(11200, &app, [&] {
-        const auto status = requests.size() == 4 ? requests[3].toObject() : QJsonObject();
-        results["fastInputRenewsUnchangedStatus"] = !status.isEmpty() && status == requests[2].toObject();
+    QTimer::singleShot(14400, &app, [&] {
+        const auto fractional = fastInputRequests.at(1).toObject();
+        const auto stock = fastInputRequests.at(3).toObject();
+        results["fastInputReportsFractionalIntervalWhileOldReplyPending"] = fractionalReportedBeforeOldReply &&
+            fractional["authenticated"].toBool() && fractional["status"].toString() == "unsupported" &&
+            fractional["intervalMs"].toDouble(-1.0) == 0.125;
+        results["fastInputRenewsUnchangedStatusDespiteStaleReply"] = firstFastInputReplySent &&
+            fractionalRenewalAt - firstFractionalReportAt >= 3000 && fractionalRenewalAt - firstFractionalReportAt < 4200 &&
+            fractional == fastInputRequests.at(2).toObject();
+        results["fastInputReportsStockInterval"] = stock["authenticated"].toBool() &&
+            stock["status"].toString() == "unsupported" && stock["intervalMs"].toDouble(-1.0) == 50;
+        results["fastInputIgnoresUnlistedPresets"] = unlistedPresetServed && zeroPresetServed && fastInputRequests.size() == 4;
         const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
         const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
         results["newVibrationSessionHasUnknownState"] = on && off && on->isVisible() && off->isVisible() &&

@@ -1,35 +1,215 @@
 use hellgato_mirabox_rust::{
     descriptor,
     native::{Backend, NativeBackend},
-    protocol::{emit, read_request, reserve_output, Controller, FakeBackend},
+    protocol::{emit, read_request, reserve_output, Controller, FakeBackend, Request},
     AdapterError,
 };
 use serde_json::json;
+#[cfg(windows)]
+use std::sync::Arc;
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
     time::Duration,
 };
+
+type Command = hellgato_mirabox_rust::Result<Request>;
+
+enum Work {
+    Command(Command),
+    Poll,
+    Disconnected,
+}
+
+fn wait_on_channel(receiver: &Receiver<Command>, timeout: Option<Duration>) -> Work {
+    let received = match timeout {
+        Some(timeout) => receiver.recv_timeout(timeout),
+        None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+    };
+    match received {
+        Ok(command) => Work::Command(command),
+        Err(RecvTimeoutError::Timeout) => Work::Poll,
+        Err(RecvTimeoutError::Disconnected) => Work::Disconnected,
+    }
+}
+
+#[cfg(windows)]
+mod windows_wait {
+    use super::{Command, Work};
+    use std::{
+        ffi::c_void,
+        io,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        ptr,
+        sync::mpsc::{Receiver, TryRecvError},
+        time::{Duration, Instant},
+    };
+
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_OBJECT_1: u32 = 1;
+    const WAIT_TIMEOUT: u32 = 258;
+    const WAIT_FAILED: u32 = u32::MAX;
+    const INFINITE: u32 = u32::MAX;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateEventW(
+            attributes: *mut c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> RawHandle;
+        fn SetEvent(event: RawHandle) -> i32;
+        fn WaitForMultipleObjects(
+            count: u32,
+            handles: *const RawHandle,
+            wait_all: i32,
+            milliseconds: u32,
+        ) -> u32;
+    }
+
+    fn wait_milliseconds(timeout: Option<Duration>) -> u32 {
+        timeout.map_or(INFINITE, |duration| {
+            duration
+                .as_nanos()
+                .div_ceil(1_000_000)
+                .min(u128::from(INFINITE - 1)) as u32
+        })
+    }
+
+    pub(super) struct CommandWake(OwnedHandle);
+
+    impl CommandWake {
+        pub(super) fn new() -> io::Result<Self> {
+            let event = unsafe { CreateEventW(ptr::null_mut(), 0, 0, ptr::null()) };
+            if event.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(unsafe { OwnedHandle::from_raw_handle(event) }))
+        }
+
+        pub(super) fn signal(&self) -> io::Result<()> {
+            if unsafe { SetEvent(self.0.as_raw_handle()) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        pub(super) fn wait(
+            &self,
+            receiver: &Receiver<Command>,
+            input_ready: RawHandle,
+            timeout: Option<Duration>,
+        ) -> io::Result<Work> {
+            let handles = [self.0.as_raw_handle(), input_ready];
+            let started = Instant::now();
+            loop {
+                match receiver.try_recv() {
+                    Ok(command) => return Ok(Work::Command(command)),
+                    Err(TryRecvError::Disconnected) => return Ok(Work::Disconnected),
+                    Err(TryRecvError::Empty) => {}
+                }
+                let remaining = timeout.map(|duration| duration.saturating_sub(started.elapsed()));
+                match unsafe {
+                    WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_milliseconds(remaining))
+                } {
+                    WAIT_OBJECT_0 => continue,
+                    WAIT_OBJECT_1 => return Ok(Work::Poll),
+                    WAIT_TIMEOUT
+                        if timeout.is_some_and(|duration| started.elapsed() >= duration) =>
+                    {
+                        return Ok(Work::Poll)
+                    }
+                    WAIT_TIMEOUT => continue,
+                    WAIT_FAILED => return Err(io::Error::last_os_error()),
+                    _ => return Err(io::Error::other("Unexpected command or HID wait result")),
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::Request;
+        use serde_json::json;
+        use std::sync::mpsc;
+
+        #[test]
+        fn command_queue_survives_coalesced_wakes_and_prioritizes_queued_work() {
+            let command_wake = CommandWake::new().unwrap();
+            let hid = CommandWake::new().unwrap();
+            let (sender, receiver) = mpsc::sync_channel(2);
+            for id in 1..=2 {
+                assert!(sender
+                    .send(Ok(Request {
+                        id: json!(id),
+                        method: "describe".to_owned(),
+                        params: json!(null),
+                    }))
+                    .is_ok());
+                command_wake.signal().unwrap();
+            }
+            hid.signal().unwrap();
+            let timeout = Some(Duration::from_secs(1));
+            for id in 1..=2 {
+                assert!(matches!(
+                    command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
+                    Ok(Work::Command(Ok(request))) if request.id == json!(id)
+                ));
+            }
+            assert!(matches!(
+                command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
+                Ok(Work::Poll)
+            ));
+
+            drop(sender);
+            command_wake.signal().unwrap();
+            assert!(matches!(
+                command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
+                Ok(Work::Disconnected)
+            ));
+        }
+
+        #[test]
+        fn finite_wait_uses_ceil_milliseconds_and_stays_finite() {
+            assert_eq!(wait_milliseconds(None), INFINITE);
+            assert_eq!(wait_milliseconds(Some(Duration::ZERO)), 0);
+            assert_eq!(wait_milliseconds(Some(Duration::from_micros(1))), 1);
+            assert_eq!(wait_milliseconds(Some(Duration::from_micros(1001))), 2);
+            assert_eq!(wait_milliseconds(Some(Duration::MAX)), INFINITE - 1);
+        }
+    }
+}
 
 fn run<B: Backend>(backend: B, fake: bool) -> Result<(), Box<dyn std::error::Error>> {
     reserve_output()?;
     let (sender, receiver) = mpsc::sync_channel(4);
+    #[cfg(windows)]
+    let command_wake = Arc::new(windows_wait::CommandWake::new()?);
+    #[cfg(windows)]
+    let read_wake = Arc::clone(&command_wake);
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         let mut input = stdin.lock();
-        loop {
-            match read_request(&mut input) {
-                Ok(Some(request)) => {
-                    if sender.send(Ok(request)).is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    let _ = sender.send(Err(error));
-                    break;
-                }
+        while let Some(command) = read_request(&mut input).transpose() {
+            let failed = command.is_err();
+            if sender.send(command).is_err() {
+                return;
             }
+            if failed {
+                break;
+            }
+            #[cfg(windows)]
+            if let Err(error) = read_wake.signal() {
+                eprintln!("Cannot signal a queued command: {error}");
+                break;
+            }
+        }
+        drop(sender);
+        #[cfg(windows)]
+        if let Err(error) = read_wake.signal() {
+            eprintln!("Cannot signal the end of the command stream: {error}");
         }
     });
     let mut ready = descriptor();
@@ -39,14 +219,22 @@ fn run<B: Backend>(backend: B, fake: bool) -> Result<(), Box<dyn std::error::Err
     let mut controller = Controller::new(backend);
     let execution = (|| -> Result<(), Box<dyn std::error::Error>> {
         loop {
-            match receiver.recv_timeout(Duration::from_millis(5)) {
-                Ok(Ok(request)) => emit(&controller.execute(&request))?,
-                Ok(Err(error)) => {
+            let timeout = controller.poll_timeout();
+            #[cfg(windows)]
+            let work = match controller.input_ready_event() {
+                Some(event) => command_wake.wait(&receiver, event, timeout)?,
+                None => wait_on_channel(&receiver, timeout),
+            };
+            #[cfg(not(windows))]
+            let work = wait_on_channel(&receiver, timeout);
+            match work {
+                Work::Command(Ok(request)) => emit(&controller.execute(&request))?,
+                Work::Command(Err(error)) => {
                     emit(&json!({"id":null,"error":error}))?;
                     return Err(Box::new(error));
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => {}
+                Work::Disconnected => break,
+                Work::Poll => {}
             }
             for event in controller.poll()? {
                 emit(&event)?;

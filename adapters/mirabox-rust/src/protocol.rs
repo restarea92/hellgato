@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -266,6 +266,14 @@ impl<B: Backend> Controller<B> {
             }
             _ => Err(AdapterError::new("ERR_METHOD", "Unknown adapter method")),
         }
+    }
+    pub fn poll_timeout(&self) -> Option<Duration> {
+        self.device.as_ref().map(|_| self.backend.poll_timeout())
+    }
+    #[cfg(windows)]
+    pub fn input_ready_event(&self) -> Option<*mut std::ffi::c_void> {
+        self.device.as_ref()?;
+        self.backend.input_ready_event()
     }
     pub fn poll(&mut self) -> Result<Vec<Value>> {
         let mut events = Vec::new();

@@ -2,9 +2,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 class FastInputInterval final {
 public:
@@ -13,26 +15,34 @@ public:
     FastInputInterval(const FastInputInterval &) = delete;
     FastInputInterval &operator=(const FastInputInterval &) = delete;
 
-    const char *update(bool verifiedBuild, bool enabled) {
+    static constexpr int stockIntervalUs = 50'000;
+    static constexpr std::array<int, 3> supportedIntervalsUs{125, 4'000, stockIntervalUs};
+
+    const char *update(bool verifiedBuild, int intervalUs) {
         if (!verifiedBuild) return "unsupported";
+        if (std::find(supportedIntervalsUs.begin(), supportedIntervalsUs.end(), intervalUs) == supportedIntervalsUs.end())
+            return "error";
         if (!context_) context_ = locate();
         if (!context_) return "unsupported";
 
-        if (!enabled) return restore() && matches(defaultContext_) ? "inactive" : "error";
-        if (ownsInterval_) return matches(fastContext_) && finishWrite() ? "active" : "error";
-        if (matches(defaultContext_) && write(true)) return "active";
+        if (intervalUs == stockIntervalUs) return restore() && matches(defaultContext_) ? "inactive" : "error";
+        const auto previous = contextFor(ownedIntervalUs_.value_or(stockIntervalUs));
+        if (!matches(previous)) return "error";
+        if (ownedIntervalUs_ == intervalUs) return finishWrite() ? "active" : "error";
+        if (write(previous, intervalUs)) return "active";
         restore();
         return "error";
     }
 
     bool restore() {
-        if (ownsInterval_) {
-            if (matches(fastContext_)) return write(false);
+        if (ownedIntervalUs_) {
+            const auto owned = contextFor(*ownedIntervalUs_);
+            if (matches(owned)) return write(owned, stockIntervalUs);
+            ownedIntervalUs_.reset();
             if (!matches(defaultContext_)) {
                 finishWrite();
                 return false;
             }
-            ownsInterval_ = false;
         }
         return finishWrite();
     }
@@ -46,10 +56,14 @@ private:
         0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
         0xf0, 0xfa, 0x02, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
     };
-    static constexpr Context fastContext_{
-        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x40,
-        0x4b, 0x4c, 0x00, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
-    };
+
+    static Context contextFor(int intervalUs) {
+        auto context = defaultContext_;
+        const auto nanoseconds = static_cast<std::uint32_t>(intervalUs) * 1'000;
+        for (std::size_t index = 0; index < immediateSize_; ++index)
+            context[immediateOffset_ + index] = static_cast<std::uint8_t>(nanoseconds >> (index * 8));
+        return context;
+    }
 
     static std::uint8_t *locate() {
         const auto image = GetModuleHandleW(nullptr);
@@ -70,14 +84,18 @@ private:
         return std::memcmp(context_, expected.data(), expected.size()) == 0;
     }
 
-    bool write(bool enable) {
+    bool write(const Context &previous, int intervalUs) {
         auto *immediate = context_ + immediateOffset_;
         DWORD protection = 0;
         if (!VirtualProtect(immediate, immediateSize_, PAGE_EXECUTE_READWRITE, &protection)) return false;
         if (!originalProtection_) originalProtection_ = protection;
-        const auto &expected = enable ? fastContext_ : defaultContext_;
+        if (!matches(previous)) {
+            finishWrite();
+            return false;
+        }
+        const auto expected = contextFor(intervalUs);
         std::memcpy(immediate, expected.data() + immediateOffset_, immediateSize_);
-        ownsInterval_ = enable;
+        ownedIntervalUs_ = intervalUs == stockIntervalUs ? std::nullopt : std::optional<int>(intervalUs);
         cacheDirty_ = true;
         return finishWrite() && matches(expected);
     }
@@ -92,7 +110,7 @@ private:
     }
 
     std::uint8_t *context_ = nullptr;
-    bool ownsInterval_ = false;
+    std::optional<int> ownedIntervalUs_;
     bool cacheDirty_ = false;
     DWORD originalProtection_ = 0;
 };
