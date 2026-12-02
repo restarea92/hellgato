@@ -20,6 +20,29 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| HostError::new("HOST_PREPARE_FILE", error.to_string()))
 }
 
+fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| HostError::new("HOST_OWNERSHIP", "Invalid startup ownership manifest"))?;
+    let files = value["files"]
+        .as_object()
+        .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
+    if value["owner"] != OWNER
+        || files.len() != 2
+        || !files.contains_key(DLL)
+        || !files.contains_key(PLAN)
+        || !files.values().all(|hash| {
+            hash.as_str()
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    {
+        return Err(HostError::new(
+            "HOST_OWNERSHIP",
+            "Unknown startup file owner",
+        ));
+    }
+    Ok(value)
+}
+
 pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
     let path = folder.join(MANIFEST);
     if !path.exists() {
@@ -31,22 +54,9 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
         }
         return Ok(None);
     }
-    let value: Value = serde_json::from_slice(&read(&path)?)
-        .map_err(|_| HostError::new("HOST_OWNERSHIP", "Invalid startup ownership manifest"))?;
-    let files = value["files"]
-        .as_object()
-        .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
-    if value["owner"] != OWNER
-        || files.len() != 2
-        || !files.contains_key(DLL)
-        || !files.contains_key(PLAN)
-    {
-        return Err(HostError::new(
-            "HOST_OWNERSHIP",
-            "Unknown startup file owner",
-        ));
-    }
-    for (name, expected) in files {
+    let value = parse_owned_manifest(&read(&path)?)?;
+    for name in [DLL, PLAN] {
+        let expected = &value["files"][name];
         if expected.as_str() != Some(file_digest(&folder.join(name))?.as_str()) {
             return Err(HostError::new(
                 "HOST_OWNERSHIP",
@@ -176,6 +186,14 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
     })
 }
 
+fn regular_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(HostError::new("HOST_REMOVE", error.to_string())),
+    }
+}
+
 pub fn remove(executable: &Path) -> Result<Value> {
     if !executable.is_absolute() {
         return Err(HostError::new(
@@ -186,10 +204,12 @@ pub fn remove(executable: &Path) -> Result<Value> {
     let folder = executable
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
-    if !folder.join(MANIFEST).exists() {
+    let manifest = folder.join(MANIFEST);
+    if !regular_file(&manifest)? {
         return Ok(json!({"removed":false}));
     }
-    validate_owned(folder)?;
+    let contents = read(&manifest)?;
+    let record = parse_owned_manifest(&contents)?;
     #[cfg(windows)]
     if !crate::windows::matching_processes(executable)?.is_empty() {
         return Err(HostError::new(
@@ -197,8 +217,17 @@ pub fn remove(executable: &Path) -> Result<Value> {
             "Close Stream Deck yourself before removing startup support",
         ));
     }
-    for name in [DLL, PLAN, MANIFEST] {
-        fs::remove_file(folder.join(name))
+    for name in [DLL, PLAN] {
+        let path = folder.join(name);
+        if regular_file(&path)? && record["files"][name].as_str() == Some(&file_digest(&path)?) {
+            fs::remove_file(&path)
+                .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
+        }
+    }
+    // Retain the ownership record until every matching file was removed; a retry
+    // can safely skip files already removed on an earlier attempt.
+    if regular_file(&manifest)? && read(&manifest)? == contents {
+        fs::remove_file(&manifest)
             .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
     }
     Ok(json!({"removed":true}))
@@ -207,6 +236,89 @@ pub fn remove(executable: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn removal_fixture(case: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!(
+            "hellgato-host-remove-{case}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("StreamDeck.exe"), b"fixture").unwrap();
+        fs::write(folder.join(DLL), b"owned").unwrap();
+        fs::write(folder.join(PLAN), b"plan").unwrap();
+        let record = json!({
+            "owner": OWNER,
+            "files": { "version.dll": digest(b"owned"), "HellgatoStartup.plan": digest(b"plan") }
+        });
+        fs::write(folder.join(MANIFEST), serde_json::to_vec(&record).unwrap()).unwrap();
+        folder
+    }
+
+    fn clean_removal_fixture(folder: PathBuf) {
+        assert!(folder
+            .canonicalize()
+            .unwrap()
+            .starts_with(std::env::temp_dir().canonicalize().unwrap()));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removal_can_retry_after_a_sharing_violation() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+
+        let folder = removal_fixture("retry");
+        let exe = folder.join("StreamDeck.exe");
+        let plan = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(folder.join(PLAN))
+            .unwrap();
+        assert_eq!(remove(&exe).unwrap_err().code, "HOST_REMOVE");
+        assert!(!folder.join(DLL).exists());
+        assert!(folder.join(PLAN).is_file());
+        assert!(folder.join(MANIFEST).is_file());
+
+        drop(plan);
+        assert_eq!(remove(&exe).unwrap()["removed"], true);
+        assert!(!folder.join(PLAN).exists());
+        assert!(!folder.join(MANIFEST).exists());
+        assert_eq!(remove(&exe).unwrap()["removed"], false);
+        clean_removal_fixture(folder);
+    }
+
+    #[test]
+    fn removal_preserves_a_replacement_and_removes_the_other_owned_file() {
+        let folder = removal_fixture("replacement");
+        fs::write(folder.join(DLL), b"replacement").unwrap();
+
+        assert_eq!(remove(&folder.join("StreamDeck.exe")).unwrap()["removed"], true);
+        assert_eq!(fs::read(folder.join(DLL)).unwrap(), b"replacement");
+        assert!(!folder.join(PLAN).exists());
+        assert!(!folder.join(MANIFEST).exists());
+        clean_removal_fixture(folder);
+    }
+
+    #[test]
+    fn removal_reports_a_corrupt_manifest_and_keeps_startup_files() {
+        let folder = removal_fixture("corrupt");
+        fs::write(folder.join(MANIFEST), b"{").unwrap();
+
+        let error = remove(&folder.join("StreamDeck.exe")).unwrap_err();
+        assert_eq!(error.code, "HOST_OWNERSHIP");
+        assert_eq!(fs::read(folder.join(DLL)).unwrap(), b"owned");
+        assert_eq!(fs::read(folder.join(PLAN)).unwrap(), b"plan");
+        assert_eq!(fs::read(folder.join(MANIFEST)).unwrap(), b"{");
+        clean_removal_fixture(folder);
+    }
+
     #[test]
     fn removal_preserves_foreign_files_and_requires_matching_ownership() {
         let folder = std::env::temp_dir().join(format!(
