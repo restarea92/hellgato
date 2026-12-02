@@ -1,5 +1,31 @@
 # @hellgato/windows-release
 
+## 0.4.2
+
+### Patch Changes
+
+- b10fbb0: Read Mirabox N4 Pro input asynchronously on Windows. Add Stream Deck performance presets for 0.125 ms, 4 ms, and Elgato's default.
+- 55d2424: Include the license for the bundled Node.js runtime in the Windows installation.
+- Bundle @hellgato/core and hellgato 0.2.2 in the Windows application.
+  
+  Included SDK changes:
+  
+  Report the bound child port when using an ephemeral port, cancel host checks after repeated session starts, and release sidecar devices after an open times out or is cancelled.
+- 4bbc915: Show the user's current Windows startup preference when upgrading, and keep it unless a different option is selected during setup.
+- 6fcf494: Keep paired devices in the sidebar after an offline USB scan so their saved backups remain accessible.
+- a50b368: Ship Mirabox N4 Pro as the built-in hardware adapter. The unverified N4 / TS10N4 and 293S / TS115 beta adapters are no longer included in the Windows bundle.
+- a80cf2e: Clean up abandoned managed backup workspaces after restart. Preserve completed snapshots when the backup index or temporary cleanup fails.
+- 0093087: Refresh firmware details and compatibility warnings when a USB device reconnects. Paired devices now use updated adapter packages on their next session and stop reconnecting when their adapter is removed.
+- f97e5c0: Release held physical buttons when USB disconnects so host actions stop even while the virtual device stays connected.
+- 290003d: Keep each paired physical device bound to its own Stream Deck session when reconnecting after a restart.
+- 7dcab02: Retry unavailable Stream Deck controls after a manual disconnect and reconnect.
+- 2bac9bf: Send the encoded JPEG dimensions to adapters that rotate rectangular displays by 90 or 270 degrees.
+- 40edfcc: Allow uninstall to finish when Stream Deck startup files are missing or have been replaced, and preserve files that belong to other software.
+- f35a605: Keep the display in its last requested sleep or wake state when a USB device reconnects.
+- aec9ae9: Detect changes across the entire Stream Deck backup before saving it so edits during a backup can be retried.
+- cb8ada2: Allow more time to inspect and install large adapter packages in the Windows app.
+- 7f03071: Preserve the signed-in user's startup and migration settings when another administrator approves an update.
+
 ## 0.4.1
 
 ### Patch Changes
