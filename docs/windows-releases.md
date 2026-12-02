@@ -29,4 +29,4 @@ produce different bytes even at the same commit.
 
 **Windows Rust build** can also be run by itself to produce an installer
 artifact. The runner extracts the reviewed Stream Deck MSI to generate the
-reference layout. The installer ships the Node and Rust runtime without Python.
+reference layout. The Windows input tool builds the startup proxy, generates its plan, and verifies the staged bundle. The build uses Rust, Node, MSVC and Inno Setup. The installer ships the Node and Rust runtime.

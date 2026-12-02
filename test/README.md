@@ -13,4 +13,4 @@ Choose checks for the changed boundary; ordinary PR CI only checks whitespace an
 
 Runtime/fleet simulation and rendered UI commands are in the [Rust app README](../apps/stream-dog/rust/README.md#verification). They do not prove physical USB behavior; use the [hardware checklist](../docs/compatibility/hardware-testing.md).
 
-The SDK IPC tests compile and exercise the Rust simulation worker. The Python suite covers the Windows startup build and host helpers.
+The SDK IPC tests compile and exercise the Rust simulation worker. The Rust Windows input and host worker crates cover startup planning and file ownership. Run the startup proxy fixture with `cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --test`.
