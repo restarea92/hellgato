@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
+import { stageSidecarWorker } from './support/sidecar-worker.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), 'hellgato-candidate-'));
@@ -439,24 +440,15 @@ test('supervised CLI does not read config before start and rejects malformed/ove
   }
 });
 
-test('detached candidate runs actual Python fake worker with manifested runtime and restoration', { skip: process.platform === 'win32' }, async () => {
+test('detached candidate verifies the Rust worker and restores the simulated device', async () => {
   const value = config(); const folder = resolve(value.runtime.manifestPath, '..');
-  const python = execFileSync(process.env.PYTHON ?? 'python', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
-  // Inventory the launcher and the Python worker sources together.
-  const command = join(folder, 'worker-python');
-  writeFileSync(command, `#!/bin/sh\nexec '${python.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o755 });
-  const source = join(folder, 'python'); cpSync(join(root, 'adapters/mirabox-python/src'), source, { recursive: true, filter: path => !path.includes('__pycache__') });
-  const files = [];
-  function inventory(directory) { for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name); if (entry.isDirectory()) inventory(path);
-    else files.push({ path: path.slice(folder.length + 1).replaceAll('\\', '/'), sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
-  } }
-  inventory(folder);
-  const hash = files.find(file => file.path === 'worker-python').sha256;
+  const command = stageSidecarWorker(folder);
+  const hash = createHash('sha256').update(readFileSync(command)).digest('hex');
+  const files = [{ path: basename(command), sha256: hash }];
   writeFileSync(value.runtime.manifestPath, JSON.stringify({ schemaVersion: 1, platform: process.platform, arch: process.arch,
     buildId: 'candidate-test', executableSha256: hash, files }));
   value.runtime.command = command;
-  value.runtime.args = ['-I', '-B', '-c', `import sys;sys.path.insert(0,${JSON.stringify(source)});from hellgato_mirabox.worker import main;raise SystemExit(main())`, '--build-id', 'candidate-test'];
+  value.runtime.args = ['--build-id', 'candidate-test'];
   const configPath = join(folder, 'config.json'); writeFileSync(configPath, JSON.stringify(value));
   let output;
   try { output = execFileSync(process.execPath, [join(runtime, 'candidate-runner.mjs'), '--config', configPath, '--self-test'], { encoding: 'utf8', timeout: 30000 }); }

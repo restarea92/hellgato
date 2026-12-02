@@ -6,11 +6,11 @@ Choose checks for the changed boundary; ordinary PR CI only checks whitespace an
 | --- | --- |
 | Current frame runtime | `node --test test/frame-*.test.mjs test/full-frame-*.test.mjs` |
 | Rust GUI, device or host worker | `cargo test --manifest-path <crate>/Cargo.toml` for the affected crate |
-| Public SDK | `pnpm test:npm`, `pnpm typecheck` |
+| Public SDK | `pnpm test:npm`, `pnpm typecheck`, `node --test test/architecture-ipc.test.mjs` |
 | Windows build inputs | `cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml` |
 | Version metadata | `pnpm test:version`, `pnpm release:metadata:check` |
 | Installer migration | `powershell -NoProfile -File test/test_installer_migration.ps1` |
 
 Runtime/fleet simulation and rendered UI commands are in the [Rust app README](../apps/stream-dog/rust/README.md#verification). They do not prove physical USB behavior; use the [hardware checklist](../docs/compatibility/hardware-testing.md).
 
-The Python suites cover the experimental Mirabox SDK sidecar and Windows native build helpers. The installed app uses the Rust and Node checks above.
+The SDK IPC tests compile and exercise the Rust simulation worker. The Python suite covers the Windows startup build and host helpers.

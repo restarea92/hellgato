@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import { mkdtemp, cp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { stageSidecarWorker } from './support/sidecar-worker.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'hellgato-ipc-'));
@@ -19,18 +20,15 @@ await cp(join(root, 'packages/core/schemas'), join(core, 'schemas'), { recursive
 await writeFile(join(core, 'package.json'), JSON.stringify({ type: 'module', exports: { './contracts': './dist/contracts/index.mjs' } }));
 await cp(join(root, 'packages/hellgato/src/sidecar'), join(facade, 'src/sidecar'), { recursive: true });
 await writeFile(join(facade, 'package.json'), JSON.stringify({ type: 'module', version: '0.1.0', exports: './src/sidecar/index.mjs' }));
-// The real child only sees a detached package copy, proving no app/GUI/repository imports.
-const pythonSource = join(temporary, 'python');
-await cp(join(root, 'adapters/mirabox-python/src'), pythonSource, { recursive: true });
-const python = execFileSync(process.env.PYTHON ?? 'python', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
+const worker = stageSidecarWorker(temporary);
 const { createSidecarAdapter, validateRpcMessage } = await import(pathToFileURL(join(facade, 'src/sidecar/index.mjs')));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const adapters = new Set();
 after(async () => { await Promise.all([...adapters].map(adapter => adapter.stop())); });
 function adapter(extra = {}, workerArgs = []) {
-  const value = createSidecarAdapter({ command: python,
-    args: ['-m', 'hellgato_mirabox.worker', '--backend', 'fake', '--build-id', 'integration-test', ...workerArgs],
-    env: { PYTHONPATH: pythonSource }, expectedBuildId: 'integration-test', requestTimeoutMs: 3000, stopTimeoutMs: 150,
+  const value = createSidecarAdapter({ command: worker,
+    args: ['--backend', 'fake', '--build-id', 'integration-test', ...workerArgs], cwd: temporary,
+    expectedBuildId: 'integration-test', requestTimeoutMs: 3000, stopTimeoutMs: 150,
     ...extra });
   adapters.add(value); return value;
 }
@@ -39,12 +37,10 @@ const frame = (color = [0, 0, 0], sequence = 1, region) => ({ type: 'frame', sur
   data: Buffer.from(Array.from({ length: (region?.width ?? 4) * (region?.height ?? 4) }, () => color).flat()).toString('base64') });
 async function open(value) { await value.start(); const [device] = await value.discover(); await value.open(device.id); return device; }
 
-test('shared IPC fixtures validate identically across the Node and Python implementations', async () => {
+test('the SDK validates the shared IPC envelope fixtures', async () => {
   const fixtures = JSON.parse(await readFile(join(root, 'test/fixtures/architecture-ipc.json'), 'utf8'));
   for (const value of fixtures.valid) assert.equal(validateRpcMessage(value), value);
   for (const value of fixtures.invalid) assert.throws(() => validateRpcMessage(value));
-  const source = 'import json,sys\nfrom hellgato_mirabox.protocol import validate_rpc_message\nf=json.load(open(sys.argv[1]))\nfor x in f["valid"]: validate_rpc_message(x)\nfor x in f["invalid"]:\n try: validate_rpc_message(x)\n except ValueError: pass\n else: raise AssertionError(x)\n';
-  execFileSync(python, ['-c', source, join(root, 'test/fixtures/architecture-ipc.json')], { env: { ...process.env, PYTHONPATH: pythonSource } });
 });
 
 test('construction is inert and preflight rejects bad digest before process startup', async () => {
@@ -52,14 +48,14 @@ test('construction is inert and preflight rejects bad digest before process star
     arch: process.arch, executableSha256: '0'.repeat(64) } });
   assert.equal(value.status, 'idle'); assert.equal(value.pid, null);
   await assert.rejects(value.start(), { code: 'ERR_WORKER_DIGEST' }); assert.equal(value.pid, null);
-  const hash = createHash('sha256').update(await readFile(python)).digest('hex');
+  const hash = createHash('sha256').update(await readFile(worker)).digest('hex');
   const verified = adapter({ manifest: { schemaVersion: 1, buildId: 'integration-test', platform: process.platform,
     arch: process.arch, executableSha256: hash } });
   assert.deepEqual(await verified.preflight(), { verified: true, buildId: 'integration-test' });
   await verified.stop();
 });
 
-test('real Node-Python handshake, explicit discovery/open, concurrent start and repeated stop', async () => {
+test('Node and Rust negotiate the SDK handshake, open a device and stop idempotently', async () => {
   const value = adapter();
   const results = await Promise.all([value.start(), value.start(), value.start()]);
   assert.equal(results[0].protocol.major, 1); assert.equal(results[0].buildId, 'integration-test');
@@ -171,9 +167,8 @@ test('malformed or oversized worker stdout fails closed with bounded buffering',
   }
 });
 
-test('stdin EOF closes a live standalone Python worker cleanly', async () => {
-  const child = spawn(python, ['-m', 'hellgato_mirabox.worker', '--backend', 'fake'], {
-    env: { ...process.env, PYTHONPATH: pythonSource }, stdio: ['pipe', 'pipe', 'pipe'] });
+test('stdin EOF closes the standalone worker cleanly', async () => {
+  const child = spawn(worker, ['--backend', 'fake'], { cwd: temporary, stdio: ['pipe', 'pipe', 'pipe'] });
   const output = []; let partial = '';
   child.stdout.on('data', chunk => {
     partial += chunk.toString(); let index;
@@ -211,7 +206,7 @@ setTimeout(()=>console.log('{}'),40); } }}); setInterval(()=>{},1000);`;
   await value.stop(); assert.equal(value.pid, null);
 });
 
-test('facade session composes with the real standalone Python worker and controls', async () => {
+test('facade session composes with the standalone worker and controls', async () => {
   const { EventEmitter } = await import('node:events');
   const { createSession } = await import('../packages/hellgato/src/session/index.mjs');
   const { createSimulatorProfile } = await import('../packages/hellgato/src/testing/index.mjs');
