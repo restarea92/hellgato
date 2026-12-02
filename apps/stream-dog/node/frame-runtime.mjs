@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createFullFramePreview } from './full-frame-preview.mjs';
 import { FrameRuntimeManager, writeRuntimeJson } from './frame-runtime-manager.mjs';
 import { createFrameRuntimeApi } from './frame-runtime-api.mjs';
+import { recoverInterruptedBackups } from './frame-device-backups.mjs';
 
 export async function startFrameRuntime(config, dependencies = {}) {
   if (!config.stateDir || !config.settingsPath) throw new TypeError('Explicit runtime state paths are required');
@@ -25,6 +26,8 @@ export async function startFrameRuntime(config, dependencies = {}) {
         serial: manager.getState().settings.identity.childSerial, autoReconnect: true });
     }
     manager.resume();
+    void recoverInterruptedBackups(resolve(config.stateDir, 'backups')).catch(error =>
+      process.stderr.write(`Interrupted backup cleanup failed: ${error.message}\n`));
     return { manager, descriptor, close, preview };
   } catch (error) { await close(); throw error; }
 }

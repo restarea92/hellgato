@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink, lstat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import fsPromises, { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink, lstat, readdir, rename } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDeviceBackup, listDeviceBackups, manageDeviceBackup } from '../apps/stream-dog/node/frame-device-backups.mjs';
+import { createDeviceBackup, listDeviceBackups, manageDeviceBackup, recoverInterruptedBackups } from '../apps/stream-dog/node/frame-device-backups.mjs';
 
 test('device snapshots include matching profiles and shared data, preserve order and manage only owned backups', async t => {
   const temporary = await mkdtemp(join(tmpdir(), 'hellgato-backups-'));
@@ -54,4 +58,98 @@ test('device snapshots include matching profiles and shared data, preserve order
   assert.equal((await listDeviceBackups(root, device.serial)).entries.length, 1);
   assert.equal(await readFile(join(source, 'Plugins/file'), 'utf8'), 'Plugins');
   await access(exported.path);
+});
+
+async function managedBackupFixture(t) {
+  const temporary = await mkdtemp(join(tmpdir(), 'hellgato-managed-backup-'));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const streamDeckRoot = join(temporary, 'StreamDeck'), root = join(temporary, 'backups');
+  const settingsPath = join(temporary, 'settings.json');
+  const device = { serial: 'HGMOCK000003', id: 'one', adapterId: 'fixture', modelId: 'test' };
+  const profile = join(streamDeckRoot, 'ProfilesV3', 'one.sdProfile');
+  await mkdir(profile, { recursive: true });
+  await writeFile(join(profile, 'manifest.json'), JSON.stringify({ Device: { UUID: `@(128)[4057/132/${device.serial}]` } }));
+  await writeFile(settingsPath, '{}');
+  return { root, device, streamDeckRoot, settingsPath, includeRegistry: false };
+}
+
+test('cleanup failure after commit does not change the managed backup result', async t => {
+  const params = await managedBackupFixture(t);
+  const remove = fsPromises.rm;
+  const failure = t.mock.method(fsPromises, 'rm', async (path, options) => {
+    if (path.endsWith('staging-owner.json')) throw Object.assign(new Error('Sharing violation'), { code: 'EBUSY' });
+    return remove(path, options);
+  });
+  syncBuiltinESMExports();
+  let backup;
+  try {
+    backup = await createDeviceBackup(params);
+  } finally {
+    failure.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  assert.ok(failure.mock.calls.some(call => call.arguments[0].endsWith('staging-owner.json')));
+  const list = await listDeviceBackups(params.root, params.device.serial);
+  assert.deepEqual(list.entries.map(entry => entry.id), [backup.id]);
+  assert.equal(JSON.parse(await readFile(join(backup.path, 'backup.json'), 'utf8')).id, backup.id);
+});
+
+test('index failure preserves the renamed backup and its ownership marker', async t => {
+  const params = await managedBackupFixture(t);
+  const folder = join(params.root, params.device.serial);
+  const originalRename = fsPromises.rename;
+  const failure = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to === join(folder, 'index.json')) throw Object.assign(new Error('Cannot commit the index'), { code: 'EBUSY' });
+    return originalRename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(createDeviceBackup(params), /Cannot commit the index/);
+  } finally {
+    failure.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  const wrapper = (await readdir(folder)).find(name => name.startsWith('.hellgato-'));
+  assert.ok(wrapper);
+  const { id } = JSON.parse(await readFile(join(folder, wrapper, 'staging-owner.json'), 'utf8'));
+  assert.equal(JSON.parse(await readFile(join(folder, id, 'backup.json'), 'utf8')).id, id);
+  assert.deepEqual((await listDeviceBackups(params.root, params.device.serial)).entries, []);
+});
+
+test('recovery reclaims only abandoned managed staging and is safe alongside listing', async t => {
+  const { root, device: { serial } } = await managedBackupFixture(t);
+  const folder = join(root, serial);
+  const owner = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  assert.deepEqual(await once(owner, 'exit'), [0, null]);
+  const abandonedPid = owner.pid;
+  async function stage(pid, ownerSerial = serial) {
+    const id = randomUUID(), wrapper = join(folder, `.hellgato-${id}-${pid}.partial`);
+    const snapshot = join(wrapper, 'snapshot');
+    await mkdir(snapshot, { recursive: true });
+    await writeFile(join(snapshot, 'payload'), 'backup data');
+    await writeFile(join(wrapper, 'staging-owner.json'), JSON.stringify({ format: 'hellgato-managed-staging-v1', id, serial: ownerSerial, pid }));
+    return { id, wrapper, snapshot, final: join(folder, id) };
+  }
+
+  const abandoned = await stage(abandonedPid);
+  const live = await stage(process.pid);
+  const otherDevice = await stage(abandonedPid, 'HGMOCK000004');
+  const unindexed = await stage(abandonedPid);
+  const committed = await stage(abandonedPid);
+  await rename(unindexed.snapshot, unindexed.final);
+  await rename(committed.snapshot, committed.final);
+  await writeFile(join(folder, 'index.json'), JSON.stringify([{ id: committed.id }]));
+  const legacy = join(folder, `${randomUUID()}.partial`);
+  await mkdir(legacy);
+
+  const [, list] = await Promise.all([recoverInterruptedBackups(root), listDeviceBackups(root, serial)]);
+  assert.deepEqual(list.entries, [{ id: committed.id }]);
+  for (const path of [abandoned.wrapper, committed.wrapper]) await assert.rejects(access(path), { code: 'ENOENT' });
+  for (const path of [live.snapshot, otherDevice.snapshot, unindexed.final, unindexed.wrapper, committed.final, legacy]) await access(path);
+
+  const abandonedLater = await stage(abandonedPid);
+  await listDeviceBackups(root, serial);
+  await assert.rejects(access(abandonedLater.wrapper), { code: 'ENOENT' });
 });

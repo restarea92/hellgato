@@ -1,14 +1,22 @@
-import { mkdir, readdir, readFile, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
+import { mkdir, rmdir, readdir, readFile, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve, join, relative, isAbsolute, dirname } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+const deviceSerial = /^HGMOCK\d{6}$/;
+const stagingName = /^\.hellgato-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-([1-9]\d{0,9})\.partial$/;
+const ownerFile = 'staging-owner.json';
+const ownerRecord = (id, serial, pid) => JSON.stringify({ format: 'hellgato-managed-staging-v1', id, serial, pid });
+
 const run = promisify(execFile);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
 const missing = error => error.code === 'ENOENT';
 const changedSource = '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.';
+function logCleanupFailure(error) {
+  if (!missing(error)) process.stderr.write(`Backup workspace cleanup failed: ${error.message}\n`);
+}
 async function plain(path) {
   const value = await lstat(path);
   requireValue(!value.isSymbolicLink(), 'Backup paths cannot be redirected');
@@ -20,14 +28,59 @@ async function writeJson(path, value) {
   await writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
   await rename(temporary, path);
 }
-async function directory(root, serial) {
-  requireValue(/^HGMOCK\d{6}$/.test(serial), 'Invalid backup device identity');
-  const folder = join(resolve(root), serial);
-  await mkdir(folder, { recursive: true });
+async function checkDirectory(folder) {
   for (let path = folder; ; path = dirname(path)) {
     requireValue((await plain(path)).isDirectory(), 'Invalid backup directory');
     if (dirname(path) === path) break;
   }
+}
+async function removeManagedStaging(folder) {
+  // Keep proof of ownership until all potentially large payloads are gone, even
+  // if the app exits again while reclaiming a previous run's workspace.
+  await rm(join(folder, 'snapshot'), { recursive: true, force: true });
+  await rm(join(folder, ownerFile), { force: true });
+  await rmdir(folder);
+}
+async function removeAbandonedStaging(folder, serial) {
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const match = stagingName.exec(entry.name);
+    if (!entry.isDirectory() || !match) continue;
+    const pid = Number(match[2]);
+    try { process.kill(pid, 0); continue; } catch (error) {
+      if (error.code !== 'ESRCH') continue;
+    }
+    const staging = join(folder, entry.name), marker = join(staging, ownerFile);
+    try {
+      if (!(await lstat(staging)).isDirectory()) continue;
+      const expected = ownerRecord(match[1], serial, pid);
+      const info = await lstat(marker);
+      if (!info.isFile() || info.size !== Buffer.byteLength(expected) || await readFile(marker, 'utf8') !== expected) continue;
+      const id = match[1];
+      const finalSnapshot = await lstat(join(folder, id)).catch(error => { if (!missing(error)) throw error; });
+      if (finalSnapshot && !(await index(folder)).some(item => item.id === id)) continue;
+      await removeManagedStaging(staging);
+    } catch (error) { logCleanupFailure(error); }
+  }
+}
+export async function recoverInterruptedBackups(root) {
+  const folder = resolve(root);
+  try { await checkDirectory(folder); } catch (error) { if (missing(error)) return; throw error; }
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.isDirectory() && deviceSerial.test(entry.name)) {
+      const device = join(folder, entry.name);
+      await checkDirectory(device);
+      await removeAbandonedStaging(device, entry.name);
+    }
+  }
+}
+async function directory(root, serial) {
+  requireValue(deviceSerial.test(serial), 'Invalid backup device identity');
+  const folder = join(resolve(root), serial);
+  await mkdir(folder, { recursive: true });
+  await checkDirectory(folder);
+  // A sharing violation or concurrent cleanup can be retried on later access.
+  // An abandoned workspace must not block operations on completed backups.
+  await removeAbandonedStaging(folder, serial).catch(logCleanupFailure);
   return folder;
 }
 async function index(folder) {
@@ -99,12 +152,18 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
   const inside = relative(source, parent);
   requireValue(inside.startsWith('..') || isAbsolute(inside), 'Do not save backups inside Stream Deck data');
   const target = join(parent, destination ? `Hellgato-${device.serial}-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}` : id);
-  const staging = target + '.partial';
-  await mkdir(staging);
+  const temporary = destination ? target + '.partial' : join(folder, `.hellgato-${id}-${process.pid}.partial`);
+  await mkdir(temporary);
+  const staging = destination ? temporary : join(temporary, 'snapshot');
+  let cleanupWorkspace = true;
   const files = [], skippedLinks = [];
   const observations = new Map();
   const backup = { base: staging, inventory: files, observations, directories: new Map(), brokenLinks: [] };
   try {
+    if (!destination) {
+      await writeFile(join(temporary, ownerFile), ownerRecord(id, device.serial, process.pid), { flag: 'wx' });
+      await mkdir(staging);
+    }
     let profiles = 0;
     const profileRoot = join(source, 'ProfilesV3');
     await plain(source); await plain(profileRoot);
@@ -148,11 +207,17 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       profiles, shared, skippedLinks, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
     await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, files });
     await rename(staging, target);
-    if (!destination) await writeJson(join(folder, 'index.json'), [entry, ...entries]);
+    cleanupWorkspace = false;
+    if (!destination) {
+      await writeJson(join(folder, 'index.json'), [entry, ...entries]);
+      cleanupWorkspace = true;
+    }
     return { ...entry, path: target, managed: !destination };
-  } catch (error) {
-    await rm(staging, { recursive: true, force: true });
-    throw error;
+  } finally {
+    if (cleanupWorkspace) {
+      if (destination) await rm(staging, { recursive: true, force: true }).catch(logCleanupFailure);
+      else await removeManagedStaging(temporary).catch(logCleanupFailure);
+    }
   }
 }
 
