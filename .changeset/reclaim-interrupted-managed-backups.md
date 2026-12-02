@@ -2,4 +2,4 @@
 "@hellgato/windows-release": patch
 ---
 
-Recover disk space used by interrupted managed backups after the app restarts.
+Clean up abandoned managed backup workspaces after restart. Preserve completed snapshots when the backup index or temporary cleanup fails.

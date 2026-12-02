@@ -14,6 +14,9 @@ const run = promisify(execFile);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
 const missing = error => error.code === 'ENOENT';
 const changedSource = '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.';
+function logCleanupFailure(error) {
+  if (!missing(error)) process.stderr.write(`Backup workspace cleanup failed: ${error.message}\n`);
+}
 async function plain(path) {
   const value = await lstat(path);
   requireValue(!value.isSymbolicLink(), 'Backup paths cannot be redirected');
@@ -48,11 +51,15 @@ async function removeAbandonedStaging(folder, serial) {
     }
     const staging = join(folder, entry.name), marker = join(staging, ownerFile);
     try {
+      if (!(await lstat(staging)).isDirectory()) continue;
       const expected = ownerRecord(match[1], serial, pid);
       const info = await lstat(marker);
       if (!info.isFile() || info.size !== Buffer.byteLength(expected) || await readFile(marker, 'utf8') !== expected) continue;
+      const id = match[1];
+      const finalSnapshot = await lstat(join(folder, id)).catch(error => { if (!missing(error)) throw error; });
+      if (finalSnapshot && !(await index(folder)).some(item => item.id === id)) continue;
       await removeManagedStaging(staging);
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { logCleanupFailure(error); }
   }
 }
 export async function recoverInterruptedBackups(root) {
@@ -73,9 +80,7 @@ async function directory(root, serial) {
   await checkDirectory(folder);
   // A sharing violation or concurrent cleanup can be retried on later access.
   // An abandoned workspace must not block operations on completed backups.
-  await removeAbandonedStaging(folder, serial).catch(error => {
-    if (!missing(error)) process.stderr.write(`Interrupted backup cleanup failed: ${error.message}\n`);
-  });
+  await removeAbandonedStaging(folder, serial).catch(logCleanupFailure);
   return folder;
 }
 async function index(folder) {
@@ -150,6 +155,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
   const temporary = destination ? target + '.partial' : join(folder, `.hellgato-${id}-${process.pid}.partial`);
   await mkdir(temporary);
   const staging = destination ? temporary : join(temporary, 'snapshot');
+  let cleanupWorkspace = true;
   const files = [], skippedLinks = [];
   const observations = new Map();
   const backup = { base: staging, inventory: files, observations, directories: new Map(), brokenLinks: [] };
@@ -201,11 +207,17 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       profiles, shared, skippedLinks, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
     await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, files });
     await rename(staging, target);
-    if (!destination) await writeJson(join(folder, 'index.json'), [entry, ...entries]);
+    cleanupWorkspace = false;
+    if (!destination) {
+      await writeJson(join(folder, 'index.json'), [entry, ...entries]);
+      cleanupWorkspace = true;
+    }
     return { ...entry, path: target, managed: !destination };
   } finally {
-    if (destination) await rm(staging, { recursive: true, force: true });
-    else await removeManagedStaging(temporary);
+    if (cleanupWorkspace) {
+      if (destination) await rm(staging, { recursive: true, force: true }).catch(logCleanupFailure);
+      else await removeManagedStaging(temporary).catch(logCleanupFailure);
+    }
   }
 }
 
