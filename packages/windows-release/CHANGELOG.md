@@ -1,5 +1,13 @@
 # @hellgato/windows-release
 
+## 0.5.3
+
+### Patch Changes
+
+- 3fe8c4e: Show average frame processing time over the past second while the Stream panel is visible.
+- cb02461: Display N4 Pro key images at their full 120×120 resolution with a three-pixel top margin.
+- 593ee90: Guide users through installing the Elgato Stream Deck app before continuing Windows setup.
+
 ## 0.5.2
 
 ### Patch Changes
