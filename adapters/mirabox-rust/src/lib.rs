@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 pub const EXPECTED_FIRMWARE: &str = "V4.N4 Pro E.02.010";
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 pub const MAX_MESSAGE_BYTES: usize = 1_500_000;
+const N4_PRO_KEY_SIZE: i32 = 120;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AdapterError {
@@ -43,10 +44,12 @@ pub fn descriptor() -> Value {
     }
     let keys: Vec<Value> = (0..10)
         .map(|index| {
+            let center_x = 63 + (index % 5) * 169;
+            let center_y = if index < 5 { 63 } else { 235 };
             json!({
                 "id": format!("key:{index}"),
-                "rect": [7 + (index % 5) * 169, 5 + (index / 5) * 174, 112, 112],
-                "sourceWidth": 120, "sourceHeight": 120,
+                "rect": [center_x - N4_PRO_KEY_SIZE / 2, center_y - N4_PRO_KEY_SIZE / 2, N4_PRO_KEY_SIZE, N4_PRO_KEY_SIZE],
+                "sourceWidth": N4_PRO_KEY_SIZE, "sourceHeight": N4_PRO_KEY_SIZE,
             })
         })
         .collect();
@@ -86,7 +89,7 @@ pub fn device_descriptor(id: &str, simulation: bool) -> Value {
         return value;
     }
     let mut displays: Vec<Value> = (0..10).map(|index| json!({
-        "id":format!("key:{index}"),"width":112,"height":112,"format":"jpeg","partial":false,
+        "id":format!("key:{index}"),"width":N4_PRO_KEY_SIZE,"height":N4_PRO_KEY_SIZE,"format":"jpeg","partial":false,
     })).collect();
     displays.push(json!({"id":"touch","width":800,"height":100,"format":"jpeg","partial":true}));
     displays.push(json!({"id":"lcd","width":800,"height":480,"format":"jpeg","partial":false}));
