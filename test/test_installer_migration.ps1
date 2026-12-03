@@ -1,3 +1,4 @@
+param([string]$Iscc)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\setup-user.ps1')
 
@@ -13,6 +14,32 @@ function Assert-Throws([scriptblock]$Action, [string]$Message) {
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('hellgato-installer-test-' + [Guid]::NewGuid())
 [IO.Directory]::CreateDirectory($fixture) | Out-Null
 try {
+    if ($Iscc) {
+        Assert-True (-not (Test-Path (Join-Path $env:ProgramW6432 'USBip\usbip.exe'))) 'Run this case on a clean Windows runner.'
+        $bundle = New-Item -ItemType Directory -Path (Join-Path $fixture 'bundle')
+        $marker = Join-Path $fixture 'executed.txt'
+        $stub = Join-Path $fixture 'prerequisite.exe'
+        Add-Type -OutputAssembly $stub -OutputType ConsoleApplication -TypeDefinition @"
+public class SetupFixture {
+    public static int Main() { System.IO.File.WriteAllText(@"$marker", "ran"); return 1; }
+}
+"@
+        Copy-Item $stub (Join-Path $bundle.FullName 'HellgatoStreamDog.exe')
+        $scriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\stream-dog-rust.iss'
+        & $Iscc /Q "/O$fixture" /FSetup "/DBundleDir=$($bundle.FullName)" "/DStreamDeckExe=$stub" "/DUsbIpInstaller=$stub" $scriptPath
+        Assert-True ($LASTEXITCODE -eq 0) 'The production installer script must compile.'
+        $log = Join-Path $fixture 'silent.log'
+        $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LANG=english', '/TASKS=!autostart',
+            ('/LOG="' + $log + '"'), ('/DIR="' + $fixture + '\installed"'))
+        $setup = Start-Process (Join-Path $fixture 'Setup.exe') -PassThru -ArgumentList $arguments
+        $null = $setup.Handle
+        if (-not $setup.WaitForExit(30000)) {
+            taskkill /PID $setup.Id /T /F
+            throw 'Silent setup timed out.'
+        }
+        Assert-True ($setup.ExitCode -eq 7 -and (Get-Content -LiteralPath $log -Raw) -match 'usbip-win2') 'Silent setup must stop at the missing USB/IP prerequisite.'
+        Assert-True (-not (Test-Path $marker)) 'Silent setup must leave the driver installer and app untouched.'
+    }
     $script:PersistentLog = Join-Path $fixture 'setup.log'
     [IO.File]::WriteAllText($script:PersistentLog, ('x' * (3 * 1024 * 1024)))
     for ($i = 0; $i -lt 300; $i++) { Write-SetupLog ('event ' + ('x' * 16000)) }

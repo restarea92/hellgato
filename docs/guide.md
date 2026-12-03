@@ -4,8 +4,8 @@ The Windows x64 release bundles a Rust management app, the Node core and the Mir
 
 ## Installation and updates
 
-1. Install Stream Deck 7.6.0.23012 and the signed x64 usbip-win2 Windows client.
-2. Download the installer and checksum from the [latest Windows release](https://github.com/restarea92/hellgato/releases/latest), finish active work, then run setup. The installer is unsigned.
+1. Install the official Stream Deck app.
+2. Download the installer and checksum from the [latest Windows release](https://github.com/restarea92/hellgato/releases/latest), then run setup. The Hellgato installer is unsigned. On x64 PCs, setup offers the bundled, signed `usbip-win2` installer if the client is missing or unavailable. Finish USB transfers and recordings before accepting. Driver installation restarts USB hubs. If setup asks you to restart Windows, follow the on-screen instructions.
 3. Setup closes Hellgato and Stream Deck, installs the adapter-defined Stream Dog N4 Pro model, and copies matching network-device profiles to its new USB identity. Source profiles, settings and plugins remain in place. Stream Deck reopens afterward if it was running.
 4. Open Stream Dog, select the Mirabox N4 Pro adapter, discover the USB device and connect it. Close other software using the same USB device, including REA Bridge.
 5. Stream Deck discovers **Stream Dog N4 Pro** as an independent USB model with ten keys, four dials and a touch strip. No Network Device pairing is needed.

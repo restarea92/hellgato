@@ -74,6 +74,8 @@ jobs:
     permissions:
       actions: read
       contents: write
+    outputs:
+      issues: ${{ steps.publication.outputs.release-issues }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -99,6 +101,7 @@ jobs:
           path: dist
           digest-mismatch: error
       - name: Verify assets and prepare the Windows release
+        id: publication
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SOURCE_SHA: ${{ needs.preflight.outputs.source-sha }}
@@ -118,3 +121,20 @@ jobs:
           else
             node scripts/draft-windows-release.mjs prepare
           fi
+
+  close-released-issues:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.issues != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close issues fixed in this Windows release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ISSUES: ${{ needs.release.outputs.issues }}
+        run: |
+          jq -r '.[]' <<< "$RELEASE_ISSUES" | while read -r issue; do
+            gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed
+          done
