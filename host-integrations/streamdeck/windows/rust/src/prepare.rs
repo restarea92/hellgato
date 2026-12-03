@@ -59,7 +59,9 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
     }
     let value = parse_owned_manifest(&read(&path)?)?;
     for name in [DLL, PLAN, LINEUP] {
-        if !value["files"].get(name).is_some() { continue; }
+        if !value["files"].get(name).is_some() {
+            continue;
+        }
         let expected = &value["files"][name];
         if expected.as_str() != Some(file_digest(&folder.join(name))?.as_str()) {
             return Err(HostError::new(
@@ -75,8 +77,79 @@ pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> 
     prepare_with_lineup(executable, expected, proxy, plan, None)
 }
 
-pub fn prepare_with_lineup(executable: &Path, expected: &str, proxy: &Path, plan: &Path, lineup: Option<&Path>) -> Result<Value> {
-    validate_host_file(executable, expected)?;
+pub fn prepare_bundled_layout(
+    executable: &Path,
+    expected: &str,
+    proxy: &Path,
+    plan: &Path,
+    lineup: Option<&Path>,
+) -> Result<Value> {
+    match prepare_with_lineup(executable, expected, proxy, plan, lineup) {
+        Err(error) if error.code == "HOST_IDENTITY" => {
+            if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(error);
+            }
+            let bytes = read(plan)?;
+            let reference = bytes
+                .get(36..68)
+                .ok_or_else(|| HostError::new("HOST_PLAN", "Missing layout reference digest"))?;
+            let reference_hex: String = reference.iter().map(|b| format!("{b:02x}")).collect();
+            let image = read(executable)?;
+            let host_digest = digest(&image);
+            if !expected.eq_ignore_ascii_case(&reference_hex) && reference_hex != host_digest {
+                return Err(HostError::new(
+                    "HOST_PLAN",
+                    "Bundled layout and configured host digest disagree",
+                ));
+            }
+            if reference_hex == host_digest {
+                return prepare_with_lineup(executable, &host_digest, proxy, plan, lineup);
+            }
+            let (discovered, metadata) = match crate::startup_plan::build(&image) {
+                Ok(value) => value,
+                Err(error) => {
+                    let comparison = crate::layout_compatibility::check(&image, &bytes)?;
+                    return Ok(json!({
+                        "prepared": false, "changed": false,
+                        "layoutCompatibility": { "matched": comparison.matched, "total": comparison.total },
+                        "discoveryError": error.to_string()
+                    }));
+                }
+            };
+            if metadata["sha256"] != host_digest {
+                return Err(HostError::new(
+                    "HOST_IDENTITY",
+                    "Discovered plan does not match the host",
+                ));
+            }
+            if !proxy.is_absolute()
+                || !plan.is_absolute()
+                || lineup.is_some_and(|p| !p.is_absolute())
+            {
+                return Err(HostError::new(
+                    "HOST_PATH",
+                    "Absolute reviewed startup files are required",
+                ));
+            }
+            prepare_bytes(
+                executable,
+                &host_digest,
+                read(proxy)?,
+                discovered,
+                lineup.map(read).transpose()?,
+            )
+        }
+        result => result,
+    }
+}
+
+pub fn prepare_with_lineup(
+    executable: &Path,
+    expected: &str,
+    proxy: &Path,
+    plan: &Path,
+    lineup: Option<&Path>,
+) -> Result<Value> {
     if !proxy.is_absolute() || !plan.is_absolute() {
         return Err(HostError::new(
             "HOST_PATH",
@@ -84,13 +157,30 @@ pub fn prepare_with_lineup(executable: &Path, expected: &str, proxy: &Path, plan
         ));
     }
     if lineup.is_some_and(|path| !path.is_absolute()) {
-        return Err(HostError::new("HOST_PATH", "An absolute lineup file is required"));
+        return Err(HostError::new(
+            "HOST_PATH",
+            "An absolute lineup file is required",
+        ));
     }
     let (proxy, plan) = (read(proxy)?, read(plan)?);
     let lineup = lineup.map(read).transpose()?;
+    prepare_bytes(executable, expected, proxy, plan, lineup)
+}
+
+fn prepare_bytes(
+    executable: &Path,
+    expected: &str,
+    proxy: Vec<u8>,
+    plan: Vec<u8>,
+    lineup: Option<Vec<u8>>,
+) -> Result<Value> {
+    validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" || bytes[8..12] != [1,0,0,0] {
-            return Err(HostError::new("HOST_PLAN", "Invalid device lineup configuration"));
+        if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" || bytes[8..12] != [1, 0, 0, 0] {
+            return Err(HostError::new(
+                "HOST_PLAN",
+                "Invalid device lineup configuration",
+            ));
         }
     }
     if !proxy.starts_with(b"MZ")
@@ -115,7 +205,9 @@ pub fn prepare_with_lineup(executable: &Path, expected: &str, proxy: &Path, plan
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
     let mut record = json!({"owner":OWNER,"executableSha256":expected.to_ascii_lowercase(),"files":{"version.dll":digest(&proxy),"HellgatoStartup.plan":digest(&plan)}});
-    if let Some(bytes) = &lineup { record["files"][LINEUP] = json!(digest(bytes)); }
+    if let Some(bytes) = &lineup {
+        record["files"][LINEUP] = json!(digest(bytes));
+    }
     if validate_owned(folder)?.as_ref() == Some(&record) {
         return Ok(json!({"prepared":true,"changed":false}));
     }
@@ -129,7 +221,9 @@ pub fn prepare_with_lineup(executable: &Path, expected: &str, proxy: &Path, plan
     let mut contents = BTreeMap::new();
     contents.insert(DLL, proxy);
     contents.insert(PLAN, plan);
-    if let Some(bytes) = lineup { contents.insert(LINEUP, bytes); }
+    if let Some(bytes) = lineup {
+        contents.insert(LINEUP, bytes);
+    }
     contents.insert(
         MANIFEST,
         serde_json::to_vec_pretty(&record)
@@ -172,7 +266,9 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
             file.sync_all()?;
         }
         for name in [DLL, PLAN, LINEUP, MANIFEST] {
-            if !contents.contains_key(name) { continue; }
+            if !contents.contains_key(name) {
+                continue;
+            }
             let temporary = &staged.iter().find(|entry| entry.0 == name).unwrap().1;
             fs::rename(temporary, folder.join(name))?;
             changed.push(name);
@@ -238,7 +334,9 @@ pub fn remove(executable: &Path) -> Result<Value> {
         ));
     }
     for name in [DLL, PLAN, LINEUP] {
-        if record["files"].get(name).is_none() { continue; }
+        if record["files"].get(name).is_none() {
+            continue;
+        }
         let path = folder.join(name);
         if regular_file(&path)? && record["files"][name].as_str() == Some(&file_digest(&path)?) {
             fs::remove_file(&path)
@@ -270,7 +368,10 @@ mod tests {
         assert!(validate_owned(&folder).unwrap().is_some());
         fs::write(folder.join(LINEUP), b"another owner").unwrap();
         assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
-        assert_eq!(remove(&folder.join("StreamDeck.exe")).unwrap()["removed"], true);
+        assert_eq!(
+            remove(&folder.join("StreamDeck.exe")).unwrap()["removed"],
+            true
+        );
         assert_eq!(fs::read(folder.join(LINEUP)).unwrap(), b"another owner");
         clean_removal_fixture(folder);
     }

@@ -53,6 +53,18 @@ function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
     }
 }
 
+function Write-HostOperationResult([string]$Operation,[int]$ExitCode,[string]$OutputJson) {
+    if ($Operation -eq 'PrepareHost' -and $ExitCode -eq 3) {
+        $comparison = (ConvertFrom-Json -InputObject $OutputJson).layoutCompatibility
+        if ($null -eq $comparison.matched -or $comparison.total -lt 1) { throw 'Missing host layout comparison' }
+        $message = "Stream Deck layout comparison matched $($comparison.matched) of $($comparison.total) locations. Automatic structural discovery failed; a layout update for the installed build is required."
+        Write-SetupLog $message
+        Write-Warning $message
+    } elseif ($ExitCode -ne 0) {
+        throw "Host startup integration operation failed: $OutputJson"
+    }
+}
+
 function Invoke-RustUserSetup {
     $destination=Test-RustInstallPath $InstallDir
     $localData=[Environment]::GetFolderPath('LocalApplicationData')
@@ -78,12 +90,11 @@ function Invoke-RustUserSetup {
     }
     if($taskMode -in @('PrepareHost','RemoveHost')){
         $config=Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw|ConvertFrom-Json
-        if($taskMode -eq 'PrepareHost' -and (Get-FileHash -LiteralPath $config.service.host.executable -Algorithm SHA256).Hash -ine $config.service.host.executableSha256){Write-Warning 'Untested Stream Deck build: connection is allowed; native layout preparation is unavailable.';return}
         $arguments=@($(if($taskMode -eq 'RemoveHost'){'--remove'}else{'--prepare'}),'--exe',$config.service.host.executable,'--sha256',$config.service.host.executableSha256)
         if($taskMode -eq 'PrepareHost'){$arguments+=@('--proxy',(Join-Path $destination $config.startupProxy),'--plan',(Join-Path $destination $config.startupPlan))}
         if($taskMode -eq 'PrepareHost' -and $config.startupLineup){$arguments+=@('--lineup',(Join-Path $destination $config.startupLineup))}
-        & (Join-Path $destination $config.hostWorker) @arguments
-        if($LASTEXITCODE){throw 'Host startup integration operation failed'}
+        $output = & (Join-Path $destination $config.hostWorker) @arguments
+        Write-HostOperationResult $taskMode $LASTEXITCODE ($output -join [Environment]::NewLine)
         return
     }
     if($taskMode -eq 'MigrateProfiles'){

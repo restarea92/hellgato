@@ -253,9 +253,6 @@ pub fn prepare_host(bundle: &Path) -> Result<String, String> {
     let digest = config["service"]["host"]["executableSha256"]
         .as_str()
         .ok_or("Missing host digest")?;
-    if hellgato_windows_host::file_digest(&executable).map_err(|error|error.to_string())? != digest.to_ascii_lowercase() {
-        return Ok("호환성을 확인하지 않은 Stream Deck 버전입니다. 연결은 허용되지만 화면 확장 등 일부 기능에 문제가 있을 수 있습니다.".into());
-    }
     let proxy = bundle.join(
         config["startupProxy"]
             .as_str()
@@ -267,7 +264,16 @@ pub fn prepare_host(bundle: &Path) -> Result<String, String> {
             .ok_or("Missing reviewed startup plan")?,
     );
     let lineup = config["startupLineup"].as_str().map(|path| bundle.join(path));
-    match hellgato_windows_host::prepare::prepare_with_lineup(&executable, digest, &proxy, &plan, lineup.as_deref()) {
+    match hellgato_windows_host::prepare::prepare_bundled_layout(&executable, digest, &proxy, &plan, lineup.as_deref()) {
+        Ok(value) if value["prepared"] == false => {
+            let comparison = &value["layoutCompatibility"];
+            let (matched, total) = (&comparison["matched"], &comparison["total"]);
+            Ok(if matched == total {
+                format!("화면 확장 검사 위치 {total}곳이 모두 일치하지만 자동 위치 탐색에 실패했습니다. 현재 Stream Deck 빌드용 확장이 필요합니다.")
+            } else {
+                format!("화면 확장 검사 위치 {total}곳 중 {matched}곳이 일치하고 자동 위치 탐색에 실패했습니다. 현재 Stream Deck 빌드용 확장이 필요합니다.")
+            })
+        }
         Ok(value) => Ok(if value["changed"] == true {
             "준비가 완료됐습니다. Stream Deck를 직접 열어주세요."
         } else {
