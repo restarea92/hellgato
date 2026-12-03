@@ -7,7 +7,7 @@ import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-regi
 import { createFrameRuntimeApi } from '../apps/stream-dog/node/frame-runtime-api.mjs';
 import { adapterFixture, deferred, until } from './helpers/frame-runtime-fixture.mjs';
 
-async function managerFixture(t, { knobBrightness = false, vibration = false, physicalConnected = true, writeVibration = () => {} } = {}) {
+async function managerFixture(t, { knobBrightness = false, vibration = false, physicalConnected = true, writeVibration = () => {}, streamLatency } = {}) {
   const fixture = await adapterFixture(t);
   const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
     builtInAdapters: [fixture.path], fake: true, retryMs: () => 5,
@@ -34,7 +34,8 @@ async function managerFixture(t, { knobBrightness = false, vibration = false, ph
     });
     options.onState(state);
     const stop = async () => { options.onState({ deviceConnected: false, hostConnected: false }); done.resolve(); };
-    return { stop, completion: done.promise, input: async event => {inputs.push(event);}, control: async payload => {
+    return { stop, completion: done.promise, streamLatency: active => streamLatency?.(value.deviceId, active) ?? null,
+      input: async event => {inputs.push(event);}, control: async payload => {
       controls.push(payload);
       if (payload.control === 'vibration') {
         await writeVibration(payload.value);
@@ -193,6 +194,41 @@ test('native knob controls authenticate, save only final values and restore the 
   await restarted.command('connect'); await until(() => restarted.getState().runtime.state === 'running');
   assert.equal(f.starts[1].knobBrightness, 44);
   assert.equal(restarted.nativeState().serial, f.identity.childSerial);
+});
+
+test('stream polling observes only the displayed device and releases it when the view closes', async t => {
+  const calls = [];
+  const f = await managerFixture(t, { streamLatency(id, active) {
+    calls.push([id, active]);
+    return { meanMs: 12.5, validForMs: 625 };
+  } });
+  const adapterId = f.manifest.id;
+  await f.manager.command('discover', { adapterId });
+  for (const device of f.devices) await f.manager.command('connect-device', { adapterId, deviceId: device.id });
+  await until(() => f.manager.getState().sessions[0]?.runtime.state === 'running');
+  const token = 'a'.repeat(64), headers = { Authorization: `Bearer ${token}` };
+  const api = await createFrameRuntimeApi({ token, port: 0, manager: f.manager });
+  t.after(() => api.close());
+  const poll = async deviceId => {
+    const response = await fetch(api.url + '/api/command', { method: 'POST', headers,
+      body: JSON.stringify({ action: 'stream-state', params: deviceId ? { adapterId, deviceId } : {} }) });
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  };
+  const first = await poll('device-1');
+  assert.equal(first.streamLatencyMs, 12.5);
+  assert.equal(first.streamLatencyValidForMs, 625);
+  assert.equal(first.sessions[0].streamLatencyMs, undefined);
+  const ordinary = await (await fetch(api.url + '/api/state', { headers })).json();
+  assert.equal(ordinary.streamLatencyMs, undefined);
+  assert.equal(ordinary.streamLatencyValidForMs, undefined);
+  const second = await poll('device-2');
+  assert.equal(second.streamLatencyMs, undefined);
+  assert.equal(second.sessions[0].streamLatencyMs, 12.5);
+  assert.equal(second.sessions[0].streamLatencyValidForMs, 625);
+  const closed = await poll();
+  assert.equal(closed.sessions[0].streamLatencyMs, undefined);
+  assert.deepEqual(calls, [['device-1', true], ['device-1', false], ['device-2', true], ['device-2', false]]);
 });
 
 test('connection retention defaults on and persists independently of virtual frame visibility', async t => {

@@ -1,13 +1,13 @@
 use crate::{http, process::CoreProcess};
 use eframe::egui;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     sync::{
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub enum Command {
@@ -20,8 +20,57 @@ pub enum Command {
     DismissError,
 }
 #[derive(Clone, Default)]
+pub struct StreamWatch {
+    visible: Option<(Value, Instant)>,
+    generation: u64,
+    pub(crate) sampled_poll: Option<(u64, Instant)>,
+}
+
+impl StreamWatch {
+    fn expired(&self) -> bool {
+        self.visible.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(1))
+    }
+
+    pub fn set_visible(&mut self, device: Option<Value>) {
+        if self.visible.as_ref().map(|(params, _)| params) != device.as_ref() || self.expired() {
+            self.generation += 1;
+        }
+        self.visible = device.map(|params| (params, Instant::now()));
+    }
+
+    pub(crate) fn poll(&mut self, active: &mut Option<u64>) -> Option<Value> {
+        if self.expired() {
+            self.set_visible(None);
+        }
+        if active.is_some() && *active != Some(self.generation) {
+            // Release the old observation even if the same card was reopened between polls.
+            *active = None;
+            return Some(json!({}));
+        }
+        self.visible.as_ref().map(|(params, _)| {
+            *active = Some(self.generation);
+            params.clone()
+        })
+    }
+
+    pub fn latency_for(&self, device: &Value, session: &Value) -> Option<f64> {
+        let (generation, started) = self.sampled_poll?;
+        let (params, _) = self.visible.as_ref()?;
+        let valid_for_ms = session["streamLatencyValidForMs"].as_f64()?.min(1000.0);
+        if generation != self.generation || self.expired()
+            || started.elapsed().as_secs_f64() * 1000.0 >= valid_for_ms
+            || params["adapterId"] != device["adapterId"] || params["deviceId"] != device["id"]
+        {
+            return None;
+        }
+        session["streamLatencyMs"].as_f64()
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct Status {
     pub value: Value,
+    pub stream_watch: StreamWatch,
     pub error: String,
     pub starting: bool,
     pub stopped: bool,
@@ -103,6 +152,7 @@ fn run(
             value.token = core.token.clone();
         }
         let mut shutdown = false;
+        let mut active_stream = None;
         loop {
             match commands.recv_timeout(Duration::from_millis(250)) {
                 Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -174,14 +224,19 @@ fn run(
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            match http::request(&core.endpoint, &core.token, None) {
-                Ok(value) => {
+            let params = state.lock().ok().and_then(|mut status| status.stream_watch.poll(&mut active_stream));
+            let request = params.as_ref().map(|params| ("stream-state", params));
+            let sampled_poll = active_stream.map(|generation| (generation, Instant::now()));
+            match http::request(&core.endpoint, &core.token, request) {
+                Ok(mut value) => {
                     if let Ok(mut status) = state.lock() {
-                        status.value = value;
+                        status.value = if request.is_some() { value["result"].take() } else { value };
+                        status.stream_watch.sampled_poll = sampled_poll;
                     }
                 }
                 Err(error) => {
                     if let Ok(mut value) = state.lock() {
+                        value.stream_watch.sampled_poll = None;
                         value.error = error;
                     }
                 }
@@ -197,6 +252,7 @@ fn run(
         }
         if let Ok(mut value) = state.lock() {
             value.starting = true;
+            value.stream_watch.sampled_poll = None;
             value.error = "코어 연결을 복구하고 있습니다.".into();
         }
         context.request_repaint();

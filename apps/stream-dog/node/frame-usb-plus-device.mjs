@@ -146,8 +146,9 @@ export class UsbPlusDevice extends EventEmitter {
     if (type === 0x21 && request === 9 && data.length && (value & 255) === data[0]) {
       if (value === 0x202) this.output(data);
       else if (value === 0x303 && data.length <= FEATURE_BYTES) {
-        this.#setFeature(data);
+        const control = this.#setFeature(data);
         this.emit('hostActivity');
+        if (control) this.emit('output', {type:'control', ...control});
       } else return stall();
       return EMPTY;
     }
@@ -202,7 +203,7 @@ export class UsbPlusDevice extends EventEmitter {
         control = {control:'sleepDuration', value:this.#sleepSeconds}; break;
       default: return stall();
     }
-    this.emit('output', {type:'control', ...control});
+    return control;
   }
 
   #physicalKey(hostIndex) {

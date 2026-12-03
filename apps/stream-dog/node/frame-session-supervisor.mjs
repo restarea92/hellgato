@@ -6,6 +6,10 @@ export class FrameSessionSupervisor extends EventEmitter {
     super(); this.#start = start; this.#retry = retryMs;
   }
   status() { return { state: this.#state, desired: this.#desired, attempt: this.#attempt, error: this.#error }; }
+  streamLatency(active) {
+    if (this.#state !== 'running') return null;
+    return this.#session.streamLatency?.(active) ?? null;
+  }
   #publish(state, error = null) { this.#state = state; this.#error = error; this.emit('state', this.status()); }
   connect() {
     this.#desired = true;

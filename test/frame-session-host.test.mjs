@@ -35,11 +35,15 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 after(() => hooks.deregister());
 const { startFullFrameSession } = await import('../apps/stream-dog/node/frame-session.mjs');
 const worker = `
-  console.log(JSON.stringify({event:'ready',protocolVersion:1,adapterId:'fixture',modelId:'fixture',layout:{width:1,height:1,rotation:0}}));
+  const simulation = process.argv[1];
+  console.log(JSON.stringify({event:'ready',protocolVersion:1,adapterId:'fixture',modelId:'fixture',layout:{width:1,height:1,rotation:0},simulation:simulation==='ready'}));
   let buffered='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{
     buffered+=chunk;let end;while((end=buffered.indexOf('\\n'))>=0){
       const request=JSON.parse(buffered.slice(0,end));buffered=buffered.slice(end+1);
-      const result=request.method==='discover'?{devices:[{id:'fixture',capabilities:{}}]}:request.method==='close'?{status:'closed'}:{};
+      let result = {};
+      if (request.method === 'discover') result = {devices:[{id:'fixture',capabilities:{}}]};
+      if (request.method === 'close') result = {status:'closed'};
+      if (request.method === 'frame') result = {verification:simulation === 'frame' ? 'simulation' : 'unconfirmed'};
       console.log(JSON.stringify({id:request.id,result}));
     }
   });process.stdin.on('end',()=>process.exit(0));
@@ -238,4 +242,107 @@ test('a queued vibration control cannot write after the USB connection changes',
   await session.control({ control: 'vibration', value: false });
   assert.equal(await readFile(writes, 'utf8'), 'false\n');
   assert.equal(session.getState().vibrationEnabled, false);
+});
+
+test('stream latency averages fresh submissions during observation and resets on connection changes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'hellgato-frame-latency-'));
+  const present = join(directory, 'usb-present');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(present, 'attached');
+  const session = await startFullFrameSession({
+    adapter: { command: process.execPath, args: ['-e', usbWorker, present] },
+    target: { fixture: true, geometry: { encoderCount: 0 } }, deviceId: 'paired-usb', keepConnected: true,
+    host: { executable: present }, hostProbe: { command: process.execPath,
+      args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:1}))', '--'] },
+  });
+  t.after(() => session.stop());
+  const { bridges } = await import('hellgato');
+  const bridge = bridges.at(-1);
+  await until(() => session.getState().framesSubmitted > 0);
+  let now = Math.ceil(performance.now()) + 1000;
+  t.mock.method(performance, 'now', () => now);
+  let color = 0;
+  async function send(duration, control = 'fill', afterReceive = () => {}) {
+    const previous = session.getState().framesSubmitted;
+    now += 100;
+    bridge.emit('output', { type: 'control', control, color: [++color, 0, 0] });
+    afterReceive();
+    now += duration;
+    await until(() => session.getState().framesSubmitted > previous);
+  }
+  await send(90, 'fill', () => assert.equal(session.streamLatency(true), null));
+  assert.equal(session.streamLatency(true), null);
+  await send(20);
+  const firstCompletion = now;
+  await send(40);
+  assert.deepEqual(session.streamLatency(true), {meanMs: 30, validForMs: 1000});
+  await send(90, 'wake');
+  assert.deepEqual(session.streamLatency(true), {meanMs: 30, validForMs: 810});
+  now = firstCompletion + 1000;
+  assert.deepEqual(session.streamLatency(true), {meanMs: 40, validForMs: 140});
+  now += 140;
+  assert.equal(session.streamLatency(true), null);
+  assert.equal(session.getState().timings.imageUpdateToSubmitted, undefined);
+
+  await send(20);
+  bridge.childConnected = false; bridge.emit('connection');
+  assert.equal(session.streamLatency(true), null);
+  bridge.childConnected = true; bridge.emit('connection');
+  await send(70, 'wake');
+  assert.equal(session.streamLatency(true), null);
+  await send(10);
+  assert.deepEqual(session.streamLatency(true), {meanMs: 10, validForMs: 1000});
+  await rm(present);
+  await until(() => !session.getState().deviceConnected);
+  assert.equal(session.streamLatency(true), null);
+  await send(30);
+  assert.equal(session.streamLatency(true), null);
+  await writeFile(present, 'attached');
+  await until(() => session.getState().deviceConnected);
+  assert.equal(session.streamLatency(true), null);
+  await send(50);
+  assert.deepEqual(session.streamLatency(true), {meanMs: 50, validForMs: 1000});
+  assert.equal(session.streamLatency(false), null);
+  await send(60);
+  assert.equal(session.streamLatency(true), null);
+  await send(25);
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  await send(80);
+  assert.equal(session.streamLatency(true), null);
+});
+
+for (const simulation of ['ready', 'frame']) {
+  test(`simulation marked in the ${simulation} response updates the preview without USB latency`, async t => {
+    let previewFrame;
+    const session = await startFullFrameSession({
+      adapter: { command: process.execPath, args: ['-e', worker, simulation] },
+      host: { executable: process.execPath }, hostProbe: { command: process.execPath,
+        args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:1}))', '--'] },
+      target: { fixture: true, geometry: { encoderCount: 0 } },
+    }, { sharedPreview: { update(value) { if (value.frameJpeg) previewFrame = value.frameJpeg; } } });
+    t.after(() => session.stop());
+    await until(() => previewFrame);
+    const initial = previewFrame;
+    assert.equal(session.streamLatency(true), null);
+    const { bridges } = await import('hellgato');
+    bridges.at(-1).emit('output', { type: 'control', control: 'fill', color: [255, 0, 0] });
+    await until(() => !initial.equals(previewFrame));
+    assert.equal(session.streamLatency(true), null);
+    assert.equal(session.getState().timings.imageUpdateToSubmitted, undefined);
+  });
+}
+
+test('a fake host still measures a frame submitted by a physical-mode adapter', async t => {
+  const session = await startFullFrameSession({
+    adapter: { command: process.execPath, fakeArgs: ['-e', worker] },
+    target: { geometry: { encoderCount: 0 } },
+  }, { fake: true });
+  t.after(() => session.stop());
+  session.streamLatency(true);
+  await until(() => session.getState().screensaverEntries > 0 && !session.getState().screensaverActive);
+  assert.equal(session.getState().hostConnected, false);
+  assert.equal(session.getState().deviceConnected, true);
+  const latency = session.streamLatency(true);
+  assert.ok(latency?.meanMs >= 0);
+  assert.ok(latency.validForMs > 0 && latency.validForMs <= 1000);
 });

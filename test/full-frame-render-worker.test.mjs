@@ -175,6 +175,7 @@ test('real key JPEGs compose with strip patches and clear in order inside full o
     const [key, strip] = await Promise.all([jpeg(120, 120, red), jpeg(800, 100, green)]);
     const updates = Array.from({ length: 10 }, (_, index) => client.request('key', { surface: `key:${index}`, data: key, receivedAt: 7 }));
     updates.push(client.request('touch', { data: strip, receivedAt: 8 }));
+    updates.push(client.request('restore', { receivedAt: 9 }));
     const first = await client.request('render');
     await Promise.all(updates);
     const [preview, wire] = await Promise.all([decode(first.frameJpeg), decode(first.wireJpeg)]);

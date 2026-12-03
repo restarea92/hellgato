@@ -82,13 +82,15 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
   const unit = await host.transfer(0, 1, 32, { setup: Buffer.from([0xa1, 1, 8, 3, 0, 0, 32, 0]) });
   assert.deepEqual([...unit.subarray(1, 3)], [2, 5]);
   assert.equal(session.getState().hostConnected, false);
-  await host.transfer(0, 0, 3, { setup: Buffer.from([0x21, 9, 3, 3, 0, 0, 3, 0]), data: Buffer.from([3, 8, 52]) });
-  await until(() => session.getState().hostConnected && frames.length > 0);
+  assert.equal(session.streamLatency(true), null);
+  await host.transfer(0, 0, 6, { setup: Buffer.from([0x21, 9, 3, 3, 0, 0, 6, 0]), data: Buffer.from([3, 6, 0, 0, 0, 128]) });
+  await until(() => session.getState().hostConnected && frames.length > 0 && session.streamLatency(true) !== null);
   adapter.send({ type: 'key', index: 9, state: 'down' });
   const input = await host.transfer(1, 1, 512);
   assert.equal(input.length, 512);
   assert.deepEqual([...input.subarray(0, 14)], [1, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   const jpeg = await sharp({ create: { width: 120, height: 120, channels: 3, background: '#dd2222' } }).jpeg().toBuffer();
+  const beforeKeyImage = frames.length;
   for (let offset = 0, index = 0; offset < jpeg.length; offset += 250, index++) {
     const part = jpeg.subarray(offset, offset + 250);
     const report = Buffer.alloc(1024);
@@ -98,7 +100,7 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
     part.copy(report, 8);
     await host.transfer(2, 0, report.length, { data: report });
   }
-  await until(() => session.getState().keySurfaces['key:9'] === 1 && frames.length >= 2);
+  await until(() => session.getState().keySurfaces['key:9'] === 1 && frames.length > beforeKeyImage);
   const pixels = await sharp(frames.at(-1)).removeAlpha().raw().toBuffer();
   const sample = (x, y) => pixels.subarray((y * 160 + x) * 3, (y * 160 + x) * 3 + 3);
   const [red, green, blue] = sample(144, 48);

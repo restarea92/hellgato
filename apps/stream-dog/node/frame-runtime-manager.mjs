@@ -97,6 +97,7 @@ export class FrameRuntimeManager {
   #backupTask;
   #frame = null;
   #frameSequence = 0;
+  #streamOwner;
   constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient } = {}, savedSettings) {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
@@ -221,6 +222,20 @@ export class FrameRuntimeManager {
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
       backups: structuredClone(this.#backups),
       sessions: [...this.#children].map(([id, manager]) => ({ id, ...manager.getState() })) };
+  }
+  streamState({ adapterId, deviceId }) {
+    const state = this.getState();
+    const selected = deviceId && [state, ...state.sessions].find(({ settings }) =>
+      settings.selectedAdapterId === adapterId && settings.selectedDeviceId === deviceId);
+    const owner = selected === state ? this : this.#children.get(selected?.id);
+    if (this.#streamOwner !== owner) this.#streamOwner?.#supervisor.streamLatency(false);
+    this.#streamOwner = owner;
+    if (owner) {
+      const sample = owner.#supervisor.streamLatency(true);
+      selected.streamLatencyMs = sample?.meanMs ?? null;
+      selected.streamLatencyValidForMs = sample?.validForMs ?? null;
+    }
+    return state;
   }
   frame(params) {
     const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);

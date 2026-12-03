@@ -29,6 +29,7 @@ export async function createFrameRuntimeApi({ manager, token, port = 5345, onShu
       if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.action !== 'string' ||
           value.params !== undefined && (!value.params || typeof value.params !== 'object' || Array.isArray(value.params))) throw new Error('Invalid management command');
       if (request.url === '/control') { reply(200, await manager.command('native-control', value)); return; }
+      if (value.action === 'stream-state') { reply(200, { result: manager.streamState(value.params ?? {}) }); return; }
       if (value.action === 'shutdown') { reply(200, { stopping: true }); setImmediate(onShutdown); return; }
       reply(200, { result: await manager.command(value.action, value.params ?? {}) });
     } catch (error) { if (!response.writableEnded) reply(400, { error: error.message }); }

@@ -34,6 +34,7 @@ enum Page {
 }
 pub struct View {
     selected: String,
+    pub(crate) visible_stream: Option<Value>,
     page: Page,
     max_fps: u32,
     initialized: bool,
@@ -53,6 +54,7 @@ pub struct StreamDog {
     view: View,
     updater: Updater,
     closing: bool,
+    hidden: bool,
     tray: Option<crate::tray::Tray>,
     virtuals:
         BTreeMap<String, std::sync::Arc<std::sync::Mutex<crate::virtual_device::VirtualDevice>>>,
@@ -127,7 +129,8 @@ impl StreamDog {
     ) -> Self {
         chrome::configure(&cc.egui_ctx);
         let tray = crate::tray::Tray::new(&state, cc.egui_ctx.clone()).ok();
-        if background && tray.is_some() {
+        let hidden = background && tray.is_some();
+        if hidden {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -136,6 +139,7 @@ impl StreamDog {
             backend: Backend::start(bundle, state, fake, cc.egui_ctx.clone()),
             view: View::new(&cc.egui_ctx),
             closing: false,
+            hidden,
             tray,
             virtuals: BTreeMap::new(),
             open_virtual_requested: virtual_on_start,
@@ -149,6 +153,10 @@ impl StreamDog {
     }
     fn hide(&mut self, context: &egui::Context) {
         if self.tray.is_some() {
+            self.hidden = true;
+            if let Ok(mut state) = self.backend.state.lock() {
+                state.stream_watch.set_visible(None);
+            }
             context.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             self.close();
@@ -167,6 +175,7 @@ impl View {
     pub fn new(context: &egui::Context) -> Self {
         Self {
             selected: String::new(),
+            visible_stream: None,
             page: Page::Device,
             max_fps: 60,
             initialized: false,
@@ -228,6 +237,7 @@ impl View {
         let value = &state.value;
         let mut actions = Vec::new();
         self.hitboxes.clear();
+        self.visible_stream = None;
         if !self.initialized && value["schemaVersion"] == 1 {
             if let Some(device) = value["devices"].as_array().and_then(|items| {
                 items
@@ -690,11 +700,20 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                 if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak("USB 기기 대기 중 · 가상 기기 연결 유지");}
                                 if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak("USB 재연결 시 자동으로 연결합니다.");}
                                 for warning in session["warnings"].as_array().into_iter().flatten(){if let Some(message)=compatibility_warning(string(warning,"code")){ui.colored_label(WARNING,message);}}
-                            });ui.add_space(14.0);card(ui,"스트림",|ui|{
+                            });ui.add_space(14.0);
+                            let stream = egui::CollapsingHeader::new("스트림").id_salt(("stream", &self.selected)).show(ui, |ui| {
                                 let resolution=match(session["display"]["width"].as_u64(),session["display"]["height"].as_u64()){(Some(w),Some(h))=>format!("{w} × {h}"),_=>"연결 대기".into()};
                                 metric(ui,"화면",&resolution);metric(ui,"전송",&format!("{fps:.1} fps  /  최대 {} fps",session["settings"]["maxFps"].as_u64().unwrap_or(60)));
-                                metric(ui,"처리 시간",&session["timings"]["imageUpdateToSubmitted"]["meanMs"].as_f64().map(|ms|format!("{ms:.1} ms")).unwrap_or_else(||"—".into()));ui.label(RichText::new("화면 수신부터 USB 제출 완료까지").size(10.0).color(MUTED));
+                                let latency = state.stream_watch.latency_for(device, session)
+                                    .map(|ms| format!("{ms:.1} ms")).unwrap_or_else(|| "—".into());
+                                metric(ui, "처리 시간", &latency);
+                                ui.label(RichText::new("화면 수신부터 USB 제출 완료까지 · 최근 1초 평균").size(10.0).color(MUTED));
                             });
+                            self.hitboxes.insert("stream".into(), stream.header_response.rect);
+                            if !closing && session.is_object() && stream.fully_open()
+                                && stream.body_response.is_some_and(|body| ui.is_rect_visible(body.rect)) {
+                                self.visible_stream = Some(device_params(device, json!({})));
+                            }
                         }else{ui.heading("기기를 선택하세요");if self.button(ui,"open-adapters","어댑터 관리",true){self.page=Page::Adapters;}}
                     }
                 }
@@ -888,6 +907,7 @@ impl eframe::App for StreamDog {
         {
             match event {
                 crate::tray::Event::Show => {
+                    self.hidden = false;
                     context
                         .send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     context
@@ -896,6 +916,7 @@ impl eframe::App for StreamDog {
                 }
                 crate::tray::Event::Quit => self.close(),
                 crate::tray::Event::Virtual => {
+                    self.hidden = false;
                     self.open_virtual_requested = true;
                     context.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 },
@@ -966,6 +987,11 @@ impl eframe::App for StreamDog {
             .show(ui, |ui| {
                 actions = self.view.show(ui, &state, self.closing);
             });
+        let minimized = ui.ctx().input(|input| input.viewport().minimized.unwrap_or(false));
+        if let Ok(mut state) = self.backend.state.lock() {
+            let watch = if self.hidden || minimized { None } else { self.view.visible_stream.clone() };
+            state.stream_watch.set_visible(watch);
+        }
         for action in actions {
             match action {
                 Action::Api(name, params) => self.backend.send(Command::Api(name, params)),

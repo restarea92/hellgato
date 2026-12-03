@@ -19,7 +19,8 @@ pub fn fixture(connected: bool) -> Status {
         "runtime":{"desired":connected,"state":if connected { "running" } else { "idle" }},
         "deviceConnected":connected,"hostConnected":connected,"framesSubmitted":128,
         "fastInput":{"status":if connected { "active" } else { "unavailable" },"intervalMs":connected.then_some(4)},
-        "display":{"width":800,"height":480},"timings":{"imageUpdateToSubmitted":{"meanMs":12.4}}}),
+        "display":{"width":800,"height":480},"streamLatencyMs":connected.then_some(12.4),
+        "streamLatencyValidForMs":connected.then_some(1000)}),
         ..Default::default()
     }
 }
@@ -32,6 +33,7 @@ struct RenderQa {
     requested: bool,
     started: Instant,
     scenario: String,
+    active_stream: Option<u64>,
     virtual_view: Option<crate::virtual_device::VirtualDevice>,
 }
 
@@ -87,6 +89,7 @@ pub fn run(directory: PathBuf, args: &[String]) -> eframe::Result {
                 frames: 0,
                 requested: false,
                 started: Instant::now(),
+                active_stream: None,
                 virtual_view: scenario.starts_with("virtual-").then(|| {
                     crate::virtual_device::VirtualDevice::fixture(
                         &cc.egui_ctx,
@@ -115,8 +118,9 @@ impl eframe::App for RenderQa {
                 egui::Event::PointerGone
             });
         }
-        if self.scenario == "menu" && (self.frames == 2 || self.frames == 3) {
-            if let Some(rect) = self.view.hitboxes.get("menu:file") {
+        if matches!(self.scenario.as_str(), "menu" | "stream") && (self.frames == 2 || self.frames == 3) {
+            let hitbox = if self.scenario == "menu" { "menu:file" } else { "stream" };
+            if let Some(rect) = self.view.hitboxes.get(hitbox) {
                 let pos = rect.center();
                 input.events.push(egui::Event::PointerMoved(pos));
                 input.events.push(egui::Event::PointerButton {
@@ -152,6 +156,11 @@ impl eframe::App for RenderQa {
             self.view.open_adapters();
         }
         if self.frames == 2 && self.scenario == "backups" { self.view.open_backups(); }
+        if self.scenario == "stream" {
+            self.state.stream_watch.set_visible(self.view.visible_stream.clone());
+            self.state.stream_watch.poll(&mut self.active_stream);
+            self.state.stream_watch.sampled_poll = self.active_stream.map(|generation| (generation, Instant::now()));
+        }
         let screenshot = ui.ctx().input(|input| {
             input.events.iter().find_map(|event| {
                 if let egui::Event::Screenshot { image, .. } = event {
@@ -251,6 +260,67 @@ mod tests {
             vec![egui::Event::PointerMoved(position), event(true)],
         );
         draw(context, view, state, vec![event(false)])
+    }
+    #[test]
+    fn visible_stream_expires_a_late_poll_and_accepts_a_fresh_one() {
+        let mut state = fixture(true);
+        let device = state.value["devices"][0].clone();
+        let target = json!({"adapterId":"mirabox","deviceId":"n4-test"});
+        let watch = &mut state.stream_watch;
+        watch.set_visible(Some(target.clone()));
+        let mut active = None;
+        assert_eq!(watch.poll(&mut active), Some(target.clone()));
+
+        state.value["streamLatencyValidForMs"] = json!(200);
+        let started = Instant::now() - Duration::from_millis(250);
+        watch.sampled_poll = active.map(|generation| (generation, started));
+        watch.set_visible(Some(target));
+        assert_eq!(watch.latency_for(&device, &state.value), None);
+
+        watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
+        state.value["streamLatencyValidForMs"] = json!(1000);
+        assert_eq!(watch.latency_for(&device, &state.value), Some(12.4));
+        state.value["streamLatencyValidForMs"] = json!(null);
+        assert_eq!(watch.latency_for(&device, &state.value), None);
+    }
+    #[test]
+    fn stream_latency_requires_an_expanded_visible_device_section() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        context.global_style_mut(|style| style.animation_time = 0.0);
+        let mut view = View::new(&context);
+        let mut state = fixture(true);
+        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
+        assert!(view.visible_stream.is_none());
+
+        click(&context, &mut view, &state, "stream");
+        draw(&context, &mut view, &state, vec![]);
+        let target = json!({"adapterId":"mirabox","deviceId":"n4-test"});
+        assert_eq!(view.visible_stream.as_ref(), Some(&target));
+        state.stream_watch.set_visible(view.visible_stream.clone());
+        let mut active = None;
+        assert_eq!(state.stream_watch.poll(&mut active), Some(target.clone()));
+        state.stream_watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), Some(12.4));
+
+        // A tall connection card pushes the still-expanded Stream section below the viewport.
+        state.value["warnings"] = json!(vec![json!({"code":"HOST_BUILD_UNTESTED"}); 60]);
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.visible_stream.is_none());
+        state.stream_watch.set_visible(None);
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
+        // Reopening before the next poll must still end the earlier measurement once.
+        state.stream_watch.set_visible(Some(target.clone()));
+        assert_eq!(state.stream_watch.poll(&mut active), Some(json!({})));
+        assert_eq!(state.stream_watch.poll(&mut active), Some(target));
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
+
+        view.open_settings();
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.visible_stream.is_none());
+        state.stream_watch.set_visible(None);
+        assert_eq!(state.stream_watch.poll(&mut active), Some(json!({})));
+        assert_eq!(state.stream_watch.poll(&mut active), None);
     }
     #[test]
     fn virtual_shortcut_and_adapter_card_follow_the_selected_device() {
