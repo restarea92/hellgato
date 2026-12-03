@@ -10,7 +10,7 @@ The desktop product enables local Network Dock reconnection through the authenti
 
 This private connection-manager integration is verified for Stream Deck `7.6.0.23012` with Qt `6.11.1` and executable SHA-256 `2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3`. The extension checks that complete file digest, the already-initialized singleton's vtable, class, slot signature and thread before calling it. On other builds automatic rescan is disabled. The option defaults to disabled for standalone extension users.
 
-On that exact Stream Deck executable, the authenticated `fastInputIntervalMs` setting supports polling delays of 0.125 ms, 4 ms, and the stock 50 ms. Stream Deck stores the resulting deadline in whole milliseconds. The extension checks the mapped instruction before applying or restoring the setting. Choosing 50 ms, losing authenticated state, reconfiguring the extension, or shutting down the extension restores the stock value when the extension owns the change.
+The authenticated `fastInputIntervalMs` setting supports polling delays of 0.125 ms, 4 ms, and the stock 50 ms. The extension locates the controller-poll instruction in executable image memory and requires exactly one unchanged match before applying it. Changed or duplicate instructions remain unsupported. This was checked on Stream Deck 7.6.0 and 7.6.1. Stream Deck stores the resulting deadline in whole milliseconds. Choosing 50 ms, losing authenticated state, reconfiguring the extension, or shutting down the extension restores the stock value when the extension owns the change.
 
 Build with Visual Studio C++ Build Tools and the pinned Qt development kit:
 

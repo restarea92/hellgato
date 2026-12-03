@@ -18,11 +18,28 @@ public:
     static constexpr int stockIntervalUs = 50'000;
     static constexpr std::array<int, 3> supportedIntervalsUs{125, 4'000, stockIntervalUs};
 
-    const char *update(bool verifiedBuild, int intervalUs) {
-        if (!verifiedBuild) return "unsupported";
+    static bool scanContext(const std::uint8_t *begin, const std::uint8_t *end,
+                            const std::uint8_t *&match) {
+        if (!begin || !end || end < begin) return false;
+        const auto length = static_cast<std::size_t>(end - begin);
+        if (length < defaultContext_.size()) return true;
+        for (std::size_t offset = 0; offset <= length - defaultContext_.size(); ++offset) {
+            const auto *at = begin + offset;
+            if (*at != defaultContext_[0] ||
+                std::memcmp(at, defaultContext_.data(), defaultContext_.size()) != 0) continue;
+            if (match) return false;
+            match = at;
+        }
+        return true;
+    }
+
+    const char *update(int intervalUs) {
         if (std::find(supportedIntervalsUs.begin(), supportedIntervalsUs.end(), intervalUs) == supportedIntervalsUs.end())
             return "error";
-        if (!context_) context_ = locate();
+        if (!located_) {
+            context_ = locate();
+            located_ = true;
+        }
         if (!context_) return "unsupported";
 
         if (intervalUs == stockIntervalUs) return restore() && matches(defaultContext_) ? "inactive" : "error";
@@ -48,8 +65,7 @@ public:
     }
 
 private:
-    // Stream Deck 7.6.0.23012, ESDDeviceComm controller-poll success and idle rescheduling.
-    static constexpr std::uintptr_t contextOffset_ = 0x5943A0;
+    // ESDDeviceComm controller-poll success and idle rescheduling.
     static constexpr std::size_t immediateOffset_ = 11, immediateSize_ = 4;
     using Context = std::array<std::uint8_t, 24>;
     static constexpr Context defaultContext_{
@@ -66,18 +82,46 @@ private:
     }
 
     static std::uint8_t *locate() {
-        const auto image = GetModuleHandleW(nullptr);
+        auto *image = reinterpret_cast<std::uint8_t *>(GetModuleHandleW(nullptr));
         if (!image) return nullptr;
-        const auto address = reinterpret_cast<std::uintptr_t>(image) + contextOffset_;
-        auto *context = reinterpret_cast<std::uint8_t *>(address);
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(context, &region, sizeof(region)) || region.State != MEM_COMMIT ||
-            region.Type != MEM_IMAGE || region.AllocationBase != image ||
-            (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
-            (region.Protect & 0xff) != PAGE_EXECUTE_READ ||
-            address + defaultContext_.size() > reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize)
-            return nullptr;
-        return context;
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(image);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < sizeof(IMAGE_DOS_HEADER) ||
+            dos->e_lfanew > 0x1000) return nullptr;
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(image + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+            nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+            nt->OptionalHeader.SizeOfImage > 256 * 1024 * 1024 ||
+            nt->OptionalHeader.SizeOfHeaders > nt->OptionalHeader.SizeOfImage ||
+            nt->FileHeader.NumberOfSections == 0 || nt->FileHeader.NumberOfSections > 96 ||
+            reinterpret_cast<const std::uint8_t *>(IMAGE_FIRST_SECTION(nt)) +
+                nt->FileHeader.NumberOfSections * sizeof(IMAGE_SECTION_HEADER) >
+                image + nt->OptionalHeader.SizeOfHeaders) return nullptr;
+        auto *match = static_cast<const std::uint8_t *>(nullptr);
+        const auto *sections = IMAGE_FIRST_SECTION(nt);
+        for (unsigned index = 0; index < nt->FileHeader.NumberOfSections; ++index) {
+            const auto &section = sections[index];
+            if (!(section.Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+            const auto start = static_cast<std::size_t>(section.VirtualAddress);
+            const auto length = static_cast<std::size_t>(section.Misc.VirtualSize);
+            if (!length || start >= nt->OptionalHeader.SizeOfImage ||
+                length > nt->OptionalHeader.SizeOfImage - start) return nullptr;
+            auto *cursor = image + start;
+            const auto *end = cursor + length;
+            while (cursor < end) {
+                MEMORY_BASIC_INFORMATION region{};
+                if (!VirtualQuery(cursor, &region, sizeof(region))) return nullptr;
+                const auto regionEnd = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+                if (regionEnd <= reinterpret_cast<std::uintptr_t>(cursor)) return nullptr;
+                auto *limit = std::min(end, reinterpret_cast<const std::uint8_t *>(regionEnd));
+                if (region.State == MEM_COMMIT && region.Type == MEM_IMAGE &&
+                    region.AllocationBase == image && !(region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
+                    (region.Protect & 0xff) == PAGE_EXECUTE_READ) {
+                    if (!scanContext(cursor, limit, match)) return nullptr;
+                }
+                cursor = const_cast<std::uint8_t *>(limit);
+            }
+        }
+        return const_cast<std::uint8_t *>(match);
     }
 
     bool matches(const Context &expected) const {
@@ -110,6 +154,7 @@ private:
     }
 
     std::uint8_t *context_ = nullptr;
+    bool located_ = false;
     std::optional<int> ownedIntervalUs_;
     bool cacheDirty_ = false;
     DWORD originalProtection_ = 0;
