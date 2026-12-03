@@ -9,18 +9,18 @@ import { REPOSITORY, sha256, preflight, readBuild, prepareDraft, createGitHubApi
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 async function put(root, path, value) { await mkdir(resolve(root, path, '..'), { recursive: true }); await writeFile(resolve(root, path), typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value, null, 2) + '\n'); }
 async function commit(root) { git(root, 'add', '.'); git(root, 'commit', '-qm', 'Fixture version'); return git(root, 'rev-parse', 'HEAD'); }
-async function setVersion(root, version, { newNotes = true } = {}) {
+async function setVersion(root, version, { newNotes = true, changes = '- Fix a Windows device connection and preserve diagnostic details.' } = {}) {
   await put(root, 'packages/windows-release/package.json', { name: '@hellgato/windows-release', version, private: true });
   await put(root, 'app/release.json', { version, channel: 'stable' });
   await put(root, 'apps/site/release.json', { version });
   await put(root, 'apps/stream-dog/rust/Cargo.toml', `[package]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
   await put(root, 'apps/stream-dog/rust/Cargo.lock', `[[package]]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
   await put(root, 'installer/version.iss', `; Generated metadata.\n#define AppVersion "${version}"\n#define AppVersionNumeric "${version}.65535"\n`);
-  const entry = '### Patch Changes\n\n- Fix a Windows device connection and preserve diagnostic details.';
+  const entry = `### Patch Changes\n\n${changes}`;
   await put(root, 'packages/windows-release/CHANGELOG.md', `# @hellgato/windows-release\n\n## ${version}\n\n${entry}\n`);
   if (newNotes) await put(root, `docs/releases/${version}.md`, `# Hellgato ${version}\n\n${entry}\n`);
 }
-async function fixture(t, { version = '0.1.4', sourceEdit = false } = {}) {
+async function fixture(t, { version = '0.1.4', sourceEdit = false, changes } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-draft-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   git(root, 'init', '-q', '--initial-branch=main');
@@ -32,7 +32,7 @@ async function fixture(t, { version = '0.1.4', sourceEdit = false } = {}) {
   await put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
   await setVersion(root, '0.1.3');
   const before = await commit(root);
-  await setVersion(root, version);
+  await setVersion(root, version, { changes });
   await rm(resolve(root, '.changeset/fix-windows.md'));
   if (sourceEdit) await put(root, 'app/main.py', '# unreviewed source in version commit\n');
   const sourceSha = await commit(root);
@@ -186,14 +186,21 @@ test('draft creation uploads three exact assets and leaves historical releases u
 });
 
 test('Windows publication promotes a verified draft once and reruns are read-only', async t => {
-  const f = await fixture(t), { api, state } = fakeApi(f);
+  const changes = '- Bundle the Windows client. (release issue #103)\n- Verify installation. (release issue #103)\n- See #104 and other/repo#105.';
+  const f = await fixture(t, { changes }), { api, state } = fakeApi(f);
   const publish = () => prepareDraft({ ...f, api, publish: true });
-  assert.equal((await publish()).status, 'published');
+  assert.equal((await draft(f, api)).releaseIssues, undefined);
+  const result = await publish();
+  assert.equal(result.status, 'published');
+  assert.deepEqual(result.releaseIssues, ['103']);
   const writes = state.writes.length;
   assert.equal(state.releases.at(-1).draft, false);
   assert.equal(state.releases.at(-1).prerelease, false);
   assert.equal(state.tags.get('v0.1.4').sha, f.sourceSha);
-  assert.equal((await publish()).status, 'already-public');
+  const retry = await publish();
+  assert.equal(retry.status, 'already-public');
+  assert.deepEqual(retry.releaseIssues, ['103']);
+  assert.deepEqual((await draft(f, api)).releaseIssues, []);
   assert.equal(state.writes.length, writes);
 });
 
@@ -395,7 +402,11 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.match(build, /artifact-digest: \$\{\{ steps\.artifact\.outputs\.artifact-digest \}\}/);
   assert.match(build, /'Build source changed'/);
   assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
-  assert.equal((workflow.match(/GH_TOKEN:/g) ?? []).length, 1);
+  const [publication, closure] = workflow.split('\n  close-released-issues:\n');
+  assert.equal((publication.match(/GH_TOKEN:/g) ?? []).length, 1);
+  assert.doesNotMatch(publication, /issues: write/);
+  assert.match(closure, /needs: release\n.*needs\.release\.result == 'success'/);
+  assert.match(closure, /permissions:\n      issues: write\n    steps:/);
   assert.match(build, /contents: read/);
   assert.doesNotMatch(build, /contents: write|GH_TOKEN:/);
   assert.match(build, /if-no-files-found: error/);

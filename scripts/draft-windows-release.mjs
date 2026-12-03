@@ -71,7 +71,8 @@ function metadata(root, sourceSha, version) {
   check(headings[0]?.[1] === version && headings.filter(m => m[1] === version).length === 1, 'Windows changelog must start with the selected version exactly once');
   const entry = changelog.slice(headings[0].index + headings[0][0].length, headings[1]?.index ?? changelog.length).trim();
   check(entry.length > 0 && text.includes(entry), 'Release notes must contain the selected Windows changelog entry');
-  return notes;
+  const issues = [...entry.matchAll(/^- .+ \(release issue #([1-9]\d*)\)\r?$/gm)].map(match => match[1]);
+  return { notes, releaseIssues: [...new Set(issues)] };
 }
 function versionOnlyCommit(root, sourceSha, parent, version) {
   const changed = git(root, 'diff', '--no-renames', '--name-status', parent, sourceSha).split('\n').filter(Boolean);
@@ -134,8 +135,7 @@ export function preflight({ root = ROOT, context }) {
   check(SHA.test(main) && ancestor(root, sourceSha, main) && ancestor(root, workflowSha, main), 'Source must be a merged main commit');
   check(windowsPackage(root, main).version === version, 'Stale source: main has a different Windows version');
   versionOnlyCommit(root, sourceSha, parent, version);
-  const notes = metadata(root, sourceSha, version);
-  return { shouldRelease: true, sourceSha, version, notes };
+  return { shouldRelease: true, sourceSha, version, ...metadata(root, sourceSha, version) };
 }
 
 async function fileBytes(path) {
@@ -306,6 +306,7 @@ async function verifyPublished(api, release, selected, assetNames) {
     binding.files.every(file => keys(file, ['name', 'size', 'sha256']) && Number.isSafeInteger(file.size) && file.size > 0 && DIGEST.test(file.sha256)) &&
     release.body === releaseBody(selected, binding), 'Published release build metadata differs');
   check((await assetsFor(api, releaseId, binding.files, true)).size === assetNames.length, 'Published release is missing verified assets');
+  return selected.releaseIssues;
 }
 
 export async function prepareDraft({ root = ROOT, context, build, api, publish = false }) {
@@ -333,8 +334,8 @@ export async function prepareDraft({ root = ROOT, context, build, api, publish =
   if (original) check(release && release.body === releaseBody(selected, binding), 'Original artifact must match the reviewed release');
   if (release?.draft === false) {
     check(existingTag === selected.sourceSha && release.prerelease === false, 'Published release conflicts with selected stable source');
-    if (publish) await verifyPublished(api, release, selected, files.map(file => file.name));
-    return { status: 'already-public', releaseId: release.id };
+    const releaseIssues = publish ? await verifyPublished(api, release, selected, files.map(file => file.name)) : [];
+    return { status: 'already-public', releaseId: release.id, releaseIssues };
   }
   if (release) assertDraft(release, selected, binding);
   else {
@@ -366,8 +367,8 @@ export async function prepareDraft({ root = ROOT, context, build, api, publish =
     assertDraft(await api.request('GET', `releases/${releaseId}`), selected, binding);
     const published = await api.request('PATCH', `releases/${releaseId}`, { body: { draft: false, prerelease: false, make_latest: 'true' } });
     check(published.id === releaseId, 'GitHub published an unexpected release');
-    await verifyPublished(api, published, selected, files.map(file => file.name));
-    return { status: 'published', releaseId, version: selected.version, sourceSha: selected.sourceSha };
+    const releaseIssues = await verifyPublished(api, published, selected, files.map(file => file.name));
+    return { status: 'published', releaseId, version: selected.version, sourceSha: selected.sourceSha, releaseIssues };
   }
   return { status: complete ? 'already-complete-draft' : 'draft-ready', releaseId, version: selected.version, sourceSha: selected.sourceSha };
 }
@@ -386,7 +387,9 @@ async function cli() {
     const build = { sourceSha: env.BUILD_SOURCE_SHA, version: env.BUILD_VERSION,
       runId: reuse ? env.BUILD_RUN_ID : env.GITHUB_RUN_ID, runAttempt: reuse ? env.BUILD_RUN_ATTEMPT : env.GITHUB_RUN_ATTEMPT,
       artifactId: env.BUILD_ARTIFACT_ID, artifactName: env.BUILD_ARTIFACT_NAME, artifactDigest: env.BUILD_ARTIFACT_DIGEST };
-    console.log(JSON.stringify(await prepareDraft({ context, build, publish, api: createGitHubApi({ token: env.GH_TOKEN, allowPublish: publish }) })));
+    const result = await prepareDraft({ context, build, publish, api: createGitHubApi({ token: env.GH_TOKEN, allowPublish: publish }) });
+    if (env.GITHUB_OUTPUT && result.releaseIssues?.length) await appendFile(env.GITHUB_OUTPUT, `release-issues=${JSON.stringify(result.releaseIssues)}\n`);
+    console.log(JSON.stringify(result));
   } else if (process.argv[2] === 'original-artifact') {
     const original = context.event.inputs?.original_artifact_id;
     check(original && preflight({ context }).shouldRelease, 'Manual promotion requires a version commit and original artifact ID');

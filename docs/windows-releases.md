@@ -11,6 +11,10 @@ The release contains `Hellgato-<version>-Setup.exe`, the matching `.sha256`
 sidecar, and `build-manifest.json`. Publication requires GitHub's SHA-256 asset
 digests to match the verified build.
 
+To close a repository issue on publication, end its Windows changeset summary
+with `(release issue #123)`. The workflow closes it after verifying the public
+stable release and its assets.
+
 ## Recovery
 
 If publication fails after the build, rerun the failed jobs to reuse the same

@@ -4,6 +4,9 @@
 #ifndef StreamDeckExe
   #error StreamDeckExe is required
 #endif
+#ifndef UsbIpInstaller
+  #error UsbIpInstaller is required
+#endif
 #define StreamDeckDownloads "https://www.elgato.com/downloads"
 #include "version.iss"
 #ifndef ReleaseVersion
@@ -49,11 +52,24 @@ english.StreamDeckDownload=Open the official Stream Deck download page
 korean.StreamDeckDownload=Stream Deck 공식 다운로드 페이지 열기
 english.StreamDeckMissing=Stream Deck was not found at %1.%nInstall it from {#StreamDeckDownloads} and try again.
 korean.StreamDeckMissing=%1에서 Stream Deck 앱을 찾을 수 없습니다.%n{#StreamDeckDownloads}에서 앱을 설치한 뒤 다시 시도해 주세요.
+english.UsbIpInstall=Hellgato needs the USBip client and driver to connect a device. Open the bundled usbip-win2 installer now?%n%nInstallation restarts all USB 3.0 hubs and may require a Windows restart. Finish any USB transfers or recordings before continuing.
+korean.UsbIpInstall=장치를 연결하려면 USBip 클라이언트와 드라이버가 필요합니다. 함께 제공된 usbip-win2 설치 프로그램을 지금 열까요?%n%n설치 중 모든 USB 3.0 허브가 다시 시작되며 Windows를 재시작해야 할 수 있습니다. 진행하기 전에 USB 파일 전송이나 녹음을 마쳐 주세요.
+english.UsbIpMissing=Install or repair the official usbip-win2 client in its default location, then retry Hellgato Setup.
+korean.UsbIpMissing=공식 usbip-win2 클라이언트를 기본 위치에 설치하거나 복구한 뒤 Hellgato 설치를 다시 시도해 주세요.
+english.UsbIpArm64=Install the official ARM64 usbip-win2 client in its default location, then retry Hellgato Setup.
+korean.UsbIpArm64=공식 ARM64용 usbip-win2 클라이언트를 기본 위치에 설치한 뒤 Hellgato 설치를 다시 시도해 주세요.
+english.UsbIpFailed=USBip setup did not finish (code %1). Retry Hellgato Setup when you are ready.
+korean.UsbIpFailed=USBip 설치를 완료하지 못했습니다(코드 %1). 준비되면 Hellgato 설치를 다시 시도해 주세요.
+english.UsbIpRestart=Save your work, restart Windows to finish USBip installation, then run Hellgato Setup again.
+korean.UsbIpRestart=작업을 저장하고 Windows를 재시작해 USBip 설치를 마친 뒤 Hellgato 설치 프로그램을 다시 실행해 주세요.
+english.UsbIpRestartLater=USBip is ready to use and has requested a Windows restart. After Hellgato Setup finishes, save your work and restart Windows.
+korean.UsbIpRestartLater=USBip를 사용할 수 있으며 설치 프로그램이 Windows 재시작을 요청했습니다. Hellgato 설치가 끝나면 작업을 저장하고 Windows를 재시작해 주세요.
 
 [Files]
 Source: "setup-user.ps1"; Flags: dontcopy
 Source: "setup-rust-user.ps1"; Flags: dontcopy
 Source: "{#BundleDir}\HellgatoStreamDog.exe"; Flags: dontcopy
+Source: "{#UsbIpInstaller}"; DestName: "usbip-win2-setup.exe"; Flags: dontcopy
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\app\assets\icons\hellgato-app.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 
@@ -104,6 +120,7 @@ const
   StreamDeckExe = '{#StringChange(StreamDeckExe, "'", "''")}';
 var
   StreamDeckPage: TWizardPage;
+  UsbIpRestartPending: Boolean;
   CleanLegacy: Boolean;
   AutostartInitialized, SilentAutostartError: Boolean;
   UserContext: String;
@@ -207,6 +224,43 @@ begin
     WizardSelectTasks('!autostart');
 end;
 
+function UsbIpReady: Boolean;
+var Client: String; Code: Integer;
+begin
+  Client := ExpandConstant('{commonpf64}\USBip\usbip.exe');
+  Result := False;
+  if not FileExists(Client) then exit;
+  if ExecAsOriginalUser(Client, 'port', ExtractFileDir(Client), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code = 0;
+  if not Result then Log('USBip port check failed (code ' + IntToStr(Code) + ')');
+end;
+
+function PrepareUsbIp: String;
+var Code: Integer;
+begin
+  Result := '';
+  if UsbIpReady then exit;
+  if UsbIpRestartPending then begin Result := CustomMessage('UsbIpRestart'); exit; end;
+  if IsArm64 then begin Result := CustomMessage('UsbIpArm64'); exit; end;
+  Result := CustomMessage('UsbIpMissing');
+  if WizardSilent then exit;
+  if MsgBox(CustomMessage('UsbIpInstall'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then exit;
+
+  ExtractTemporaryFile('usbip-win2-setup.exe');
+  if not Exec(ExpandConstant('{tmp}\usbip-win2-setup.exe'), '/NORESTART /RESTARTEXITCODE=3010',
+      ExpandConstant('{tmp}'), SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or
+      ((Code <> 0) and (Code <> 3010)) then begin
+    Result := FmtMessage(CustomMessage('UsbIpFailed'), [IntToStr(Code)]);
+    exit;
+  end;
+  UsbIpRestartPending := Code = 3010;
+  if UsbIpReady then begin
+    Result := '';
+    if UsbIpRestartPending then MsgBox(CustomMessage('UsbIpRestartLater'), mbInformation, MB_OK);
+  end else if UsbIpRestartPending then
+    Result := CustomMessage('UsbIpRestart');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var RegisteredDir: String; Code: Integer;
 begin
@@ -215,7 +269,8 @@ begin
     Log(Result);
     exit;
   end;
-  Result := '';
+  Result := PrepareUsbIp;
+  if Result <> '' then begin Log(Result); exit; end;
   if SilentAutostartError then begin Result := '현재 사용자의 자동 실행 설정을 읽지 못했습니다.'; exit; end;
   if not PrepareUserContext then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
   ExtractTemporaryFile('HellgatoStreamDog.exe');

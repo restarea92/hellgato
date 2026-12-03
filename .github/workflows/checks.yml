@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: '24.19.0'
       - name: Check changed source syntax
+        id: changed
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -39,6 +40,14 @@ jobs:
             node --check -- $file
             if ($LASTEXITCODE) { throw "Syntax check failed: $file" }
           }
+          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer scripts/stream-dog/build-installer.ps1 test/test_installer_migration.ps1 .github/workflows/checks.yml
+          if ($LASTEXITCODE) { throw 'Installer change lookup failed' }
+          if ($installer) { 'installer=true' >> $env:GITHUB_OUTPUT }
+      - name: Test Windows installer
+        if: steps.changed.outputs.installer == 'true'
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
   test:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

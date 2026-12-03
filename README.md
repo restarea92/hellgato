@@ -8,9 +8,9 @@
 
 ## Get started
 
-1. Install the official [Stream Deck app](https://www.elgato.com/downloads), then run Hellgato setup. See the [installation guide](docs/guide.md#installation-and-updates) for upgrades and retained data.
+1. Install the official [Stream Deck app](https://www.elgato.com/downloads), then run Hellgato setup. On x64 PCs, setup offers the bundled USB/IP driver when needed. See the [installation guide](docs/guide.md#installation-and-updates) for details.
 2. Open Stream Dog and choose the matching adapter. Discover and connect a USB controller. To use it without hardware, enable **Use virtual device** in Settings, then open the virtual device from the adapter card.
-3. In Stream Deck, add the Network Device at `127.0.0.1:5343` and confirm pairing if it does not appear automatically.
+3. In Stream Deck, select **Stream Dog N4 Pro** from the device list.
 
 Node and Rust workers are bundled. Python is not required. Closing the window keeps the core running in the tray; use Quit to disconnect.
 
