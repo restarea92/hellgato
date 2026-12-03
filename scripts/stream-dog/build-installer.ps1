@@ -10,7 +10,9 @@ Push-Location $projectRoot
 try {
     cargo run --quiet --locked --manifest-path tools/windows-inputs/Cargo.toml -- --verify-bundle $bundlePath
     if($LASTEXITCODE){throw 'Bundle validation failed'}
-    & $Iscc /Qp "/DBundleDir=$bundlePath" "/DReleaseVersion=$Version" "/DReleaseVersionNumeric=$numeric" installer/stream-dog-rust.iss
+    $runtime = Get-Content -Raw -LiteralPath (Join-Path $bundlePath 'runtime.json') | ConvertFrom-Json
+    $streamDeck = [IO.Path]::GetFullPath($runtime.service.host.executable)
+    & $Iscc /Qp "/DBundleDir=$bundlePath" "/DStreamDeckExe=$streamDeck" "/DReleaseVersion=$Version" "/DReleaseVersionNumeric=$numeric" installer/stream-dog-rust.iss
     if($LASTEXITCODE){throw 'Installer compilation failed'}
     $path=Join-Path $projectRoot "dist/Hellgato-$Version-Setup.exe"
     $hash = cargo run --quiet --locked --manifest-path tools/windows-inputs/Cargo.toml -- --sha256 $path

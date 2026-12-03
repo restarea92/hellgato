@@ -1,6 +1,10 @@
 #ifndef BundleDir
   #error BundleDir is required
 #endif
+#ifndef StreamDeckExe
+  #error StreamDeckExe is required
+#endif
+#define StreamDeckDownloads "https://www.elgato.com/downloads"
 #include "version.iss"
 #ifndef ReleaseVersion
   #define ReleaseVersion AppVersion
@@ -35,6 +39,16 @@ DisableDirPage=yes
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+
+[CustomMessages]
+english.StreamDeckTitle=Elgato Stream Deck is required
+korean.StreamDeckTitle=Elgato Stream Deck 앱이 필요합니다
+english.StreamDeckInstructions=Install the Stream Deck app in its default location, then return to this window and click Next.
+korean.StreamDeckInstructions=Stream Deck 앱을 기본 위치에 설치한 뒤 이 창으로 돌아와 '다음'을 눌러 주세요.
+english.StreamDeckDownload=Open the official Stream Deck download page
+korean.StreamDeckDownload=Stream Deck 공식 다운로드 페이지 열기
+english.StreamDeckMissing=Stream Deck was not found at %1.%nInstall it from {#StreamDeckDownloads} and try again.
+korean.StreamDeckMissing=%1에서 Stream Deck 앱을 찾을 수 없습니다.%n{#StreamDeckDownloads}에서 앱을 설치한 뒤 다시 시도해 주세요.
 
 [Files]
 Source: "setup-user.ps1"; Flags: dontcopy
@@ -86,11 +100,45 @@ Root: HKLM; Subkey: "Software\Hellgato\Installer\StartupShortcuts"; ValueType: s
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\tools\setup-rust-user.ps1"" -Mode Launch -InstallDir ""{app}"""; Description: "Hellgato Stream Dog 실행"; Flags: postinstall nowait skipifsilent runhidden runasoriginaluser
 
 [Code]
+const
+  StreamDeckExe = '{#StringChange(StreamDeckExe, "'", "''")}';
 var
+  StreamDeckPage: TWizardPage;
   CleanLegacy: Boolean;
   AutostartInitialized, SilentAutostartError: Boolean;
   UserContext: String;
   StartupShortcut: String;
+
+procedure OpenStreamDeckDownloads(Sender: TObject; const Link: String; LinkType: TSysLinkType);
+var Code: Integer;
+begin
+  if not ShellExecAsOriginalUser('open', '{#StreamDeckDownloads}', '', '', SW_SHOWNORMAL, ewNoWait, Code) then
+    MsgBox(FmtMessage(CustomMessage('StreamDeckMissing'), [StreamDeckExe]), mbInformation, MB_OK);
+end;
+
+procedure InitializeWizard;
+var Download: TNewLinkLabel;
+begin
+  StreamDeckPage := CreateCustomPage(wpWelcome, CustomMessage('StreamDeckTitle'), CustomMessage('StreamDeckInstructions'));
+  Download := TNewLinkLabel.Create(StreamDeckPage);
+  Download.Parent := StreamDeckPage.Surface;
+  Download.Caption := '<a href="{#StreamDeckDownloads}">' + CustomMessage('StreamDeckDownload') + '</a>';
+  Download.OnLinkClick := @OpenStreamDeckDownloads;
+  Download.TabStop := True;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = StreamDeckPage.ID) and (WizardSilent or FileExists(StreamDeckExe));
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := (CurPageID <> StreamDeckPage.ID) or FileExists(StreamDeckExe);
+  if not Result then
+    MsgBox(FmtMessage(CustomMessage('StreamDeckMissing'), [StreamDeckExe]), mbInformation, MB_OK);
+end;
+
 function GetStartupShortcut(Param: String): String;
 begin Result := StartupShortcut; end;
 function LegacyCleanup: Boolean;
@@ -162,6 +210,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var RegisteredDir: String; Code: Integer;
 begin
+  if not FileExists(StreamDeckExe) then begin
+    Result := FmtMessage(CustomMessage('StreamDeckMissing'), [StreamDeckExe]);
+    Log(Result);
+    exit;
+  end;
   Result := '';
   if SilentAutostartError then begin Result := '현재 사용자의 자동 실행 설정을 읽지 못했습니다.'; exit; end;
   if not PrepareUserContext then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
