@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.5.1
+
+### Patch Changes
+
+- Publish the Stream Dog N4 Pro virtual USB connection with independent 2×5 keys, four dials, existing low-latency controls, and copied network-device profiles.
+
 ## 0.5.0
 
 ### Minor Changes
