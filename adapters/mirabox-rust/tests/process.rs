@@ -44,6 +44,19 @@ fn fake_process_accepts_full_frames_and_keeps_stdout_as_jsonl() {
     assert_eq!(messages.len(), 5);
     assert_eq!(messages[0]["event"], "ready");
     assert_eq!(messages[0]["simulation"], true);
+    let keys = messages[0]["layout"]["keys"].as_array().unwrap();
+    let displays = &messages[1]["result"]["devices"][0]["capabilities"]["displays"];
+    assert_eq!(keys.len(), 10);
+    for (index, key) in keys.iter().enumerate() {
+        let left = 3 + (index % 5) * 169;
+        let top = 1 + (index / 5) * 174;
+        assert_eq!(key["rect"], json!([left, top, 120, 120]));
+        assert_eq!(key["sourceWidth"], 120);
+        assert_eq!(key["sourceHeight"], 120);
+        assert_eq!(displays[index]["id"], key["id"]);
+        assert_eq!(displays[index]["width"], 120);
+        assert_eq!(displays[index]["height"], 120);
+    }
     assert_eq!(messages[2]["result"]["generation"], 9);
     assert_eq!(messages[3]["result"]["status"], "applied");
     assert_eq!(messages[3]["result"]["verification"], "simulation");
@@ -93,6 +106,13 @@ fn beta_models_accept_only_their_whole_canvas_and_report_compatibility_output() 
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(messages[0]["hardwareVerified"], false);
+        let first_key = &messages[0]["layout"]["keys"][0];
+        let first_rect = if model == "n4" {
+            [7, 5, 112, 112]
+        } else {
+            [2, 1, 85, 85]
+        };
+        assert_eq!(first_key["rect"], json!(first_rect));
         assert_eq!(
             messages[0]["capabilities"]["usbOutput"],
             "compatibility-regions"
