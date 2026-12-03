@@ -84,63 +84,74 @@ pub fn prepare_bundled_layout(
     plan: &Path,
     lineup: Option<&Path>,
 ) -> Result<Value> {
-    match prepare_with_lineup(executable, expected, proxy, plan, lineup) {
-        Err(error) if error.code == "HOST_IDENTITY" => {
-            if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(error);
-            }
-            let bytes = read(plan)?;
-            let reference = bytes
-                .get(36..68)
-                .ok_or_else(|| HostError::new("HOST_PLAN", "Missing layout reference digest"))?;
-            let reference_hex: String = reference.iter().map(|b| format!("{b:02x}")).collect();
-            let image = read(executable)?;
-            let host_digest = digest(&image);
-            if !expected.eq_ignore_ascii_case(&reference_hex) && reference_hex != host_digest {
-                return Err(HostError::new(
-                    "HOST_PLAN",
-                    "Bundled layout and configured host digest disagree",
-                ));
-            }
-            if reference_hex == host_digest {
-                return prepare_with_lineup(executable, &host_digest, proxy, plan, lineup);
-            }
-            let (discovered, metadata) = match crate::startup_plan::build(&image) {
-                Ok(value) => value,
-                Err(error) => {
-                    let comparison = crate::layout_compatibility::check(&image, &bytes)?;
-                    return Ok(json!({
-                        "prepared": false, "changed": false,
-                        "layoutCompatibility": { "matched": comparison.matched, "total": comparison.total },
-                        "discoveryError": error.to_string()
-                    }));
-                }
-            };
-            if metadata["sha256"] != host_digest {
-                return Err(HostError::new(
-                    "HOST_IDENTITY",
-                    "Discovered plan does not match the host",
-                ));
-            }
-            if !proxy.is_absolute()
-                || !plan.is_absolute()
-                || lineup.is_some_and(|p| !p.is_absolute())
-            {
-                return Err(HostError::new(
-                    "HOST_PATH",
-                    "Absolute reviewed startup files are required",
-                ));
-            }
-            prepare_bytes(
-                executable,
-                &host_digest,
-                read(proxy)?,
-                discovered,
-                lineup.map(read).transpose()?,
-            )
-        }
-        result => result,
+    if !proxy.is_absolute() || !plan.is_absolute() || lineup.is_some_and(|p| !p.is_absolute()) {
+        return Err(HostError::new(
+            "HOST_PATH",
+            "Absolute reviewed startup files are required",
+        ));
     }
+    crate::validate_host_path(executable)?;
+    let bundled = read(plan)?;
+    let reference = bundled
+        .get(36..68)
+        .ok_or_else(|| HostError::new("HOST_PLAN", "Missing layout reference digest"))?;
+    let reference_hex: String = reference.iter().map(|b| format!("{b:02x}")).collect();
+    let image = read(executable)?;
+    let host_digest = digest(&image);
+    if expected.len() != 64
+        || !expected.bytes().all(|b| b.is_ascii_hexdigit())
+        || (!expected.eq_ignore_ascii_case(&reference_hex)
+            && !expected.eq_ignore_ascii_case(&host_digest)
+            && reference_hex != host_digest)
+    {
+        return Err(HostError::new(
+            "HOST_PLAN",
+            "Bundled layout and configured host digest disagree",
+        ));
+    }
+    let discovered = if reference_hex == host_digest {
+        bundled.clone()
+    } else {
+        let (bytes, metadata) = match crate::startup_plan::build(&image) {
+            Ok(value) => value,
+            Err(error) => {
+                let comparison = crate::layout_compatibility::check(&image, &bundled)?;
+                return Ok(json!({"prepared":false,"changed":false,
+                    "layoutCompatibility":{"matched":comparison.matched,"total":comparison.total},
+                    "discoveryError":error.to_string()}));
+            }
+        };
+        if metadata["sha256"] != host_digest {
+            return Err(HostError::new(
+                "HOST_IDENTITY",
+                "Discovered plan does not match the host",
+            ));
+        }
+        bytes
+    };
+    let lineup_bytes = lineup
+        .map(|path| {
+            let mut bytes = read(path)?;
+            if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" {
+                return Err(HostError::new("HOST_PLAN", "Invalid bundled device lineup"));
+            }
+            let fields = crate::startup_plan::discover_lineup(&image)
+                .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?;
+            bytes.extend_from_slice(b"HGLAYT1\0");
+            bytes.extend_from_slice(&Sha256::digest(&image));
+            for field in fields {
+                bytes.extend_from_slice(&field.to_le_bytes());
+            }
+            Ok(bytes)
+        })
+        .transpose()?;
+    prepare_bytes(
+        executable,
+        &host_digest,
+        read(proxy)?,
+        discovered,
+        lineup_bytes,
+    )
 }
 
 pub fn prepare_with_lineup(
@@ -176,7 +187,12 @@ fn prepare_bytes(
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" || bytes[8..12] != [1, 0, 0, 0] {
+        if bytes.len() != 236
+            || &bytes[..8] != b"HGLINE1\0"
+            || bytes[8..12] != [1, 0, 0, 0]
+            || &bytes[140..148] != b"HGLAYT1\0"
+            || bytes[148..180] != Sha256::digest(&read(executable)?)[..]
+        {
             return Err(HostError::new(
                 "HOST_PLAN",
                 "Invalid device lineup configuration",

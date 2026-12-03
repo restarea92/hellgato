@@ -24,9 +24,13 @@ pub fn decode_status(bytes: &[u8], pid: u32, created: u64) -> Result<Value> {
             "Invalid startup state",
         ));
     }
+    // The lineup proxy publishes ready after both registries accept the device;
+    // only the descriptor-patching proxy records allocation and descriptor pointers.
     Ok(
         json!({"pid":pid,"created":created.to_string(),"state":state,"error":u32_at(28),
-        "running":true,"ready":state == 2 && u64_at(32) != 0 && u64_at(40) != 0 && u64_at(48) != 0}),
+        "running":true,"ready":state == 2 && u64_at(32) != 0 &&
+            ((u64_at(40) != 0 && u64_at(48) != 0) ||
+             (u64_at(40) == 0 && u64_at(48) == 0))}),
     )
 }
 
@@ -182,6 +186,10 @@ mod tests {
         assert!(decode_status(&bytes, 42, 124).is_err());
         assert!(decode_status(&bytes, 43, 123).is_err());
         bytes[48..56].fill(0);
+        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], false);
+        bytes[40..48].fill(0);
+        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], true);
+        bytes[32..40].fill(0);
         assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], false);
     }
 }

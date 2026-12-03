@@ -88,6 +88,9 @@ jobs:
           if($extract.ExitCode -ne 0){throw 'Reference extraction failed'}
           $executables=@(Get-ChildItem -LiteralPath $reference -Recurse -Filter StreamDeck.exe)
           if($executables.Count -ne 1 -or (Get-FileHash $executables[0].FullName -Algorithm SHA256).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Reference executable changed'}
+          $env:HELLGATO_TEST_EXE_760=$executables[0].FullName
+          cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml installed_builds_resolve_when_supplied
+          if($LASTEXITCODE){throw 'Reference lineup discovery failed'}
           $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
       - name: Build Node and Rust application
         env:
