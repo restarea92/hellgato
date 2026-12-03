@@ -228,7 +228,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         [flag, options @ ..] if flag == "--native-startup" => return native_startup::build(&root, options),
         [flag, executable, output] if flag == "--startup-plan" => {
-            return startup_plan::generate(Path::new(executable), &std::path::absolute(output)?);
+            return startup_plan::generate(Path::new(executable), &std::path::absolute(output)?, atomic_write);
         }
         [flag, folder] if flag == "--verify-bundle" => return artifacts::verify_bundle(Path::new(folder)),
         [flag, file] if flag == "--sha256" => {

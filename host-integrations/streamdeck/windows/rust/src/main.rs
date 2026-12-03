@@ -27,7 +27,7 @@ fn main() {
                 &PathBuf::from(values.get("--config").ok_or("--config is required")?),
             )
             .map_err(|error| error.to_string()),
-            "--prepare" => hellgato_windows_host::prepare::prepare_with_lineup(
+            "--prepare" => hellgato_windows_host::prepare::prepare_bundled_layout(
                 &exe,
                 digest,
                 &PathBuf::from(values.get("--proxy").ok_or("--proxy is required")?),
@@ -39,7 +39,12 @@ fn main() {
         }
     })();
     match result {
-        Ok(value) => println!("{value}"),
+        Ok(value) => {
+            println!("{value}");
+            if value["prepared"] == false {
+                std::process::exit(3);
+            }
+        }
         Err(message) => {
             println!("{}", serde_json::json!({"ready":false,"error":message}));
             std::process::exit(1);

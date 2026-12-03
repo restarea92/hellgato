@@ -95,7 +95,7 @@ fn encode_relocations(output: &mut Vec<u8>, entries: &[Relocation]) -> Result<()
     Ok(())
 }
 
-fn build(data: &[u8]) -> Result<(Vec<u8>, Value)> {
+pub fn build(data: &[u8]) -> Result<(Vec<u8>, Value)> {
     let exe = Executable::parse(data)?;
     let layout = compatibility::resolve(&exe)?;
     let feedback = feedback::resolve(&exe)?;
@@ -175,9 +175,13 @@ fn build(data: &[u8]) -> Result<(Vec<u8>, Value)> {
     Ok((output, report))
 }
 
-pub fn generate(executable: &Path, output: &Path) -> Result<()> {
+pub fn generate(
+    executable: &Path,
+    output: &Path,
+    write: impl FnOnce(&Path, &[u8]) -> Result<()>,
+) -> Result<()> {
     let (bytes, report) = build(&fs::read(executable)?)?;
-    super::atomic_write(output, &bytes)?;
+    write(output, &bytes)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
