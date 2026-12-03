@@ -5,7 +5,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
-import { createDeviceBridge } from 'hellgato';
 import { LatestFrameScheduler } from './full-frame-compositor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 import { PersistentFrameAdapter, virtualFrameDevice } from './frame-persistent-adapter.mjs';
@@ -72,9 +71,10 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
   const sessionId = randomUUID(), generation = config.generation ?? 1;
+  const usb = config.hostTransport === 'usb';
   const hostWarnings = [];
   const state = { mode: fake ? 'fake' : 'hardware', modelId: null, deviceConnected: false, hostConnected: false,
-    networkListening: false, stopping: false, generation, adapterPid: null, ignoredHostUpdates: 0, touchUpdates: 0, keyUpdates: 0, keySurfaces: {}, lcdUpdates: 0,
+    networkListening: false, usbAttached: false, stopping: false, generation, adapterPid: null, ignoredHostUpdates: 0, touchUpdates: 0, keyUpdates: 0, keySurfaces: {}, lcdUpdates: 0,
     droppedSaverFrames: 0, screensaverActive: false, screensaverEntries: 0, screensaverRestores: 0,
     framesSubmitted: 0, inputObserved: 0, inputForwarded: 0, keyInputObserved: 0, keyInputForwarded: 0,
     errors: [], warnings: hostWarnings, fullFrameOnly: true, maxFps: config.maxFps ?? 60,
@@ -103,6 +103,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   let lcdEpoch = saver.epoch, lcdAssembling = false, pendingLcdFrames = 0;
   let normalBrightness = config.brightness ?? 52;
   let layout;
+  const latencyWindowMs = 1000;
   const latencySamples = [];
   let latencyLease, viewStartedAt, connectionStartedAt = 0;
   const latencyEnabled = () => (preview || latencyLease) && !state.stopping &&
@@ -113,7 +114,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     if (state.timings.imageUpdateToSubmitted) state.timings.imageUpdateToSubmitted.lastMs = null;
   };
   const trimLatency = now => {
-    while (latencySamples.length && now - latencySamples[0].completedAt >= 1000) latencySamples.shift();
+    while (latencySamples.length && now - latencySamples[0].completedAt >= latencyWindowMs) latencySamples.shift();
   };
   function streamLatency(active) {
     if (!active || state.stopping) {
@@ -127,7 +128,9 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       latencyLease = setTimeout(() => streamLatency(false), 1500).unref();
     }
     trimLatency(now);
-    return latencySamples.length ? latencySamples.reduce((sum, sample) => sum + sample.ms, 0) / latencySamples.length : null;
+    if (!latencySamples.length) return null;
+    const meanMs = latencySamples.reduce((sum, sample) => sum + sample.ms, 0) / latencySamples.length;
+    return { meanMs, validForMs: latencySamples.at(-1).completedAt + latencyWindowMs - now };
   }
   const finished = new Promise(resolveFinished => { stoppedResolve = resolveFinished; });
   const Adapter = config.keepConnected ? PersistentFrameAdapter : FrameAdapterProcess;
@@ -180,7 +183,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       const metrics = renderer ? await renderer.request('stats').catch(() => null) : null;
       await renderer?.close();
       try { await adapter.close(); } catch (error) { results.push({ status: 'rejected', reason: error }); }
-      state.deviceConnected = false; state.hostConnected = false; state.networkListening = false; state.adapterPid = null;
+      state.deviceConnected = false; state.hostConnected = false; state.networkListening = false; state.usbAttached = false; state.adapterPid = null;
       state.physicalDeviceId = null;
       publish();
       const errors = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
@@ -337,10 +340,16 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   try {
     if (abortSignal?.aborted) throw new Error('Device session cancelled');
     abortSignal?.addEventListener('abort', abort, { once: true });
+    let usbHost, usbClient;
+    if (usb && !fake) {
+      usbHost = await import('./frame-usb-host.mjs');
+      usbClient = config.usbClient ?? await usbHost.checkUsbClient(config.target);
+      checkpoint();
+    }
     const metadata = await adapter.start();
     checkpoint(); state.adapterPid = adapter.status().pid;
     state.modelId = metadata.modelId;
-    if (!fake) {
+    if (!fake && !usb) {
       if (!config.hostProbe || !isAbsolute(config.host?.executable ?? '')) throw new TypeError('An independent current host inspection is required');
       const report = await inspectHost(config, adapter);
       if (report.running !== true && report.ready !== true) throw new Error('Stream Deck application is not running');
@@ -387,7 +396,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
         measure('adapterRoundTrip', completedAt - started);
         measure('render', frame.renderMs);
         const receivedAt = frame.sourceReceivedAt;
-        if (latencyEnabled() && !submitted.virtual && receivedAt !== null &&
+        const physicalSubmission = !metadata.simulation && !submitted.virtual && submitted.verification !== 'simulation';
+        if (latencyEnabled() && physicalSubmission && receivedAt !== null &&
             receivedAt >= connectionStartedAt && frame.revision !== lastFrame?.revision) {
           const ms = completedAt - receivedAt;
           if (preview) measure('imageUpdateToSubmitted', ms);
@@ -450,11 +460,18 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     adapter.on('event', forwardInput);
     if (!fake) {
       const { virtual: virtualTransport, ...bridgeDevice } = device;
-      bridge = createDeviceBridge({ device: bridgeDevice, target: config.target, sessionId, generation,
-        port: config.port ?? 5343, childPort: config.childPort ?? 5344 });
+      if (usb) {
+        bridge = await usbHost.createUsbHostBridge(config.target, usbClient, config.target.geometry.keyCount === 10);
+        bridge.on('transportLost', fail);
+      } else {
+        const { createDeviceBridge } = await import('hellgato');
+        bridge = createDeviceBridge({ device: bridgeDevice, target: config.target, sessionId, generation,
+          port: config.port ?? 5343, childPort: config.childPort ?? 5344 });
+      }
       bridge.on('output', receive);
       bridge.on('lcdFrameStarted', () => { lcdEpoch = saver.epoch; lcdAssembling = true; });
       bridge.on('connection', () => {
+        if (usb) state.usbAttached = bridge.primaryConnected;
         if (!bridge.childConnected) { physicalPresses.clear(); virtualPresses.clear(); }
         const connected = bridge.primaryConnected && bridge.childConnected;
         if (connected !== state.hostConnected) resetLatency();
@@ -465,15 +482,18 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       bridge.on('diagnostic', detail => log('host-diagnostic', { code: detail.code }));
       await bridge.start();
       if (state.stopping) { await bridge.stop(); checkpoint(); }
-      state.networkListening = true;
-      state.networkAddress = `127.0.0.1:${bridge.ports.primary}`;
-      readinessTimer = setInterval(() => {
-        inspectHost(config, adapter).then(report => {
-          if (report.running !== true && report.ready !== true || report.pid !== config.host.pid ||
-              config.host.created && report.created !== config.host.created ||
-              config.host.activeSha256 && report.executableSha256 !== config.host.activeSha256) fail(new Error('Stream Deck process identity was lost'));
-        }).catch(fail);
-      }, 1500);
+      state.usbAttached = usb && bridge.primaryConnected;
+      if (!usb) {
+        state.networkListening = true;
+        state.networkAddress = `127.0.0.1:${bridge.ports.primary}`;
+        readinessTimer = setInterval(() => {
+          inspectHost(config, adapter).then(report => {
+            if (report.running !== true && report.ready !== true || report.pid !== config.host.pid ||
+                config.host.created && report.created !== config.host.created ||
+                config.host.activeSha256 && report.executableSha256 !== config.host.activeSha256) fail(new Error('Stream Deck process identity was lost'));
+          }).catch(fail);
+        }, 1500);
+      }
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });

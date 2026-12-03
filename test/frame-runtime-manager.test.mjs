@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
+import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
 import { createFrameRuntimeApi } from '../apps/stream-dog/node/frame-runtime-api.mjs';
 import { adapterFixture, deferred, until } from './helpers/frame-runtime-fixture.mjs';
 
@@ -52,6 +53,112 @@ async function managerFixture(t, { knobBrightness = false, vibration = false, ph
     vibrationSettings, changePhysicalDevice };
 }
 
+test('USB/IP preflight gates connection and paired devices keep their serials across restart', async t => {
+  const fixture = await adapterFixture(t);
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path],
+    hostTransport: 'usb', retryMs: () => 15_000,
+    host: { executable: process.execPath, executableSha256: 'fixture' },
+    nativeUi: { dllPath: 'fixture', configPath: 'fixture' },
+    hostProbe: { command: process.execPath, args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:42,created:"fixture",executableSha256:"fixture"}))', '--'] } };
+  const devices = ['first', 'second'].map(id => ({ id, adapterId: fixture.manifest.id, displayName: id }));
+  const device = index => ({ adapterId: fixture.manifest.id, deviceId: devices[index].id });
+  const starts = [], client = join(fixture.root, 'USBip', 'usbip.exe');
+  let available = false, preflights = 0;
+  const dependencies = { discover: async () => devices, checkUsbClient: async target => {
+    preflights++;
+    assert.equal(target.config.productId, 0x84);
+    if (!available) throw new Error('USB_DRIVER_UNAVAILABLE: usbip-win2 is missing');
+    return client;
+  }, createSession: async cfg => {
+    assert.equal(cfg.usbClient, client);
+    assert.equal(cfg.hostTransport, 'usb');
+    assert.equal(cfg.keepConnected, true);
+    starts.push([cfg.deviceId, cfg.target.config.childSerialNumber]);
+    const done = deferred(); return { stop: async () => done.resolve(), completion: done.promise };
+  } };
+  let manager = new FrameRuntimeManager(config, dependencies);
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: fixture.manifest.id });
+  await manager.command('connect-device', device(0));
+  await until(() => manager.getState().runtime.state === 'waiting');
+  assert.match(manager.getState().runtime.error, /USB_DRIVER_UNAVAILABLE/);
+  assert.equal(starts.length, 0);
+  await manager.command('disconnect-device', device(0));
+  available = true;
+  await manager.command('connect-device', device(0));
+  await manager.command('connect-device', device(1));
+  await until(() => starts.length === 2);
+  const serials = Object.fromEntries(starts);
+  const { first, second } = serials;
+  assert.notEqual(first, second);
+  assert.match(first, /^HGMOCK\d{6}$/);
+  assert.match(second, /^HGMOCK\d{6}$/);
+  await manager.close();
+  starts.length = 0;
+  manager = new FrameRuntimeManager(config, dependencies);
+  manager.resume();
+  await until(() => starts.length === 2);
+  assert.deepEqual(Object.fromEntries(starts), serials);
+  assert.equal(preflights, 5);
+  assert.equal(manager.nativeState().fastInputIntervalMs, 4);
+});
+
+test('bundled USB lineup loads as an official adapter on startup', async t => {
+  const fixture = await adapterFixture(t);
+  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  fixture.manifest.hostTarget.config.productId = 1;
+  await fixture.save();
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root,
+    settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path],
+    hostTransport: 'usb', fake: true });
+  t.after(() => manager.close());
+  assert.equal(manager.getState().adapters.find(adapter => adapter.id === fixture.manifest.id)?.available, true);
+});
+
+test('new official lineup ignores an unavailable saved adapter during collision checks', async t => {
+  const stale = await adapterFixture(t, 'stale-adapter');
+  const current = await adapterFixture(t, 'current-adapter');
+  current.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  current.manifest.hostTarget.config.productId = 1;
+  await current.save();
+  const registry = new FrameAdapterRegistry([{ id: stale.manifest.id, name: stale.manifest.name,
+    source: 'official', manifestPath: stale.path, manifestHash: '0'.repeat(64) }]);
+  assert.equal(registry.register(current.path, { source: 'official' }).id, current.manifest.id);
+  assert.equal(registry.list().find(adapter => adapter.id === stale.manifest.id)?.available, false);
+});
+
+test('USB startup preserves the virtual serial while moving a single legacy device pairing to its serial ID', async t => {
+  const fixture = await adapterFixture(t, 'mirabox');
+  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  fixture.manifest.hostTarget.config.productId = 1;
+  await fixture.save();
+  const settingsPath = join(fixture.root, 'settings.json');
+  const legacyId = `n4-${'a'.repeat(64)}`, serialId = `n4-serial-${'b'.repeat(64)}`;
+  const previous = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
+    builtInAdapters: [fixture.path], fake: true }, { discover: async () => [{ id: legacyId, adapterId: 'mirabox' }] });
+  await previous.command('discover', { adapterId: 'mirabox' });
+  await previous.command('select', { adapterId: 'mirabox', deviceId: legacyId });
+  await previous.close();
+  const saved = JSON.parse(await readFile(settingsPath, 'utf8'));
+  saved.connectionDesired = true;
+  saved.vibrationByDevice[JSON.stringify(['mirabox', legacyId])] = false;
+  await writeFile(settingsPath, JSON.stringify(saved));
+  const starts = [], done = deferred();
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
+    builtInAdapters: [fixture.path], hostTransport: 'usb' }, {
+    discover: async () => [{ id: serialId, adapterId: 'mirabox' }],
+    checkUsbClient: async () => join(fixture.root, 'usbip.exe'),
+    createSession: async config => { starts.push(config); return { stop: async () => done.resolve(), completion: done.promise }; },
+  });
+  t.after(() => manager.close());
+  manager.resume();
+  await until(() => starts.length === 1);
+  assert.equal(starts[0].deviceId, serialId);
+  assert.equal(manager.getState().settings.identity.childSerial, saved.identity.childSerial);
+  assert.equal(manager.getState().settings.vibrationByDevice[JSON.stringify(['mirabox', serialId])], false);
+  assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).selectedDeviceId, serialId);
+});
+
 test('native knob controls authenticate, save only final values and restore the paired device setting', async t => {
   const f = await managerFixture(t, { knobBrightness: true });
   const token = 'b'.repeat(64);
@@ -91,7 +198,10 @@ test('native knob controls authenticate, save only final values and restore the 
 
 test('stream polling observes only the displayed device and releases it when the view closes', async t => {
   const calls = [];
-  const f = await managerFixture(t, { streamLatency(id, active) { calls.push([id, active]); return 12.5; } });
+  const f = await managerFixture(t, { streamLatency(id, active) {
+    calls.push([id, active]);
+    return { meanMs: 12.5, validForMs: 625 };
+  } });
   const adapterId = f.manifest.id;
   await f.manager.command('discover', { adapterId });
   for (const device of f.devices) await f.manager.command('connect-device', { adapterId, deviceId: device.id });
@@ -107,12 +217,15 @@ test('stream polling observes only the displayed device and releases it when the
   };
   const first = await poll('device-1');
   assert.equal(first.streamLatencyMs, 12.5);
+  assert.equal(first.streamLatencyValidForMs, 625);
   assert.equal(first.sessions[0].streamLatencyMs, undefined);
   const ordinary = await (await fetch(api.url + '/api/state', { headers })).json();
   assert.equal(ordinary.streamLatencyMs, undefined);
+  assert.equal(ordinary.streamLatencyValidForMs, undefined);
   const second = await poll('device-2');
   assert.equal(second.streamLatencyMs, undefined);
   assert.equal(second.sessions[0].streamLatencyMs, 12.5);
+  assert.equal(second.sessions[0].streamLatencyValidForMs, 625);
   const closed = await poll();
   assert.equal(closed.sessions[0].streamLatencyMs, undefined);
   assert.deepEqual(calls, [['device-1', true], ['device-1', false], ['device-2', true], ['device-2', false]]);

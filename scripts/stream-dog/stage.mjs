@@ -5,6 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
+import { encodeLineups } from '../../apps/stream-dog/node/frame-lineup-config.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -41,9 +42,10 @@ function copyPackage(name, caller, destination, copied) {
   return true;
 }
 
-export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stream-dog-sdk'), withGui = true,
+export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stream-dog-sdk'), withGui = true, usbip = false,
   vendor = resolve(root, 'work/references/mirabox-native/Python-SDK/src/StreamDock/Transport/TransportDLL'),
   startupDirectory = 'C:/Program Files/Elgato/StreamDeck',
+  lineupProxy = resolve(root, 'work/build-native-startup-lineup/version.dll'),
   nativeUi = resolve(root, 'work/build-native-ui-package/HellgatoNativeUiV2.dll'),
   node = resolve(root, 'work/build-runtime/node.exe') } = {}) {
   requireValue(process.platform === 'win32' && process.arch === 'x64', 'The current bundle targets Windows x64');
@@ -64,15 +66,17 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   cpSync(resolve(root, 'adapters/mirabox-rust/target/release/HellgatoMiraboxRustWorker.exe'), resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'));
   for (const entry of readdirSync(vendor)) if (/\.dll$/i.test(entry)) cpSync(resolve(vendor, entry), resolve(adapterRoot, 'vendor', entry));
   const target = { id: 'streamdeck-plus-ten-key', displays: [{ id: 'lcd', width: 800, height: 480, format: 'jpeg', partial: false }],
-    geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4, touchWidth: 800, touchHeight: 100, productName: 'Stream Deck +' },
-    config: { dockFirmwareVersion: '1.01.016', childFirmwareVersion: '2.00.026', productId: 132 } };
+    geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4, touchWidth: 800, touchHeight: 100, productName: usbip ? 'Stream Dog N4 Pro' : 'Stream Deck +' },
+    config: { dockFirmwareVersion: '1.01.016', childFirmwareVersion: '2.00.026', productId: usbip ? 1 : 132 },
+    ...(usbip ? { lineup: { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 } } : {}) };
   writeJson(resolve(adapterRoot, 'adapter.json'), { schemaVersion: 1, kind: 'hellgato-frame-adapter', protocolVersion: 1,
     id: 'mirabox', name: 'Mirabox N4 Pro', version: '0.1.0', license: 'MIT', platforms: ['win32'], architectures: ['x64'],
-    entry: { command: 'HellgatoMiraboxRustWorker.exe', args: ['--dll', '${root}/vendor/transport.dll'], fakeArgs: ['--fake'] },
+    entry: { command: 'HellgatoMiraboxRustWorker.exe', args: ['--dll', '${root}/vendor/transport.dll', ...(usbip ? ['--usb-serial-identity'] : [])], fakeArgs: ['--fake'] },
     files: inventory(adapterRoot), hostTarget: target });
   const simulator = resolve(destination, 'adapters/simulator');
   cpSync(resolve(root, 'adapters/simulator/worker.mjs'), resolve(simulator, 'worker.mjs'));
   const simulatorTarget = structuredClone(target);
+  delete simulatorTarget.lineup;
   Object.assign(simulatorTarget.geometry, { columns: 4, keyCount: 8, keyWidth: 96, keyHeight: 96, touchWidth: 600, touchHeight: 80 });
   simulatorTarget.displays[0].width = 600; simulatorTarget.displays[0].height = 360;
   simulatorTarget.id = 'eight-key-demo';
@@ -80,8 +84,6 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     id: 'hellgato-simulator', name: '8-key simulator', version: '0.1.0', license: 'MIT', platforms: ['win32', 'linux', 'darwin'], architectures: ['x64', 'arm64'],
     entry: { command: '@runtime/node', args: ['${root}/worker.mjs'], fakeArgs: ['${root}/worker.mjs'] },
     files: inventory(simulator), hostTarget: simulatorTarget });
-  cpSync(resolve(root, 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'), resolve(destination, 'native/HellgatoHostWorker.exe'));
-  cpSync(nativeUi, resolve(destination, 'native/HellgatoNativeUiV2.dll'));
   if (withGui) {
     cpSync(resolve(root, 'apps/stream-dog/rust/target/release/HellgatoStreamDog.exe'), resolve(destination, 'HellgatoStreamDog.exe'));
     cpSync(resolve(root, 'apps/stream-dog/rust/assets/fonts/WantedSans-OFL.txt'), resolve(destination, 'WantedSans-OFL.txt'));
@@ -95,19 +97,36 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     mkdirSync(dirname(output), { recursive: true });
     cpSync(resolve(root, name), output);
   }
-  const executable = 'C:/Program Files/Elgato/StreamDeck/StreamDeck.exe';
+  const runtime = { schemaVersion: 1, node: 'node/node.exe', entry: 'runtime/frame-runtime.mjs',
+    adapters: ['adapters/mirabox/adapter.json', 'adapters/simulator/adapter.json'] };
   const startup = json(resolve(startupDirectory, 'HellgatoStartup.json'));
   requireValue(startup.owner === 'Hellgato.Startup.VERSION/1' && /^[a-f0-9]{64}$/.test(startup.executableSha256), 'Reviewed startup support metadata is invalid');
-  for (const name of ['version.dll', 'HellgatoStartup.plan']) {
+  for (const name of ['HellgatoStartup.plan']) {
     const source = resolve(startupDirectory, name);
     requireValue(startup.files[name] === hash(readFileSync(source)), 'Startup support file changed outside its owner');
     cpSync(source, resolve(destination, 'native/startup', name));
   }
-  writeJson(resolve(destination, 'runtime.json'), { schemaVersion: 1, node: 'node/node.exe', entry: 'runtime/frame-runtime.mjs',
-    adapters: ['adapters/mirabox/adapter.json', 'adapters/simulator/adapter.json'], hostWorker: 'native/HellgatoHostWorker.exe', nativeUi: 'native/HellgatoNativeUiV2.dll',
-    startupProxy: 'native/startup/version.dll', startupPlan: 'native/startup/HellgatoStartup.plan',
-    service: { apiPort: 5345, previewEnabled: false,
-      host: { executable, executableSha256: startup.executableSha256 } } });
+  const proxy = usbip ? lineupProxy : resolve(startupDirectory, 'version.dll');
+  if (!usbip) requireValue(startup.files['version.dll'] === hash(readFileSync(proxy)), 'Startup proxy changed outside its owner');
+  cpSync(proxy, resolve(destination, 'native/startup/version.dll'));
+  runtime.startupProxy = 'native/startup/version.dll';
+  runtime.startupPlan = 'native/startup/HellgatoStartup.plan';
+  runtime.hostWorker = 'native/HellgatoHostWorker.exe';
+  cpSync(resolve(root, 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'), resolve(destination, runtime.hostWorker));
+  runtime.nativeUi = 'native/HellgatoNativeUiV2.dll';
+  cpSync(nativeUi, resolve(destination, runtime.nativeUi));
+  if (usbip) {
+    writeFileSync(resolve(destination, 'native/startup/HellgatoLineup.bin'), encodeLineups([{ id: 'mirabox', target }]));
+    runtime.startupLineup = 'native/startup/HellgatoLineup.bin';
+  }
+  if (usbip) {
+    runtime.service = { hostTransport: 'usb', apiPort: 5345, previewEnabled: false, host: {
+      executable: 'C:/Program Files/Elgato/StreamDeck/StreamDeck.exe', executableSha256: startup.executableSha256 } };
+  } else {
+    runtime.service = { apiPort: 5345, previewEnabled: false, host: {
+      executable: 'C:/Program Files/Elgato/StreamDeck/StreamDeck.exe', executableSha256: startup.executableSha256 } };
+  }
+  writeJson(resolve(destination, 'runtime.json'), runtime);
   const files = inventory(destination, new Set(['bundle-manifest.json']));
   requireValue(!Object.keys(files).some(name => /(?:python|\.py[cd]?$|\.venv|pyside)/i.test(name)), 'Python files cannot enter the new runtime bundle');
   writeJson(resolve(destination, 'bundle-manifest.json'), { schemaVersion: 1, kind: 'hellgato-stream-dog-rust', files });
@@ -117,7 +136,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2); const destination = args[args.indexOf('--destination') + 1];
   requireValue(args.includes('--destination'), '--destination is required');
   const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-  console.log(JSON.stringify(stageStreamDogRust({ destination, withGui: !args.includes('--without-gui'),
+  console.log(JSON.stringify(stageStreamDogRust({ destination, withGui: !args.includes('--without-gui'), usbip: args.includes('--usbip'),
     ...(option('--startup-directory') ? { startupDirectory: option('--startup-directory') } : {}),
     ...(option('--vendor') ? { vendor: option('--vendor') } : {}) })));
 }

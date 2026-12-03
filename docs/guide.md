@@ -4,11 +4,11 @@ The Windows x64 release bundles a Rust management app, the Node core and the Mir
 
 ## Installation and updates
 
-1. Install the official [Stream Deck app](https://www.elgato.com/downloads).
+1. Install Stream Deck 7.6.0.23012 and the signed x64 usbip-win2 Windows client.
 2. Download the installer and checksum from the [latest Windows release](https://github.com/restarea92/hellgato/releases/latest), finish active work, then run setup. The installer is unsigned.
-3. Setup automatically closes Hellgato and Stream Deck. It removes verified Hellgato-owned legacy Python workers and runtime files from the registered installation while preserving settings, profiles and plugins. Stream Deck reopens afterward if it was running; the desktop apps launch without installer elevation.
+3. Setup closes Hellgato and Stream Deck, installs the adapter-defined Stream Dog N4 Pro model, and copies matching network-device profiles to its new USB identity. Source profiles, settings and plugins remain in place. Stream Deck reopens afterward if it was running.
 4. Open Stream Dog, select the Mirabox N4 Pro adapter, discover the USB device and connect it. Close other software using the same USB device, including REA Bridge.
-5. If Stream Deck does not find it, add a Network Device at `127.0.0.1:5343` and confirm pairing. Additional devices use their own connection details.
+5. Stream Deck discovers **Stream Dog N4 Pro** as an independent USB model with ten keys, four dials and a touch strip. No Network Device pairing is needed.
 
 Use **Prepare Stream Deck** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
 
@@ -55,7 +55,7 @@ An `.hga` is a ZIP package containing an adapter executable, dependencies and a 
 | N4 Pro E | `5548:1021` / `V4.N4 Pro E.02.010` | Complete 800×480 USB frame | Display, controls, screensaver restoration and knob brightness confirmed on hardware |
 
 - The tested host is **Stream Deck 7.6.0.23012 / Qt 6.11.1**. Other host builds and device firmware are allowed with warnings. Optional native UI attachment can fail without stopping the base core. Private automatic rescan only runs on verified host structures.
-- Startup support changes Stream Deck process memory on launch, including when USB is unplugged. It leaves `StreamDeck.exe` unchanged on disk. A genuine **Stream Deck + cannot be used simultaneously** with this shared layout patch.
+- Startup support registers the adapter's model at Stream Deck launch without changing `StreamDeck.exe` on disk. The genuine Stream Deck + keeps its own model definition. The reviewed installer currently supports one added Plus-protocol lineup with two rows, four or five columns, four dials and an 800×100 touch strip.
 - N4 Pro supports independent knob brightness. Firmware 02.006 or newer supports device-stored vibration through the **On** and **Off** buttons beneath the knob brightness slider. Hellgato saves the last successful setting for each device and applies it once per USB connection. The current state is unknown until a write succeeds. RGB colors/effects, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
 - Independent sessions and recovery passed simulation. Multiple physical devices, simultaneous host recognition and reconnect after initial manual pairing remain unverified. Mirabox currently allows one connected device per model family.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.

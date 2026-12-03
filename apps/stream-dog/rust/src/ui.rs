@@ -94,8 +94,14 @@ pub(crate) fn status(value: &Value) -> (&'static str, Color32) {
         ("연결 안 됨", MUTED)
     }
 }
+fn shows_virtual_controller(state: &Value) -> bool {
+    state["schemaVersion"] == 1
+}
+
 fn local_error(message: &str) -> &str {
-    if message.contains("Disconnect before") {
+    if message.contains("USB_DRIVER_UNAVAILABLE") {
+        "USB 연결에 필요한 usbip-win2 Windows 클라이언트를 확인해 주세요."
+    } else if message.contains("Disconnect before") {
         "이 기기는 이미 연결되어 있습니다. 연결을 유지한 상태로 목록을 표시합니다."
     } else if message.contains("Select a device before opening its virtual controller") {
         "목록에서 가상 기기로 열 장치를 선택하세요."
@@ -261,6 +267,7 @@ impl View {
         let device = selected.unwrap_or(&Value::Null);
         let session = owner(value, &device["adapterId"], &device["id"]).unwrap_or(&Value::Null);
         let available = !closing && !state.starting && value["schemaVersion"] == 1;
+        let show_virtual = shows_virtual_controller(value);
         let key = self.selected.clone();
         let counter = session["framesSubmitted"].as_u64().unwrap_or(0);
         let sample = self
@@ -568,7 +575,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));ui.weak(if adapter["source"]=="official" {"공식 제공"}else{"사용자 추가 · 안전성 미확인"});ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
                             if let Some(error)=adapter["error"].as_str(){ui.colored_label(ERROR,error);}
                             if self.button(ui,&format!("discover:{}",string(adapter,"id")),"기기 검색",available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
-                            if self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
+                            if show_virtual && self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
                                 let params = selected.filter(|device| device["adapterId"] == adapter["id"])
                                     .map(|device| device_params(device, json!({})))
                                     .unwrap_or_else(|| json!({"adapterId":adapter["id"]}));
@@ -593,6 +600,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.add_space(14.0);
                         }
                         card(ui,"연결",|ui|{
+                            if value["hostTransport"] == "usb" {
+                                ui.weak("Windows 가상 USB로 연결합니다. 앱을 종료하면 연결이 해제됩니다.");
+                            }
                             let mut keep=if session.is_null(){value["settings"]["keepConnected"].as_bool().unwrap_or(true)}else{session["settings"]["keepConnected"].as_bool().unwrap_or(true)};
                             let response=ui.add_enabled(available,egui::Checkbox::new(&mut keep,"기기 연결이 해제되어도 Stream Deck 연결 유지"));self.hitboxes.insert("keep-connected".into(),response.rect);
                             if response.changed() {
@@ -604,48 +614,52 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                 });
                             }
                             ui.weak("기본값: 켜짐. 끄면 USB 분리 시 연결을 해제하고, 다시 연결하면 자동으로 연결합니다.");
-                        });ui.add_space(14.0);card(ui,"가상 기기",|ui|{
-                            self.virtual_device_setting(ui,value,available,&mut actions);
-                            ui.weak("미사용 시 가상 창의 프레임 수신·디코딩을 중지합니다. 실제 기기의 출력과 연결은 유지합니다.");
-                            let Some(previous) = value["settings"]["virtualDeviceScale"].as_f64() else { return };
-                            let mut scale = previous;
-                            ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
-                            ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
-                            if scale!=previous{actions.push(Action::Api("settings",json!({"virtualDeviceScale":scale})));}
                         });
+                        if show_virtual {
+                            ui.add_space(14.0);
+                            card(ui,"가상 기기",|ui|{
+                                self.virtual_device_setting(ui,value,available,&mut actions);
+                                ui.weak("미사용 시 가상 창의 프레임 수신·디코딩을 중지합니다. 실제 기기의 출력과 연결은 유지합니다.");
+                                let Some(previous) = value["settings"]["virtualDeviceScale"].as_f64() else { return };
+                                let mut scale = previous;
+                                ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
+                                ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
+                                if scale!=previous{actions.push(Action::Api("settings",json!({"virtualDeviceScale":scale})));}
+                            });
+                        }
                         ui.add_space(14.0);
                         card(ui, "성능", |ui| {
-                            let saved_interval = value["settings"]["fastInputIntervalMs"]
-                                .as_f64().unwrap_or(4.0);
-                            let label = ui.label("Stream Deck 성능 모드");
-                            ui.horizontal_wrapped(|ui| {
-                                for (id, mode, interval) in [
-                                    ("fast-input-maximum", "최고 성능 (0.125 ms)", 0.125),
-                                    ("fast-input-high", "고성능 (4 ms)", 4.0),
-                                    ("fast-input-off", "사용하지 않음 (Elgato 기본값)", 50.0),
-                                ] {
-                                    let response = ui.add_enabled(
-                                        available,
-                                        egui::RadioButton::new(saved_interval == interval, mode),
-                                    ).labelled_by(label.id);
-                                    self.hitboxes.insert(id.into(), response.rect);
-                                    if response.clicked() && interval != saved_interval {
-                                        actions.push(Action::Api("settings", json!({"fastInputIntervalMs": interval})));
+                                let saved_interval = value["settings"]["fastInputIntervalMs"]
+                                    .as_f64().unwrap_or(4.0);
+                                let label = ui.label("Stream Deck 성능 모드");
+                                ui.horizontal_wrapped(|ui| {
+                                    for (id, mode, interval) in [
+                                        ("fast-input-maximum", "최고 성능 (0.125 ms)", 0.125),
+                                        ("fast-input-high", "고성능 (4 ms)", 4.0),
+                                        ("fast-input-off", "사용하지 않음 (Elgato 기본값)", 50.0),
+                                    ] {
+                                        let response = ui.add_enabled(
+                                            available,
+                                            egui::RadioButton::new(saved_interval == interval, mode),
+                                        ).labelled_by(label.id);
+                                        self.hitboxes.insert(id.into(), response.rect);
+                                        if response.clicked() && interval != saved_interval {
+                                            actions.push(Action::Api("settings", json!({"fastInputIntervalMs": interval})));
+                                        }
                                     }
+                                });
+                                ui.weak("N4 Pro E USB 입력 상한은 8,000 Hz입니다.");
+                                let status = match string(&value["fastInput"], "status") {
+                                    "unsupported" => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
+                                    "error" => Some(("Stream Deck 입력 간격을 변경하지 못했습니다.", ERROR)),
+                                    "unavailable" if value["hostConnected"] == true => Some(("Stream Deck 적용 확인 중", MUTED)),
+                                    "unavailable" => Some(("Stream Deck 연결 대기 중", MUTED)),
+                                    _ => None,
+                                };
+                                if let Some((message, color)) = status {
+                                    ui.colored_label(color, message);
                                 }
-                            });
-                            ui.weak("N4 Pro E USB 입력 상한은 8,000 Hz입니다.");
-                            let status = match string(&value["fastInput"], "status") {
-                                "unsupported" => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
-                                "error" => Some(("Stream Deck 입력 간격을 변경하지 못했습니다.", ERROR)),
-                                "unavailable" if value["hostConnected"] == true => Some(("Stream Deck 적용 확인 중", MUTED)),
-                                "unavailable" => Some(("Stream Deck 연결 대기 중", MUTED)),
-                                _ => None,
-                            };
-                            if let Some((message, color)) = status {
-                                ui.colored_label(color, message);
-                            }
-                            ui.add_space(8.0);
+                                ui.add_space(8.0);
                             ui.label(selected.map(|device| string(device, "displayName")).unwrap_or("기기를 선택하세요."));
                             ui.horizontal(|ui| {
                                 ui.label("스트림 최대 FPS");
@@ -663,6 +677,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.heading(string(device,"displayName"));ui.add_space(6.0);ui.label(RichText::new(format!("모델  {}",string(device,"modelId"))).size(11.0).color(MUTED));
                             let serial=string(&session["settings"]["identity"],"childSerial");ui.label(RichText::new(format!("가상 일련번호  {}",if serial.is_empty(){"연결 시 부여"}else{serial})).size(11.0).color(MUTED));ui.add_space(18.0);
                             card(ui,"연결",|ui|{let (label,color)=status(session);ui.colored_label(color,if closing {"연결 종료 중"}else{label});
+                                if value["hostTransport"] == "usb" {
+                                    ui.label("Windows 가상 USB");
+                                }
                                 if let Some(address)=session["networkAddress"].as_str(){ui.label(format!("네트워크 주소  {address}"));}
                                 let (button, label, command) = if session["runtime"]["desired"] == true {
                                     ("disconnect", "연결 해제", "disconnect-device")
@@ -674,9 +691,11 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                 }
                                 if let Some(error)=session["runtime"]["error"].as_str(){ui.colored_label(ERROR,local_error(error));}
                                 if let Some(firmware)=session["firmware"].as_str(){ui.weak(format!("펌웨어  {firmware}"));}
-                                self.virtual_device_setting(ui,value,available,&mut actions);
-                                if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){
-                                    actions.push(Action::VirtualDevice(device_params(device, json!({"displayName": device["displayName"]}))));
+                                if show_virtual {
+                                    self.virtual_device_setting(ui,value,available,&mut actions);
+                                    if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){
+                                        actions.push(Action::VirtualDevice(device_params(device, json!({"displayName": device["displayName"]}))));
+                                    }
                                 }
                                 if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak("USB 기기 대기 중 · 가상 기기 연결 유지");}
                                 if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak("USB 재연결 시 자동으로 연결합니다.");}
@@ -685,8 +704,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             let stream = egui::CollapsingHeader::new("스트림").id_salt(("stream", &self.selected)).show(ui, |ui| {
                                 let resolution=match(session["display"]["width"].as_u64(),session["display"]["height"].as_u64()){(Some(w),Some(h))=>format!("{w} × {h}"),_=>"연결 대기".into()};
                                 metric(ui,"화면",&resolution);metric(ui,"전송",&format!("{fps:.1} fps  /  최대 {} fps",session["settings"]["maxFps"].as_u64().unwrap_or(60)));
-                                let latency = session["streamLatencyMs"]
-                                    .as_f64().filter(|_| state.stream_watch.has_sample_for(device))
+                                let latency = state.stream_watch.latency_for(device, session)
                                     .map(|ms| format!("{ms:.1} ms")).unwrap_or_else(|| "—".into());
                                 metric(ui, "처리 시간", &latency);
                                 ui.label(RichText::new("화면 수신부터 USB 제출 완료까지 · 최근 1초 평균").size(10.0).color(MUTED));
@@ -940,7 +958,7 @@ impl eframe::App for StreamDog {
         if state.stopped {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let virtual_enabled = state.value["settings"]["virtualDeviceEnabled"] == true;
+        let virtual_enabled = shows_virtual_controller(&state.value) && state.value["settings"]["virtualDeviceEnabled"] == true;
         if self.open_virtual_requested && state.value["schemaVersion"] == 1 {
             self.open_virtual_requested = false;
             if virtual_enabled {

@@ -19,7 +19,8 @@ pub fn fixture(connected: bool) -> Status {
         "runtime":{"desired":connected,"state":if connected { "running" } else { "idle" }},
         "deviceConnected":connected,"hostConnected":connected,"framesSubmitted":128,
         "fastInput":{"status":if connected { "active" } else { "unavailable" },"intervalMs":connected.then_some(4)},
-        "display":{"width":800,"height":480},"streamLatencyMs":connected.then_some(12.4)}),
+        "display":{"width":800,"height":480},"streamLatencyMs":connected.then_some(12.4),
+        "streamLatencyValidForMs":connected.then_some(1000)}),
         ..Default::default()
     }
 }
@@ -158,7 +159,7 @@ impl eframe::App for RenderQa {
         if self.scenario == "stream" {
             self.state.stream_watch.set_visible(self.view.visible_stream.clone());
             self.state.stream_watch.poll(&mut self.active_stream);
-            self.state.stream_watch.sampled_generation = self.active_stream;
+            self.state.stream_watch.sampled_poll = self.active_stream.map(|generation| (generation, Instant::now()));
         }
         let screenshot = ui.ctx().input(|input| {
             input.events.iter().find_map(|event| {
@@ -261,6 +262,28 @@ mod tests {
         draw(context, view, state, vec![event(false)])
     }
     #[test]
+    fn visible_stream_expires_a_late_poll_and_accepts_a_fresh_one() {
+        let mut state = fixture(true);
+        let device = state.value["devices"][0].clone();
+        let target = json!({"adapterId":"mirabox","deviceId":"n4-test"});
+        let watch = &mut state.stream_watch;
+        watch.set_visible(Some(target.clone()));
+        let mut active = None;
+        assert_eq!(watch.poll(&mut active), Some(target.clone()));
+
+        state.value["streamLatencyValidForMs"] = json!(200);
+        let started = Instant::now() - Duration::from_millis(250);
+        watch.sampled_poll = active.map(|generation| (generation, started));
+        watch.set_visible(Some(target));
+        assert_eq!(watch.latency_for(&device, &state.value), None);
+
+        watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
+        state.value["streamLatencyValidForMs"] = json!(1000);
+        assert_eq!(watch.latency_for(&device, &state.value), Some(12.4));
+        state.value["streamLatencyValidForMs"] = json!(null);
+        assert_eq!(watch.latency_for(&device, &state.value), None);
+    }
+    #[test]
     fn stream_latency_requires_an_expanded_visible_device_section() {
         let context = egui::Context::default();
         chrome::configure(&context);
@@ -277,20 +300,20 @@ mod tests {
         state.stream_watch.set_visible(view.visible_stream.clone());
         let mut active = None;
         assert_eq!(state.stream_watch.poll(&mut active), Some(target.clone()));
-        state.stream_watch.sampled_generation = active;
-        assert!(state.stream_watch.has_sample_for(&state.value["devices"][0]));
+        state.stream_watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), Some(12.4));
 
         // A tall connection card pushes the still-expanded Stream section below the viewport.
         state.value["warnings"] = json!(vec![json!({"code":"HOST_BUILD_UNTESTED"}); 60]);
         draw(&context, &mut view, &state, vec![]);
         assert!(view.visible_stream.is_none());
         state.stream_watch.set_visible(None);
-        assert!(!state.stream_watch.has_sample_for(&state.value["devices"][0]));
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
         // Reopening before the next poll must still end the earlier measurement once.
         state.stream_watch.set_visible(Some(target.clone()));
         assert_eq!(state.stream_watch.poll(&mut active), Some(json!({})));
         assert_eq!(state.stream_watch.poll(&mut active), Some(target));
-        assert!(!state.stream_watch.has_sample_for(&state.value["devices"][0]));
+        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
 
         view.open_settings();
         draw(&context, &mut view, &state, vec![]);
@@ -372,6 +395,52 @@ mod tests {
         state.value["hostConnected"] = json!(false);
         state.value["runtime"]["state"] = json!("waiting");
         assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
+    }
+    #[test]
+    fn usb_connection_preserves_existing_controller_and_performance_controls() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(false);
+        state.value["hostTransport"] = json!("usb");
+        assert_eq!(state.value["settings"]["virtualDeviceEnabled"], true);
+        for _ in 0..3 {
+            draw(&context, &mut view, &state, vec![]);
+        }
+        assert!(view.hitboxes.contains_key("virtual-enabled"));
+        assert!(view.hitboxes.contains_key("virtual-device"));
+        assert_eq!(
+            click(&context, &mut view, &state, "connect"),
+            vec![Action::Api("connect-device", json!({"adapterId":"mirabox","deviceId":"n4-test"}))]
+        );
+
+        view.open_settings();
+        draw(&context, &mut view, &state, vec![]);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                view.show(ui, &state, false);
+            });
+        });
+        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                Some(text.galley.job.text.as_str())
+            } else {
+                None
+            }
+        }).collect();
+        assert!(labels.iter().any(|label| label.contains("Windows 가상 USB")));
+        assert!(labels.contains(&"가상 기기"));
+        assert!(labels.contains(&"크기"));
+        assert!(view.hitboxes.contains_key("virtual-enabled"));
+        assert!(view.hitboxes.contains_key("keep-connected"));
+        assert!(view.hitboxes.contains_key("fast-input-maximum"));
+        assert!(view.hitboxes.contains_key("fast-input-high"));
+        assert!(view.hitboxes.contains_key("fast-input-off"));
+
+        view.open_adapters();
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.hitboxes.contains_key("discover:mirabox"));
+        assert!(view.hitboxes.contains_key("virtual:mirabox"));
     }
     #[test]
     fn performance_modes_apply_the_three_presets() {

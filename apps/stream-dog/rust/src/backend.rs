@@ -23,7 +23,7 @@ pub enum Command {
 pub struct StreamWatch {
     visible: Option<(Value, Instant)>,
     generation: u64,
-    pub(crate) sampled_generation: Option<u64>,
+    pub(crate) sampled_poll: Option<(u64, Instant)>,
 }
 
 impl StreamWatch {
@@ -53,11 +53,17 @@ impl StreamWatch {
         })
     }
 
-    pub fn has_sample_for(&self, device: &Value) -> bool {
-        self.sampled_generation == Some(self.generation) && !self.expired()
-            && self.visible.as_ref().is_some_and(|(params, _)| {
-                params["adapterId"] == device["adapterId"] && params["deviceId"] == device["id"]
-            })
+    pub fn latency_for(&self, device: &Value, session: &Value) -> Option<f64> {
+        let (generation, started) = self.sampled_poll?;
+        let (params, _) = self.visible.as_ref()?;
+        let valid_for_ms = session["streamLatencyValidForMs"].as_f64()?.min(1000.0);
+        if generation != self.generation || self.expired()
+            || started.elapsed().as_secs_f64() * 1000.0 >= valid_for_ms
+            || params["adapterId"] != device["adapterId"] || params["deviceId"] != device["id"]
+        {
+            return None;
+        }
+        session["streamLatencyMs"].as_f64()
     }
 }
 
@@ -220,16 +226,17 @@ fn run(
             }
             let params = state.lock().ok().and_then(|mut status| status.stream_watch.poll(&mut active_stream));
             let request = params.as_ref().map(|params| ("stream-state", params));
+            let sampled_poll = active_stream.map(|generation| (generation, Instant::now()));
             match http::request(&core.endpoint, &core.token, request) {
                 Ok(mut value) => {
                     if let Ok(mut status) = state.lock() {
                         status.value = if request.is_some() { value["result"].take() } else { value };
-                        status.stream_watch.sampled_generation = active_stream;
+                        status.stream_watch.sampled_poll = sampled_poll;
                     }
                 }
                 Err(error) => {
                     if let Ok(mut value) = state.lock() {
-                        value.stream_watch.sampled_generation = None;
+                        value.stream_watch.sampled_poll = None;
                         value.error = error;
                     }
                 }
@@ -245,7 +252,7 @@ fn run(
         }
         if let Ok(mut value) = state.lock() {
             value.starting = true;
-            value.stream_watch.sampled_generation = None;
+            value.stream_watch.sampled_poll = None;
             value.error = "코어 연결을 복구하고 있습니다.".into();
         }
         context.request_repaint();

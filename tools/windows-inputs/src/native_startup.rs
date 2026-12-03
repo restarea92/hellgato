@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
     let mut output = root.join("work/build-native-startup");
     let mut test = false;
+    let mut lineup_trial = false;
     let mut args = options.iter();
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -19,6 +20,7 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
                 output = PathBuf::from(args.next().context("--output requires a path")?)
             }
             Some("--test") => test = true,
+            Some("--lineup-trial") => lineup_trial = true,
             _ => bail!("Unknown startup build option: {}", arg.to_string_lossy()),
         }
     }
@@ -62,6 +64,8 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
             .args(["HellgatoStartup.exp", "/Fostartup.obj"]);
         if fixture {
             compiler.arg("/DHELLGATO_STARTUP_TEST_HOST");
+        } else if lineup_trial {
+            compiler.arg("/DHELLGATO_LINEUP_TRIAL");
         }
         run(compiler.args([
             "/link",

@@ -34,7 +34,7 @@ and a fresh bundle destination. Keep the resulting portable directory together.
 
 ```powershell
 $reference = Get-Content work/startup-reference-path.txt
-node scripts/stream-dog/stage.mjs --destination work/stream-dog-bundle --startup-directory $reference
+node scripts/stream-dog/stage.mjs --usbip --destination work/stream-dog-bundle --startup-directory $reference
 ./work/stream-dog-bundle/HellgatoStreamDog.exe
 ```
 
@@ -49,6 +49,22 @@ verifies the bundle and writes the installer and its SHA-256 sidecar to `dist/`.
 ```powershell
 ./scripts/stream-dog/build-installer.ps1 -Bundle work/stream-dog-bundle -Iscc $iscc
 ```
+
+### USB/IP development build
+
+The USB development bundle connects the N4 Pro E through the Windows
+usbip-win2 client. Install the signed x64 client, then build the SDK, Node
+runtime, Mirabox worker and GUI as above.
+
+```powershell
+node scripts/stream-dog/stage.mjs --usbip --destination work/stream-dog-usbip
+./work/stream-dog-usbip/HellgatoStreamDog.exe
+```
+
+The portable bundle keeps its existing settings in `stream-dog-rust`. Select the N4
+and choose **연결** to attach the virtual USB device on a local USB/IP port.
+Disconnecting or quitting the app detaches the device. The virtual serial is
+retained across sessions. The Network Dock ports stay closed.
 
 ## Verification
 

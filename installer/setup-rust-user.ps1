@@ -1,4 +1,4 @@
-param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','PrepareHost','RemoveHost')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
+param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','PrepareHost','RemoveHost','MigrateProfiles')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -Mode Prepare -InstallDir $InstallDir -ContextFile $ContextFile -Autostart $Autostart
@@ -81,8 +81,22 @@ function Invoke-RustUserSetup {
         if($taskMode -eq 'PrepareHost' -and (Get-FileHash -LiteralPath $config.service.host.executable -Algorithm SHA256).Hash -ine $config.service.host.executableSha256){Write-Warning 'Untested Stream Deck build: connection is allowed; native layout preparation is unavailable.';return}
         $arguments=@($(if($taskMode -eq 'RemoveHost'){'--remove'}else{'--prepare'}),'--exe',$config.service.host.executable,'--sha256',$config.service.host.executableSha256)
         if($taskMode -eq 'PrepareHost'){$arguments+=@('--proxy',(Join-Path $destination $config.startupProxy),'--plan',(Join-Path $destination $config.startupPlan))}
+        if($taskMode -eq 'PrepareHost' -and $config.startupLineup){$arguments+=@('--lineup',(Join-Path $destination $config.startupLineup))}
         & (Join-Path $destination $config.hostWorker) @arguments
         if($LASTEXITCODE){throw 'Host startup integration operation failed'}
+        return
+    }
+    if($taskMode -eq 'MigrateProfiles'){
+        $config=Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw|ConvertFrom-Json
+        if(-not $config.startupLineup){return}
+        $state=Join-Path $localData 'Hellgato\stream-dog-rust'
+        $settings=Join-Path $state 'settings.json'
+        if(-not (Test-Path -LiteralPath $settings -PathType Leaf)){return}
+        $adapter=@($config.adapters | ForEach-Object { Join-Path $destination $_ } | Where-Object { (Get-Content -LiteralPath $_ -Raw|ConvertFrom-Json).hostTarget.lineup })
+        if($adapter.Count -ne 1){throw 'Expected one reviewed USB device lineup'}
+        $profiles=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Elgato\StreamDeck\ProfilesV3'
+        & (Join-Path $destination $config.node) (Join-Path $destination 'runtime\frame-profile-migration.mjs') $profiles (Join-Path $state 'profile-migration.json') $settings $adapter[0]
+        if($LASTEXITCODE){throw 'Network profiles could not be copied to the USB model'}
         return
     }
     if($taskMode -eq 'Launch'){Start-DesktopApp (Join-Path $destination 'HellgatoStreamDog.exe');return}
