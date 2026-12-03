@@ -13,6 +13,9 @@ fn main() {
     let fake = args.iter().any(|arg| arg == "--fake");
     let smoke = args.iter().any(|arg| arg == "--smoke");
     let background = args.iter().any(|arg| arg == "--background");
+    let root = value("--bundle").unwrap_or_else(|| {
+        std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
+    });
     let state = value("--state-dir").unwrap_or_else(|| process::default_state_dir(fake));
     if args.iter().any(|arg| arg == "--stop") {
         tray::signal(&state, tray::Event::Quit);
@@ -46,13 +49,6 @@ fn main() {
         ui_qa::run(directory, &args).expect("native UI rendering QA");
         return;
     }
-    let root = value("--bundle").unwrap_or_else(|| {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf()
-    });
     if let Err(error) = bundle::verify(&root) {
         if smoke {
             println!("{}", serde_json::json!({"error":error}));

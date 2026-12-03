@@ -12,6 +12,7 @@ use std::{
 const OWNER: &str = "Hellgato.Startup.VERSION/1";
 const DLL: &str = "version.dll";
 const PLAN: &str = "HellgatoStartup.plan";
+const LINEUP: &str = "HellgatoLineup.bin";
 const MANIFEST: &str = "HellgatoStartup.json";
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -21,15 +22,17 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|_| HostError::new("HOST_OWNERSHIP", "Invalid startup ownership manifest"))?;
     let files = value["files"]
         .as_object()
         .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
     if value["owner"] != OWNER
-        || files.len() != 2
+        || !(files.len() == 2 || files.len() == 3)
         || !files.contains_key(DLL)
         || !files.contains_key(PLAN)
+        || (files.len() == 3 && !files.contains_key(LINEUP))
         || !files.values().all(|hash| {
             hash.as_str()
                 .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -55,7 +58,8 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
         return Ok(None);
     }
     let value = parse_owned_manifest(&read(&path)?)?;
-    for name in [DLL, PLAN] {
+    for name in [DLL, PLAN, LINEUP] {
+        if !value["files"].get(name).is_some() { continue; }
         let expected = &value["files"][name];
         if expected.as_str() != Some(file_digest(&folder.join(name))?.as_str()) {
             return Err(HostError::new(
@@ -68,6 +72,10 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
 }
 
 pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> Result<Value> {
+    prepare_with_lineup(executable, expected, proxy, plan, None)
+}
+
+pub fn prepare_with_lineup(executable: &Path, expected: &str, proxy: &Path, plan: &Path, lineup: Option<&Path>) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if !proxy.is_absolute() || !plan.is_absolute() {
         return Err(HostError::new(
@@ -75,7 +83,16 @@ pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> 
             "Absolute reviewed startup files are required",
         ));
     }
+    if lineup.is_some_and(|path| !path.is_absolute()) {
+        return Err(HostError::new("HOST_PATH", "An absolute lineup file is required"));
+    }
     let (proxy, plan) = (read(proxy)?, read(plan)?);
+    let lineup = lineup.map(read).transpose()?;
+    if let Some(bytes) = &lineup {
+        if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" || bytes[8..12] != [1,0,0,0] {
+            return Err(HostError::new("HOST_PLAN", "Invalid device lineup configuration"));
+        }
+    }
     if !proxy.starts_with(b"MZ")
         || !proxy
             .windows(b"HellgatoStartupIdentity".len())
@@ -97,7 +114,8 @@ pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> 
     let folder = executable
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
-    let record = json!({"owner":OWNER,"executableSha256":expected.to_ascii_lowercase(),"files":{"version.dll":digest(&proxy),"HellgatoStartup.plan":digest(&plan)}});
+    let mut record = json!({"owner":OWNER,"executableSha256":expected.to_ascii_lowercase(),"files":{"version.dll":digest(&proxy),"HellgatoStartup.plan":digest(&plan)}});
+    if let Some(bytes) = &lineup { record["files"][LINEUP] = json!(digest(bytes)); }
     if validate_owned(folder)?.as_ref() == Some(&record) {
         return Ok(json!({"prepared":true,"changed":false}));
     }
@@ -111,6 +129,7 @@ pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> 
     let mut contents = BTreeMap::new();
     contents.insert(DLL, proxy);
     contents.insert(PLAN, plan);
+    if let Some(bytes) = lineup { contents.insert(LINEUP, bytes); }
     contents.insert(
         MANIFEST,
         serde_json::to_vec_pretty(&record)
@@ -152,7 +171,8 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
             file.write_all(bytes)?;
             file.sync_all()?;
         }
-        for name in [DLL, PLAN, MANIFEST] {
+        for name in [DLL, PLAN, LINEUP, MANIFEST] {
+            if !contents.contains_key(name) { continue; }
             let temporary = &staged.iter().find(|entry| entry.0 == name).unwrap().1;
             fs::rename(temporary, folder.join(name))?;
             changed.push(name);
@@ -217,7 +237,8 @@ pub fn remove(executable: &Path) -> Result<Value> {
             "Close Stream Deck yourself before removing startup support",
         ));
     }
-    for name in [DLL, PLAN] {
+    for name in [DLL, PLAN, LINEUP] {
+        if record["files"].get(name).is_none() { continue; }
         let path = folder.join(name);
         if regular_file(&path)? && record["files"][name].as_str() == Some(&file_digest(&path)?) {
             fs::remove_file(&path)
@@ -237,6 +258,22 @@ pub fn remove(executable: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn owned_lineup_is_removed_only_when_its_digest_matches() {
+        let folder = removal_fixture("lineup");
+        fs::write(folder.join(LINEUP), b"lineup").unwrap();
+        let manifest = folder.join(MANIFEST);
+        let mut record: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        record["files"][LINEUP] = json!(digest(b"lineup"));
+        fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(validate_owned(&folder).unwrap().is_some());
+        fs::write(folder.join(LINEUP), b"another owner").unwrap();
+        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
+        assert_eq!(remove(&folder.join("StreamDeck.exe")).unwrap()["removed"], true);
+        assert_eq!(fs::read(folder.join(LINEUP)).unwrap(), b"another owner");
+        clean_removal_fixture(folder);
+    }
 
     fn removal_fixture(case: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!(
