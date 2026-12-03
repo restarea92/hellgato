@@ -133,7 +133,7 @@ export class FrameRuntimeManager {
     this.#devices = structuredClone(settings.knownDevices ?? []);
     for (const path of adapterRegistry ? [] : config.builtInAdapters ?? []) {
       const inspected = new FrameAdapterRegistry();
-      const entry = inspected.register(path);
+      const entry = inspected.register(path, { source: 'official' });
       if (entry.id === 'hellgato-simulator' && !config.fake) continue;
       this.#registry.register(path, { source: 'official' });
     }
@@ -267,6 +267,10 @@ export class FrameRuntimeManager {
     const adapter = this.#registry.resolve(this.#settings.selectedAdapterId);
     if (!this.#settings.selectedDeviceId) throw new Error('Select a discovered device');
     const usb = this.#config.hostTransport === 'usb';
+    if (this.#legacyUsbSelection(adapter)) {
+      try { this.#migrateLegacyUsbSelection(adapter, await this.#discoverFresh(adapter)); }
+      catch { /* Keep the saved identity available while the physical device is unplugged. */ }
+    }
     let usbClient;
     if (usb && !this.#config.fake) {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
@@ -288,9 +292,31 @@ export class FrameRuntimeManager {
       getVibrationSetting: deviceId => this.#settings.vibrationByDevice[JSON.stringify([adapter.id, deviceId])] ?? null,
       onFrame: frame => { this.#frame = { ...frame, sequence: ++this.#frameSequence }; }, onState: state => { this.#sessionState = state; } });
   }
+  #legacyUsbSelection(adapter) {
+    return this.#config.hostTransport === 'usb' && !this.#config.fake && !this.#config.fleetChild && !this.#children.size &&
+      adapter.id === 'mirabox' && adapter.target.lineup?.template === 'streamdeck-plus' &&
+      /^n4-[a-f0-9]{64}$/.test(this.#settings.selectedDeviceId ?? '') &&
+      this.#devices.some(device => device.adapterId === adapter.id && device.id === this.#settings.selectedDeviceId);
+  }
+  #migrateLegacyUsbSelection(adapter, found) {
+    if (!this.#legacyUsbSelection(adapter) || !Array.isArray(found) || found.length !== 1 ||
+        found[0].adapterId !== adapter.id || !/^n4-serial-[a-f0-9]{64}$/.test(found[0].id)) return false;
+    const oldId = this.#settings.selectedDeviceId, next = found[0];
+    this.#settings.selectedDeviceId = next.id;
+    const oldKey = JSON.stringify([adapter.id, oldId]), newKey = JSON.stringify([adapter.id, next.id]);
+    if (Object.hasOwn(this.#settings.vibrationByDevice, oldKey) && !Object.hasOwn(this.#settings.vibrationByDevice, newKey))
+      this.#settings.vibrationByDevice[newKey] = this.#settings.vibrationByDevice[oldKey];
+    this.#devices = [...this.#devices.filter(device => device.adapterId !== adapter.id || device.id !== oldId), structuredClone(next)];
+    this.#save();
+    return true;
+  }
   async #discoverAdapter(id) {
     const adapter = this.#registry.resolve(id);
-    if (this.#supervisor.status().desired && id === this.#settings.selectedAdapterId) return structuredClone(this.#devices.filter(device => device.adapterId === id));
+    if (this.#supervisor.status().desired && id === this.#settings.selectedAdapterId && !this.#legacyUsbSelection(adapter))
+      return structuredClone(this.#devices.filter(device => device.adapterId === id));
+    return this.#discoverFresh(adapter);
+  }
+  async #discoverFresh(adapter) {
     if (this.#discover) return this.#discover(adapter);
     const process = new FrameAdapterProcess({ command: adapter.command,
       args: this.#config.fake ? adapter.fakeArgs ?? adapter.args : adapter.args, cwd: adapter.cwd });
@@ -482,9 +508,15 @@ export class FrameRuntimeManager {
         {
         const found = await this.#discoverAdapter(params.adapterId);
         if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
+        const adapter = this.#registry.resolve(params.adapterId);
+        const migrated = this.#migrateLegacyUsbSelection(adapter, found);
         const discovered = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
         this.#devices = this.#withPairedDevices(discovered, false);
         this.#save();
+        if (migrated && this.#supervisor.status().desired) {
+          await this.#supervisor.disconnect();
+          this.#supervisor.connect();
+        }
         return { devices: structuredClone(this.#devices) }; }
       case 'select':
         this.#registry.resolve(params.adapterId);

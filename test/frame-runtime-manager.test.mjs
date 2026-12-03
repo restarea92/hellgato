@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
+import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
 import { createFrameRuntimeApi } from '../apps/stream-dog/node/frame-runtime-api.mjs';
 import { adapterFixture, deferred, until } from './helpers/frame-runtime-fixture.mjs';
 
@@ -99,6 +100,62 @@ test('USB/IP preflight gates connection and paired devices keep their serials ac
   assert.deepEqual(Object.fromEntries(starts), serials);
   assert.equal(preflights, 5);
   assert.equal(manager.nativeState().fastInputIntervalMs, 4);
+});
+
+test('bundled USB lineup loads as an official adapter on startup', async t => {
+  const fixture = await adapterFixture(t);
+  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  fixture.manifest.hostTarget.config.productId = 1;
+  await fixture.save();
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root,
+    settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path],
+    hostTransport: 'usb', fake: true });
+  t.after(() => manager.close());
+  assert.equal(manager.getState().adapters.find(adapter => adapter.id === fixture.manifest.id)?.available, true);
+});
+
+test('new official lineup ignores an unavailable saved adapter during collision checks', async t => {
+  const stale = await adapterFixture(t, 'stale-adapter');
+  const current = await adapterFixture(t, 'current-adapter');
+  current.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  current.manifest.hostTarget.config.productId = 1;
+  await current.save();
+  const registry = new FrameAdapterRegistry([{ id: stale.manifest.id, name: stale.manifest.name,
+    source: 'official', manifestPath: stale.path, manifestHash: '0'.repeat(64) }]);
+  assert.equal(registry.register(current.path, { source: 'official' }).id, current.manifest.id);
+  assert.equal(registry.list().find(adapter => adapter.id === stale.manifest.id)?.available, false);
+});
+
+test('USB startup preserves the virtual serial while moving a single legacy device pairing to its serial ID', async t => {
+  const fixture = await adapterFixture(t, 'mirabox');
+  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  fixture.manifest.hostTarget.config.productId = 1;
+  await fixture.save();
+  const settingsPath = join(fixture.root, 'settings.json');
+  const legacyId = `n4-${'a'.repeat(64)}`, serialId = `n4-serial-${'b'.repeat(64)}`;
+  const previous = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
+    builtInAdapters: [fixture.path], fake: true }, { discover: async () => [{ id: legacyId, adapterId: 'mirabox' }] });
+  await previous.command('discover', { adapterId: 'mirabox' });
+  await previous.command('select', { adapterId: 'mirabox', deviceId: legacyId });
+  await previous.close();
+  const saved = JSON.parse(await readFile(settingsPath, 'utf8'));
+  saved.connectionDesired = true;
+  saved.vibrationByDevice[JSON.stringify(['mirabox', legacyId])] = false;
+  await writeFile(settingsPath, JSON.stringify(saved));
+  const starts = [], done = deferred();
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
+    builtInAdapters: [fixture.path], hostTransport: 'usb' }, {
+    discover: async () => [{ id: serialId, adapterId: 'mirabox' }],
+    checkUsbClient: async () => join(fixture.root, 'usbip.exe'),
+    createSession: async config => { starts.push(config); return { stop: async () => done.resolve(), completion: done.promise }; },
+  });
+  t.after(() => manager.close());
+  manager.resume();
+  await until(() => starts.length === 1);
+  assert.equal(starts[0].deviceId, serialId);
+  assert.equal(manager.getState().settings.identity.childSerial, saved.identity.childSerial);
+  assert.equal(manager.getState().settings.vibrationByDevice[JSON.stringify(['mirabox', serialId])], false);
+  assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).selectedDeviceId, serialId);
 });
 
 test('native knob controls authenticate, save only final values and restore the paired device setting', async t => {

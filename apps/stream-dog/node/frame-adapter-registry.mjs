@@ -84,7 +84,9 @@ export class FrameAdapterRegistry {
       throw new TypeError('New USB lineups must be included in the reviewed application installer');
     if (lineup) for (const record of this.#records) {
       if (record.id === adapter.id) continue;
-      const existing = inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash });
+      let existing;
+      try { existing = inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash }); }
+      catch { continue; } // A changed or missing saved package cannot register a live model.
       const other = lineupFromAdapter(existing);
       if (other && (other.modelId === lineup.modelId ||
           other.vendorId === lineup.vendorId && other.productId === lineup.productId))

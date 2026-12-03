@@ -120,7 +120,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     runtime.startupLineup = 'native/startup/HellgatoLineup.bin';
   }
   if (usbip) {
-    runtime.service = { hostTransport: 'usb', apiPort: 0, previewEnabled: false, host: {
+    runtime.service = { hostTransport: 'usb', apiPort: 5345, previewEnabled: false, host: {
       executable: 'C:/Program Files/Elgato/StreamDeck/StreamDeck.exe', executableSha256: startup.executableSha256 } };
   } else {
     runtime.service = { apiPort: 5345, previewEnabled: false, host: {
