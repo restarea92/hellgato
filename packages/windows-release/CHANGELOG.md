@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.5.2
+
+### Patch Changes
+
+- Restore USB startup and existing N4 Pro pairing for the Stream Dog Windows app.
+
 ## 0.5.1
 
 ### Patch Changes
