@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.5.5
+
+### Patch Changes
+
+- e51488e: Offer the bundled USB/IP driver during Windows setup when the client is missing or unavailable. (release issue #103)
+
 ## 0.5.4
 
 ### Patch Changes
