@@ -45,7 +45,7 @@ pub fn descriptor() -> Value {
     let keys: Vec<Value> = (0..10)
         .map(|index| {
             let center_x = 63 + (index % 5) * 169;
-            let center_y = 61 + (index / 5) * 174;
+            let center_y = if index < 5 { 63 } else { 235 };
             json!({
                 "id": format!("key:{index}"),
                 "rect": [center_x - N4_PRO_KEY_SIZE / 2, center_y - N4_PRO_KEY_SIZE / 2, N4_PRO_KEY_SIZE, N4_PRO_KEY_SIZE],

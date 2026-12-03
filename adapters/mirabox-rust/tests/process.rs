@@ -49,7 +49,7 @@ fn fake_process_accepts_full_frames_and_keeps_stdout_as_jsonl() {
     assert_eq!(keys.len(), 10);
     for (index, key) in keys.iter().enumerate() {
         let left = 3 + (index % 5) * 169;
-        let top = 1 + (index / 5) * 174;
+        let top = if index < 5 { 3 } else { 175 };
         assert_eq!(key["rect"], json!([left, top, 120, 120]));
         assert_eq!(key["sourceWidth"], 120);
         assert_eq!(key["sourceHeight"], 120);
