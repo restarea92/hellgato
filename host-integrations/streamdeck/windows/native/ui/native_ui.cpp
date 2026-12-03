@@ -271,7 +271,7 @@ private:
             return;
         }
         fastInputLeaseUntil_ = clock_.elapsed() + 4200;
-        const auto status = QString::fromLatin1(fastInput_.update(isVerifiedStreamDeckBuild(), intervalUs));
+        const auto status = QString::fromLatin1(fastInput_.update(intervalUs));
         if (fastInputIntervalUs_ != intervalUs || fastInputStatus_ != status) {
             ++fastInputReportRevision_;
             fastInputIntervalUs_ = intervalUs;

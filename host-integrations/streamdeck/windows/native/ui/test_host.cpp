@@ -25,6 +25,24 @@ public slots:
 
 int reconnectContract(QApplication &app) {
     QJsonObject results;
+    std::array<std::uint8_t, 96> code{};
+    constexpr std::array<std::uint8_t, 24> original{
+        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
+        0xf0, 0xfa, 0x02, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
+    };
+    std::memcpy(code.data() + 7, original.data(), original.size());
+    const std::uint8_t *match = nullptr;
+    results["fastInputFindsOneOriginal"] = FastInputInterval::scanContext(
+        code.data(), code.data() + code.size(), match) && match == code.data() + 7;
+    code[7 + 11] ^= 1;
+    match = nullptr;
+    results["fastInputRejectsChangedInstruction"] = FastInputInterval::scanContext(
+        code.data(), code.data() + code.size(), match) && match == nullptr;
+    code[7 + 11] ^= 1;
+    std::memcpy(code.data() + 50, original.data(), original.size());
+    match = nullptr;
+    results["fastInputRejectsAmbiguousInstructions"] = !FastInputInterval::scanContext(
+        code.data(), code.data() + code.size(), match);
     ESDCoraDocksManagerEx manager;
     auto flush = [&] { app.processEvents(); app.processEvents(); };
     {

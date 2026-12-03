@@ -124,8 +124,27 @@ pub fn probe(executable: &Path, digest: &str) -> Result<Value> {
         ));
     }
     report["executableSha256"] = json!(actual);
-    report["tested"] = json!(actual == digest.to_ascii_lowercase());
+    report["tested"] = json!(tested_build(&actual, digest));
     Ok(report)
+}
+
+fn tested_build(actual: &str, bundled: &str) -> bool {
+    actual.eq_ignore_ascii_case(bundled)
+        || actual == "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618"
+}
+
+#[cfg(test)]
+mod tested_build_tests {
+    use super::tested_build;
+
+    #[test]
+    fn recognizes_the_verified_761_build_without_trusting_unknown_digests() {
+        const BUNDLED: &str = "2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3";
+        const VERIFIED_761: &str = "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618";
+        assert!(tested_build(BUNDLED, BUNDLED));
+        assert!(tested_build(VERIFIED_761, BUNDLED));
+        assert!(!tested_build(&"0".repeat(64), BUNDLED));
+    }
 }
 
 fn modules(pid: u32) -> Result<BTreeMap<String, (usize, PathBuf)>> {
