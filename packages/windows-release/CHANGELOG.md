@@ -1,5 +1,14 @@
 # @hellgato/windows-release
 
+## 0.5.3
+
+### Patch Changes
+
+- Restore Stream Dog USB startup on Stream Deck 7.6.1 by locating the 10-key and device registry layouts in the installed executable. Keep Stream Deck 7.6.0 compatible and reject unknown layouts.
+- Guide Windows users through installing Stream Deck before setup continues.
+- Display N4 Pro key images at 120×120 resolution with a three-pixel top margin.
+- Show recent USB frame processing time in the Stream panel.
+
 ## 0.5.2
 
 ### Patch Changes
