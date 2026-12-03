@@ -105,18 +105,14 @@ struct LineupConfig {
 #pragma pack(pop)
 static_assert(sizeof(LineupConfig) == 128, "Lineup config layout changed");
 LineupConfig gLineup{};
-constexpr DWORD kLineupGateRva = 0x13751a;
-constexpr DWORD kGuiGateRva = 0x1d4af5;
-constexpr DWORD kGuiRegistryConstructorRva = 0x1d58e0;
-constexpr DWORD kGuiRegistryInsertRva = 0x1d6070;
-constexpr DWORD kGuiPairConstructorRva = 0x1d56b0;
-constexpr DWORD kViewFactoryRva = 0x4962a0;
-constexpr DWORD kPlusViewConstructorRva = 0x490e10;
-constexpr DWORD kHostAllocateRva = 0xce53d0;
-constexpr DWORD kPlusModelRva = 0x18aadc0;
-constexpr DWORD kPlusFactoryRva = 0x5f0c10;
-constexpr DWORD kModelMapConstructorRva = 0x45c250;
-constexpr DWORD kModelRegistryInsertRva = 0x5f33f0;
+struct LineupLayout {
+    DWORD lineupGateRva, guiGateRva, guiRegistryConstructorRva, guiRegistryInsertRva;
+    DWORD guiPairConstructorRva, viewFactoryRva, plusViewConstructorRva, hostAllocateRva;
+    DWORD plusModelRva, modelIdRva, plusFactoryRva, modelMapConstructorRva;
+    DWORD modelRegistryInsertRva, plusPairStackOffset;
+};
+static_assert(sizeof(LineupLayout) == 56, "Lineup layout contract changed");
+LineupLayout gLayout{};
 
 void read_lineup_config() {
     wchar_t path[MAX_PATH]{};
@@ -128,7 +124,7 @@ void read_lineup_config() {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     require(file != INVALID_HANDLE_VALUE, PlanMissing);
-    BYTE bytes[12 + sizeof(LineupConfig)]{};
+    BYTE bytes[12 + sizeof(LineupConfig) + 8 + 32 + sizeof(LineupLayout)]{};
     DWORD received = 0;
     const bool complete = ReadFile(file, bytes, sizeof(bytes), &received, nullptr) &&
                           received == sizeof(bytes);
@@ -142,6 +138,21 @@ void read_lineup_config() {
     require(complete && noTrailing && std::memcmp(bytes, magic, sizeof(magic)) == 0 &&
             count == 1, PlanInvalid);
     std::memcpy(&gLineup, bytes + 12, sizeof(gLineup));
+    constexpr size_t layoutOffset = 12 + sizeof(LineupConfig);
+    const BYTE layoutMagic[]{'H','G','L','A','Y','T','1',0};
+    require(std::memcmp(bytes + layoutOffset, layoutMagic, sizeof(layoutMagic)) == 0 &&
+            std::memcmp(bytes + layoutOffset + 8, gRuntime->plan.hash.data(), 32) == 0,
+            PlanInvalid);
+    std::memcpy(&gLayout, bytes + layoutOffset + 40, sizeof(gLayout));
+    const DWORD fields[] = {gLayout.lineupGateRva, gLayout.guiGateRva,
+        gLayout.guiRegistryConstructorRva, gLayout.guiRegistryInsertRva,
+        gLayout.guiPairConstructorRva, gLayout.viewFactoryRva,
+        gLayout.plusViewConstructorRva, gLayout.hostAllocateRva,
+        gLayout.plusModelRva, gLayout.modelIdRva, gLayout.plusFactoryRva,
+        gLayout.modelMapConstructorRva, gLayout.modelRegistryInsertRva};
+    for (DWORD rva : fields) require(rva && rva < gImageSize, PlanInvalid);
+    require(gLayout.plusPairStackOffset >= 0x100 &&
+            gLayout.plusPairStackOffset < 0x8000, PlanInvalid);
     require(gLineup.modelId[9] == 0 && gLineup.productName[0] &&
             std::memchr(gLineup.productName, 0, sizeof(gLineup.productName)) &&
             gLineup.vendorId && gLineup.vendorId != 0x0fd9 && gLineup.productId &&
@@ -162,8 +173,8 @@ void* stream_dog_view_factory(const BYTE* model) {
     if (length == 9 && value && std::memcmp(value, gLineup.modelId, length) == 0) {
         using Allocate = void* (*)(size_t);
         using Construct = void* (*)(void*);
-        auto allocate = reinterpret_cast<Allocate>(gImage + kHostAllocateRva);
-        auto construct = reinterpret_cast<Construct>(gImage + kPlusViewConstructorRva);
+        auto allocate = reinterpret_cast<Allocate>(gImage + gLayout.hostAllocateRva);
+        auto construct = reinterpret_cast<Construct>(gImage + gLayout.plusViewConstructorRva);
         void* memory = allocate(0xb0);
         return memory ? construct(memory) : nullptr;
     }
@@ -174,7 +185,7 @@ void* stream_dog_view_factory(const BYTE* model) {
 void install_view_factory_hook(Runtime& runtime) {
     constexpr BYTE expected[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
                               0x57,0x48,0x83,0xec,0x40};
-    auto* target = gImage + kViewFactoryRva;
+    auto* target = gImage + gLayout.viewFactoryRva;
     require(equal_memory(target, expected, sizeof(expected)), CodeMismatch);
     auto* trampoline = static_cast<BYTE*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE,
                                                        PAGE_EXECUTE_READWRITE));
@@ -199,7 +210,7 @@ void install_view_factory_hook(Runtime& runtime) {
 
 void* stream_dog_factory(void* descriptor) {
     using Factory = void* (*)(void*);
-    auto factory = reinterpret_cast<Factory>(gImage + kPlusFactoryRva);
+    auto factory = reinterpret_cast<Factory>(gImage + gLayout.plusFactoryRva);
     auto* device = static_cast<BYTE*>(factory(descriptor));
     if (device) {
         const DWORD columns = gLineup.columns;
@@ -240,16 +251,16 @@ void check_lineup_collision(const BYTE* begin, const BYTE* end) {
 void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* originalEnd) {
     check_lineup_collision(originalBegin, originalEnd);
     using Insert = void (*)(void*, BYTE*, BYTE*);
-    auto insert = reinterpret_cast<Insert>(gImage + kModelRegistryInsertRva);
+    auto insert = reinterpret_cast<Insert>(gImage + gLayout.modelRegistryInsertRva);
 
-    const BYTE* plus = gImage + kPlusModelRva;
+    const BYTE* plus = gImage + gLayout.plusModelRva;
     uint64_t model = 0, factory = 0, count = 0, sentinel = 0;
     require(copy_memory(plus, &model, sizeof(model)) &&
             copy_memory(plus + 8, &factory, sizeof(factory)) &&
             copy_memory(plus + 0x28, &count, sizeof(count)) &&
             copy_memory(plus + 0x20, &sentinel, sizeof(sentinel)) &&
-            model == reinterpret_cast<uint64_t>(gImage + 0x164ad80) &&
-            factory == reinterpret_cast<uint64_t>(gImage + kPlusFactoryRva) &&
+            model == reinterpret_cast<uint64_t>(gImage + gLayout.modelIdRva) &&
+            factory == reinterpret_cast<uint64_t>(gImage + gLayout.plusFactoryRva) &&
             count == 4 && sentinel, ModelMismatch);
 
     std::array<std::array<BYTE, 0x50>, 4> pairs{};
@@ -303,7 +314,7 @@ void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* o
     BYTE* end = begin + pairs.size() * pairs[0].size();
     BYTE* range[2]{begin, end};
     using ConstructMap = void* (*)(void*, const void*);
-    auto constructMap = reinterpret_cast<ConstructMap>(gImage + kModelMapConstructorRva);
+    auto constructMap = reinterpret_cast<ConstructMap>(gImage + gLayout.modelMapConstructorRva);
     require(constructMap(gStreamDogModel + 0x18, range) == gStreamDogModel + 0x18, ModelMismatch);
     insert(context, gStreamDogModel, gStreamDogModel + sizeof(gStreamDogModel));
 }
@@ -311,8 +322,8 @@ void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* o
 void register_stream_dog_gui(const BYTE* plusPair) {
     using ConstructPair = void* (*)(void*, const void*, const void*);
     using Insert = void (*)(void*, BYTE*, BYTE*);
-    auto construct = reinterpret_cast<ConstructPair>(gImage + kGuiPairConstructorRva);
-    auto insert = reinterpret_cast<Insert>(gImage + kGuiRegistryInsertRva);
+    auto construct = reinterpret_cast<ConstructPair>(gImage + gLayout.guiPairConstructorRva);
+    auto insert = reinterpret_cast<Insert>(gImage + gLayout.guiRegistryInsertRva);
     const char* id = gLineup.modelId;
     require(construct(gStreamDogGuiModel, &id, plusPair + 0x20) == gStreamDogGuiModel,
             ModelMismatch);
@@ -614,16 +625,16 @@ bool rollback(Runtime* runtime) {
     }
 #ifdef HELLGATO_LINEUP_TRIAL
     if (runtime->viewFactoryHooked) {
-        ok = write_code(gImage + kViewFactoryRva, runtime->viewFactoryOriginal.data(),
+        ok = write_code(gImage + gLayout.viewFactoryRva, runtime->viewFactoryOriginal.data(),
                         runtime->viewFactoryOriginal.size()) && ok;
         runtime->viewFactoryHooked = false;
     }
     if (runtime->lineupGateArmed) {
-        ok = write_code(gImage + kLineupGateRva, &runtime->lineupGateOriginal, 1) && ok;
+        ok = write_code(gImage + gLayout.lineupGateRva, &runtime->lineupGateOriginal, 1) && ok;
         runtime->lineupGateArmed = false;
     }
     if (runtime->guiGateArmed) {
-        ok = write_code(gImage + kGuiGateRva, &runtime->guiGateOriginal, 1) && ok;
+        ok = write_code(gImage + gLayout.guiGateRva, &runtime->guiGateOriginal, 1) && ok;
         runtime->guiGateArmed = false;
     }
 #endif
@@ -674,19 +685,19 @@ void prepare_code() {
     read_lineup_config();
     install_view_factory_hook(runtime);
     const BYTE breakpoint = 0xcc;
-    const BYTE* lineup = gImage + kLineupGateRva;
+    const BYTE* lineup = gImage + gLayout.lineupGateRva;
     int32_t relative = 0;
     require(copy_memory(lineup + 1, &relative, sizeof(relative)) && *lineup == 0xe8 &&
-            lineup + 5 + relative == gImage + kModelRegistryInsertRva, CodeMismatch);
+            lineup + 5 + relative == gImage + gLayout.modelRegistryInsertRva, CodeMismatch);
     runtime.lineupGateOriginal = 0xe8;
     runtime.lineupGateArmed = true;
-    require(write_code(gImage + kLineupGateRva, &breakpoint, 1), WriteFailed);
-    const BYTE* gui = gImage + kGuiGateRva;
+    require(write_code(gImage + gLayout.lineupGateRva, &breakpoint, 1), WriteFailed);
+    const BYTE* gui = gImage + gLayout.guiGateRva;
     require(copy_memory(gui + 1, &relative, sizeof(relative)) && *gui == 0xe8 &&
-            gui + 5 + relative == gImage + kGuiRegistryConstructorRva, CodeMismatch);
+            gui + 5 + relative == gImage + gLayout.guiRegistryConstructorRva, CodeMismatch);
     runtime.guiGateOriginal = 0xe8;
     runtime.guiGateArmed = true;
-    require(write_code(gImage + kGuiGateRva, &breakpoint, 1), WriteFailed);
+    require(write_code(gImage + gLayout.guiGateRva, &breakpoint, 1), WriteFailed);
 #endif
 #ifndef HELLGATO_LINEUP_TRIAL
     gStatus->feedbackAllocation = reinterpret_cast<uint64_t>(runtime.feedback);
@@ -834,18 +845,18 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
         return EXCEPTION_CONTINUE_SEARCH;
     BYTE* address = static_cast<BYTE*>(exception->ExceptionRecord->ExceptionAddress);
 #ifdef HELLGATO_LINEUP_TRIAL
-    if (gRuntime && gRuntime->guiGateArmed && address == gImage + kGuiGateRva &&
+    if (gRuntime && gRuntime->guiGateArmed && address == gImage + gLayout.guiGateRva &&
         InterlockedCompareExchange(&gGuiHandled, 1, 0) == 0) {
         auto* context = exception->ContextRecord;
         const auto originalContext = reinterpret_cast<void*>(context->Rcx);
         const auto originalRange = reinterpret_cast<void*>(context->Rdx);
-        const BYTE* plusPair = reinterpret_cast<BYTE*>(context->Rsp + 0x3bd0);
+        const BYTE* plusPair = reinterpret_cast<BYTE*>(context->Rsp + gLayout.plusPairStackOffset);
         context->Rip = reinterpret_cast<DWORD64>(address + 5);
         write_code(address, &gRuntime->guiGateOriginal, 1);
         gRuntime->guiGateArmed = false;
         try {
             using Construct = void (*)(void*, const void*);
-            auto construct = reinterpret_cast<Construct>(gImage + kGuiRegistryConstructorRva);
+            auto construct = reinterpret_cast<Construct>(gImage + gLayout.guiRegistryConstructorRva);
             construct(originalContext, originalRange);
             register_stream_dog_gui(plusPair);
             InterlockedExchange(&gGuiRegistered, 1);
@@ -859,7 +870,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
         }
         return EXCEPTION_CONTINUE_EXECUTION;
     }
-    if (gRuntime && gRuntime->lineupGateArmed && address == gImage + kLineupGateRva &&
+    if (gRuntime && gRuntime->lineupGateArmed && address == gImage + gLayout.lineupGateRva &&
         InterlockedCompareExchange(&gLineupHandled, 1, 0) == 0) {
         auto* context = exception->ContextRecord;
         const auto originalContext = reinterpret_cast<void*>(context->Rcx);
@@ -870,7 +881,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
         gRuntime->lineupGateArmed = false;
         try {
             using Insert = void (*)(void*, BYTE*, BYTE*);
-            auto insert = reinterpret_cast<Insert>(gImage + kModelRegistryInsertRva);
+            auto insert = reinterpret_cast<Insert>(gImage + gLayout.modelRegistryInsertRva);
             insert(originalContext, originalBegin, originalEnd);
             register_stream_dog(originalContext, originalBegin, originalEnd);
             InterlockedExchange(&gUsbRegistered, 1);

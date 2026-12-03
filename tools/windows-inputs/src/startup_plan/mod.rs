@@ -1,6 +1,7 @@
 mod compatibility;
 mod executable;
 mod feedback;
+mod lineup;
 
 use anyhow::{ensure, Context, Result};
 use executable::Executable;
@@ -10,6 +11,10 @@ use std::{fs, path::Path};
 
 const IMAGE_SENTINEL: u64 = 0x111100000000;
 const ALLOCATION_SENTINEL: u64 = 0x222200000000;
+
+pub fn discover_lineup(data: &[u8]) -> Result<[u32; lineup::FIELD_COUNT]> {
+    lineup::resolve(&Executable::parse(data)?)
+}
 
 struct Guard {
     rva: usize,
