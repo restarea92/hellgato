@@ -97,7 +97,7 @@ impl CoreProcess {
         if !fake {
             config["hostProbe"] = serde_json::json!({"command":bundle.join(template["hostWorker"].as_str().ok_or("Missing host integration worker")?)});
             config["nativeUi"] = serde_json::json!({"dllPath":bundle.join(template["nativeUi"].as_str().ok_or("Missing native extension")?),"configPath":state_dir.join("native-ui.json")});
-        } else {
+        } else if fake {
             config["apiPort"] = serde_json::json!(0);
             config["previewPort"] = serde_json::json!(0);
             config
@@ -266,7 +266,8 @@ pub fn prepare_host(bundle: &Path) -> Result<String, String> {
             .as_str()
             .ok_or("Missing reviewed startup plan")?,
     );
-    match hellgato_windows_host::prepare::prepare(&executable, digest, &proxy, &plan) {
+    let lineup = config["startupLineup"].as_str().map(|path| bundle.join(path));
+    match hellgato_windows_host::prepare::prepare_with_lineup(&executable, digest, &proxy, &plan, lineup.as_deref()) {
         Ok(value) => Ok(if value["changed"] == true {
             "준비가 완료됐습니다. Stream Deck를 직접 열어주세요."
         } else {
@@ -276,7 +277,7 @@ pub fn prepare_host(bundle: &Path) -> Result<String, String> {
         Err(error) if error.code == "HOST_PERMISSIONS" => {
             #[cfg(windows)]
             {
-                elevated_prepare(bundle, &config, &executable, digest, &proxy, &plan)?;
+                elevated_prepare(bundle, &config, &executable, digest, &proxy, &plan, lineup.as_deref())?;
                 Ok("준비가 완료됐습니다. Stream Deck를 직접 열어주세요.".into())
             }
             #[cfg(not(windows))]
@@ -296,6 +297,7 @@ fn elevated_prepare(
     digest: &str,
     proxy: &Path,
     plan: &Path,
+    lineup: Option<&Path>,
 ) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
@@ -310,13 +312,14 @@ fn elevated_prepare(
             .ok_or("Missing host preparation helper")?,
     );
     let helper = wide(helper.as_os_str());
-    let arguments = format!(
+    let mut arguments = format!(
         "--prepare --exe \"{}\" --sha256 {} --proxy \"{}\" --plan \"{}\"",
         executable.display(),
         digest,
         proxy.display(),
         plan.display()
     );
+    if let Some(path) = lineup { arguments.push_str(&format!(" --lineup \"{}\"", path.display())); }
     let arguments = wide(std::ffi::OsStr::new(&arguments));
     let verb = wide(std::ffi::OsStr::new("runas"));
     unsafe {

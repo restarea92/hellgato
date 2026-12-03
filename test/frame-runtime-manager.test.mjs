@@ -51,6 +51,56 @@ async function managerFixture(t, { knobBrightness = false, vibration = false, ph
     vibrationSettings, changePhysicalDevice };
 }
 
+test('USB/IP preflight gates connection and paired devices keep their serials across restart', async t => {
+  const fixture = await adapterFixture(t);
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path],
+    hostTransport: 'usb', retryMs: () => 15_000,
+    host: { executable: process.execPath, executableSha256: 'fixture' },
+    nativeUi: { dllPath: 'fixture', configPath: 'fixture' },
+    hostProbe: { command: process.execPath, args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:42,created:"fixture",executableSha256:"fixture"}))', '--'] } };
+  const devices = ['first', 'second'].map(id => ({ id, adapterId: fixture.manifest.id, displayName: id }));
+  const device = index => ({ adapterId: fixture.manifest.id, deviceId: devices[index].id });
+  const starts = [], client = join(fixture.root, 'USBip', 'usbip.exe');
+  let available = false, preflights = 0;
+  const dependencies = { discover: async () => devices, checkUsbClient: async target => {
+    preflights++;
+    assert.equal(target.config.productId, 0x84);
+    if (!available) throw new Error('USB_DRIVER_UNAVAILABLE: usbip-win2 is missing');
+    return client;
+  }, createSession: async cfg => {
+    assert.equal(cfg.usbClient, client);
+    assert.equal(cfg.hostTransport, 'usb');
+    assert.equal(cfg.keepConnected, true);
+    starts.push([cfg.deviceId, cfg.target.config.childSerialNumber]);
+    const done = deferred(); return { stop: async () => done.resolve(), completion: done.promise };
+  } };
+  let manager = new FrameRuntimeManager(config, dependencies);
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: fixture.manifest.id });
+  await manager.command('connect-device', device(0));
+  await until(() => manager.getState().runtime.state === 'waiting');
+  assert.match(manager.getState().runtime.error, /USB_DRIVER_UNAVAILABLE/);
+  assert.equal(starts.length, 0);
+  await manager.command('disconnect-device', device(0));
+  available = true;
+  await manager.command('connect-device', device(0));
+  await manager.command('connect-device', device(1));
+  await until(() => starts.length === 2);
+  const serials = Object.fromEntries(starts);
+  const { first, second } = serials;
+  assert.notEqual(first, second);
+  assert.match(first, /^HGMOCK\d{6}$/);
+  assert.match(second, /^HGMOCK\d{6}$/);
+  await manager.close();
+  starts.length = 0;
+  manager = new FrameRuntimeManager(config, dependencies);
+  manager.resume();
+  await until(() => starts.length === 2);
+  assert.deepEqual(Object.fromEntries(starts), serials);
+  assert.equal(preflights, 5);
+  assert.equal(manager.nativeState().fastInputIntervalMs, 4);
+});
+
 test('native knob controls authenticate, save only final values and restore the paired device setting', async t => {
   const f = await managerFixture(t, { knobBrightness: true });
   const token = 'b'.repeat(64);

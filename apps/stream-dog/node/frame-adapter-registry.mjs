@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lineupFromAdapter } from './frame-lineup-config.mjs';
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -57,6 +58,7 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
   requireValue(geometry.keyCount <= 256 && geometry.rows * geometry.columns === geometry.keyCount &&
     Number.isSafeInteger(geometry.encoderCount) && geometry.encoderCount >= 0 && geometry.encoderCount <= 4, 'Invalid host control geometry');
   requireValue(Number.isSafeInteger(target.config.productId) && target.config.productId > 0 && target.config.productId <= 65535, 'Invalid host product ID');
+  lineupFromAdapter({ id: value.id, target });
   return { manifestPath: path, manifestHash, id: value.id, name: value.name, version: value.version,
     target: structuredClone(target), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
     fakeArgs: value.entry.fakeArgs ? argumentsFor(value.entry.fakeArgs) : undefined, cwd: root,
@@ -77,6 +79,17 @@ export class FrameAdapterRegistry {
   }
   register(path, { source = 'user' } = {}) {
     const adapter = inspectFrameAdapter(path);
+    const lineup = lineupFromAdapter(adapter);
+    if (lineup && source !== 'official')
+      throw new TypeError('New USB lineups must be included in the reviewed application installer');
+    if (lineup) for (const record of this.#records) {
+      if (record.id === adapter.id) continue;
+      const existing = inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash });
+      const other = lineupFromAdapter(existing);
+      if (other && (other.modelId === lineup.modelId ||
+          other.vendorId === lineup.vendorId && other.productId === lineup.productId))
+        throw new TypeError(`Device lineup conflicts with adapter ${record.id}`);
+    }
     const record = { id: adapter.id, name: adapter.name, source, manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
     this.#records = [...this.#records.filter(item => item.id !== adapter.id), record];
     return adapter;

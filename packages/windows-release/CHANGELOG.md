@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.5.0
+
+### Minor Changes
+
+- Connect Mirabox N4 Pro through an independent Stream Dog N4 Pro USB model with ten keys, four dials and a touch strip. Generate the model registration from the bundled adapter, preserve the genuine Stream Deck Plus definition, and copy matching network-device profiles to the new USB identity during installation.
+
 ## 0.4.3
 
 ### Patch Changes

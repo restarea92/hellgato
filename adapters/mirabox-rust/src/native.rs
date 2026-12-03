@@ -3,6 +3,39 @@ use std::time::Duration;
 
 use crate::Result;
 
+#[cfg(any(windows, test))]
+fn device_identity(
+    path: &[u8],
+    serial: &[u16],
+    usb: (u16, u16),
+    by_serial: bool,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    if !by_serial {
+        return Ok(format!("n4-{:x}", Sha256::digest(path)));
+    }
+    let missing = || {
+        crate::AdapterError::new(
+            "ERR_USB_SERIAL_REQUIRED",
+            "A physical USB serial number is required for persistent device registration",
+        )
+    };
+    let units = serial.strip_suffix(&[0]).unwrap_or(serial);
+    let serial = String::from_utf16(units).map_err(|_| missing())?;
+    if serial.trim().is_empty()
+        || serial.chars().any(char::is_control)
+        || serial.trim().bytes().all(|b| b == b'0')
+    {
+        return Err(missing());
+    }
+    let digest = Sha256::new()
+        .chain_update(usb.0.to_le_bytes())
+        .chain_update(usb.1.to_le_bytes())
+        .chain_update(serial.as_bytes())
+        .finalize();
+    Ok(format!("n4-serial-{digest:x}"))
+}
+
 #[cfg(windows)]
 mod hid_input;
 
@@ -89,7 +122,6 @@ mod windows_backend {
         AdapterError, Result,
     };
     use serde_json::Value;
-    use sha2::{Digest, Sha256};
     use std::{
         collections::HashMap,
         ffi::{c_char, c_int, c_void, CStr, CString},
@@ -312,6 +344,7 @@ mod windows_backend {
 
     pub struct NativeBackend {
         path: PathBuf,
+        usb_serial_identity: bool,
         library: Option<Library>,
         ownership: Option<Ownership>,
         devices: HashMap<String, Device>,
@@ -327,9 +360,10 @@ mod windows_backend {
     }
 
     impl NativeBackend {
-        pub fn new(path: PathBuf) -> Self {
+        pub fn new(path: PathBuf, usb_serial_identity: bool) -> Self {
             Self {
                 path,
+                usb_serial_identity,
                 library: None,
                 ownership: None,
                 devices: HashMap::new(),
@@ -396,6 +430,9 @@ mod windows_backend {
                 ));
             }
             self.load()?;
+            if self.usb_serial_identity {
+                self.devices.clear();
+            }
             let library = self.library.as_ref().unwrap();
             let (vid, pid) = model::current().usb();
             let head = unsafe { (library.enumerate)(vid, pid) };
@@ -433,10 +470,16 @@ mod windows_backend {
                                 "Vendor device path exceeds its bound",
                             ));
                         }
-                        let id = format!("n4-{:x}", Sha256::digest(path.as_bytes()));
+                        let serial = unsafe { copy_wide(info.serial_number)? };
+                        let id = super::device_identity(
+                            path.as_bytes(),
+                            &serial,
+                            (vid, pid),
+                            self.usb_serial_identity,
+                        )?;
                         let device = Device {
                             path,
-                            serial: unsafe { copy_wide(info.serial_number)? },
+                            serial,
                             manufacturer: unsafe { copy_wide(info.manufacturer_string)? },
                             product: unsafe { copy_wide(info.product_string)? },
                             release: info.release_number,
@@ -445,6 +488,12 @@ mod windows_backend {
                             interface: info.interface_number,
                         };
                         if devices.insert(id, device).is_some() {
+                            if self.usb_serial_identity {
+                                return Err(AdapterError::new(
+                                    "ERR_AMBIGUOUS_USB_SERIAL",
+                                    "Multiple physical interfaces reported the same USB serial; a unique serial is required for registration",
+                                ));
+                            }
                             return Err(AdapterError::new(
                                 "ERR_DISCOVERY",
                                 "Ambiguous vendor interface identity",
@@ -481,6 +530,9 @@ mod windows_backend {
                 return Err(AdapterError::new("ERR_STATE", "Device is already open"));
             }
             self.load()?;
+            if self.usb_serial_identity {
+                self.discover()?;
+            }
             let device = self.devices.get(device_id).ok_or_else(|| {
                 AdapterError::new(
                     "ERR_DEVICE_NOT_FOUND",
@@ -856,7 +908,7 @@ pub use windows_backend::NativeBackend;
 pub struct NativeBackend;
 #[cfg(not(windows))]
 impl NativeBackend {
-    pub fn new(_path: std::path::PathBuf) -> Self {
+    pub fn new(_path: std::path::PathBuf, _usb_serial_identity: bool) -> Self {
         Self
     }
 }
@@ -891,6 +943,33 @@ impl Backend for NativeBackend {
 #[cfg(test)]
 mod read_tests {
     use super::*;
+
+    #[test]
+    fn usb_serial_identity_survives_port_moves_and_preserves_legacy_path_ids() {
+        use sha2::{Digest, Sha256};
+        let usb = (0x5548, 0x1021);
+        let serial: Vec<u16> = "N4-1234\0".encode_utf16().collect();
+        let other: Vec<u16> = "N4-1235\0".encode_utf16().collect();
+        let id = device_identity(b"port1", &serial, usb, true).unwrap();
+        assert_eq!(id, device_identity(b"port2", &serial, usb, true).unwrap());
+        assert_ne!(id, device_identity(b"port1", &other, usb, true).unwrap());
+        assert_ne!(
+            id,
+            device_identity(b"port1", &serial, (0x400, 0x3001), true).unwrap()
+        );
+        assert_eq!(
+            device_identity(b"port1", &[0], usb, false).unwrap(),
+            format!("n4-{:x}", Sha256::digest(b"port1"))
+        );
+        for invalid in [vec![0], vec![32, 0], vec![0xd800, 0], vec![48, 48, 0]] {
+            assert_eq!(
+                device_identity(b"port1", &invalid, usb, true)
+                    .unwrap_err()
+                    .code,
+                "ERR_USB_SERIAL_REQUIRED"
+            );
+        }
+    }
 
     #[test]
     fn knob_level_follows_display_until_overridden_and_restores_after_sleep() {

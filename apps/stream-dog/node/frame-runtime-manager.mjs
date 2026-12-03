@@ -26,6 +26,7 @@ const DEFAULT_FAST_INPUT_INTERVAL_MS = 4;
 const HOST_INPUT_INTERVAL_MS = 50;
 const FAST_INPUT_PRESETS_MS = [0.125, DEFAULT_FAST_INPUT_INTERVAL_MS, HOST_INPUT_INTERVAL_MS];
 const validFastInputInterval = value => FAST_INPUT_PRESETS_MS.includes(value);
+const newChildSerial = () => `HGMOCK${String(randomBytes(3).readUIntBE(0, 3) % 999999 + 1).padStart(6, '0')}`;
 
 function migrateFastInputInterval(settings) {
   if (!Object.hasOwn(settings, 'fastInputIntervalMs')) {
@@ -58,7 +59,7 @@ function initialSettings(config) {
     }
   }
   identity ??= { dockSerial: `HGDOCK${String(randomBytes(3).readUIntBE(0, 3) % 999999 + 1).padStart(6, '0')}`,
-    childSerial: `HGMOCK${String(randomBytes(3).readUIntBE(0, 3) % 999999 + 1).padStart(6, '0')}`,
+    childSerial: newChildSerial(),
     macAddress: [2, ...randomBytes(5)] };
   return { schemaVersion: 1, adapters: [], selectedAdapterId: null, selectedDeviceId: null,
     connectionDesired: false, keepConnected: true, virtualDeviceEnabled: false, virtualDeviceScale: 0.5,
@@ -87,6 +88,7 @@ function validateSettings(value) {
 
 export class FrameRuntimeManager {
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
+  #checkUsbClient;
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
@@ -95,8 +97,10 @@ export class FrameRuntimeManager {
   #backupTask;
   #frame = null;
   #frameSequence = 0;
-  constructor(config, { preview, createSession, discover, adapterRegistry } = {}, savedSettings) {
+  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient } = {}, savedSettings) {
+    if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
+    this.#checkUsbClient = checkUsbClient;
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
@@ -154,7 +158,7 @@ export class FrameRuntimeManager {
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
       port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, {
-      createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry,
+      createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry, checkUsbClient: this.#checkUsbClient,
     }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
@@ -164,6 +168,12 @@ export class FrameRuntimeManager {
         child.#devices = [structuredClone(saved)];
         child.#save();
       }
+    }
+    if (this.#config.hostTransport === 'usb') {
+      const serials = new Set([this, ...this.#children.values()].map(owner => owner.#settings.identity.childSerial));
+      if (saved && serials.has(child.#settings.identity.childSerial)) throw new Error('Two USB pairings use the same virtual serial');
+      while (serials.has(child.#settings.identity.childSerial)) child.#settings.identity.childSerial = newChildSerial();
+      child.#save();
     }
     this.#children.set(record.id, child); return child;
   }
@@ -204,6 +214,7 @@ export class FrameRuntimeManager {
     const status = report && report.intervalMs === this.#nativeFastInputInterval() && performance.now() - report.at < 8000
       ? report.status : 'unavailable';
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
+      hostTransport: this.#config.hostTransport ?? 'network',
       adapters: structuredClone(this.#adapters), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
       fastInput: { status, intervalMs: status === 'active' || status === 'inactive' ? report.intervalMs : null },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
@@ -255,12 +266,19 @@ export class FrameRuntimeManager {
   async #start({ signal, generation }) {
     const adapter = this.#registry.resolve(this.#settings.selectedAdapterId);
     if (!this.#settings.selectedDeviceId) throw new Error('Select a discovered device');
+    const usb = this.#config.hostTransport === 'usb';
+    let usbClient;
+    if (usb && !this.#config.fake) {
+      const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
+      usbClient = await check(adapter.target);
+    }
     await this.#attachHost();
     if (signal.aborted) throw new Error('Connection cancelled');
     const target = structuredClone(adapter.target);
     Object.assign(target.config, { serialNumber: this.#settings.identity.dockSerial,
       childSerialNumber: this.#settings.identity.childSerial, macAddress: [...this.#settings.identity.macAddress] });
     const sessionConfig = { adapter, target, deviceId: this.#settings.selectedDeviceId, generation,
+      hostTransport: this.#config.hostTransport ?? 'network', usbClient,
       keepConnected: this.#settings.keepConnected, knownDevice: this.#devices.find(device => device.id === this.#settings.selectedDeviceId && device.adapterId === adapter.id),
       brightness: this.#settings.brightness, knobBrightness: this.#settings.knobBrightness, maxFps: this.#settings.maxFps,
       host: this.#config.host, hostProbe: this.#config.hostProbe, port: this.#config.port, childPort: this.#config.childPort,
@@ -287,6 +305,34 @@ export class FrameRuntimeManager {
     const operation = this.#operations.then(() => this.#command(action, params));
     this.#operations = operation.catch(() => {});
     return operation;
+  }
+  #deviceOwner({ adapterId, deviceId }) {
+    return [this, ...this.#children.values()].find(owner =>
+      owner.#settings.selectedAdapterId === adapterId && owner.#settings.selectedDeviceId === deviceId);
+  }
+  async #pair(params) {
+    const existing = this.#deviceOwner(params);
+    if (existing) return existing;
+    const device = this.#devices.find(item => item.adapterId === params.adapterId && item.id === params.deviceId);
+    if (!device) throw new Error('Select a discovered device');
+    if (!this.#settings.selectedDeviceId && !this.#supervisor.status().desired) {
+      await this.#command('select', params);
+      return this;
+    }
+    if (this.#config.fleetChild || this.#children.size >= 16) throw new Error('Device session limit reached');
+    const used = new Set((this.#settings.linkedSessions ?? []).map(record => record.slot));
+    const slot = Array.from({ length: 16 }, (_, index) => index).find(index => !used.has(index));
+    const record = { id: randomBytes(8).toString('hex'), slot }, child = this.#link(record);
+    try {
+      child.#devices = [structuredClone(device)];
+      await child.command('select', params);
+      this.#settings.linkedSessions ??= [];
+      this.#settings.linkedSessions.push(record);
+      this.#save();
+      return child;
+    } catch (error) {
+      await child.close(); this.#children.delete(record.id); throw error;
+    }
   }
   async #command(action, params) {
     if (this.#closing) throw new Error('Runtime is closing');
@@ -394,23 +440,9 @@ export class FrameRuntimeManager {
         return this.getState();
       }
       case 'connect-device': {
-        const owner = [this, ...this.#children.values()].find(manager => {
-          const settings = manager.getState().settings; return settings.selectedAdapterId === params.adapterId && settings.selectedDeviceId === params.deviceId;
-        });
-        if (owner) { if (owner === this) await this.#command('connect', {}); else await owner.command('connect'); return this.getState(); }
-        if (!this.#devices.some(device => device.adapterId === params.adapterId && device.id === params.deviceId)) throw new Error('Select a discovered device');
-        if (!this.#supervisor.status().desired && !this.#settings.selectedDeviceId) {
-          await this.#command('select', params); await this.#command('connect', {}); return this.getState();
-        }
-        if (this.#config.fleetChild || this.#children.size >= 16) throw new Error('Device session limit reached');
-        const used = new Set((this.#settings.linkedSessions ?? []).map(record => record.slot));
-        const slot = Array.from({ length: 16 }, (_, index) => index).find(index => !used.has(index));
-        const record = { id: randomBytes(8).toString('hex'), slot }, child = this.#link(record);
-        try {
-          child.#devices = [structuredClone(this.#devices.find(device => device.id === params.deviceId && device.adapterId === params.adapterId))];
-          await child.command('select', params); await child.command('connect');
-          this.#settings.linkedSessions ??= []; this.#settings.linkedSessions.push(record); this.#save(); return this.getState();
-        } catch (error) { await child.close(); this.#children.delete(record.id); throw error; }
+        const owner = await this.#pair(params);
+        if (owner === this) await this.#command('connect', {}); else await owner.command('connect');
+        return this.getState();
       }
       case 'disconnect-device': {
         const owner = [this, ...this.#children.values()].find(manager => {
@@ -456,6 +488,10 @@ export class FrameRuntimeManager {
         return { devices: structuredClone(this.#devices) }; }
       case 'select':
         this.#registry.resolve(params.adapterId);
+        if (this.#config.hostTransport === 'usb' && this.#settings.selectedDeviceId &&
+            (this.#settings.selectedDeviceId !== params.deviceId || this.#settings.selectedAdapterId !== params.adapterId)) {
+          throw new Error('This USB serial is already paired to another device');
+        }
         if (!this.#devices.some(device => device.id === params.deviceId && device.adapterId === params.adapterId)) throw new Error('Select a device from explicit discovery');
         await this.#supervisor.disconnect();
         this.#settings.connectionDesired = false;

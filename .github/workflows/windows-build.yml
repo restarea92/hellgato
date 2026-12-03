@@ -78,6 +78,8 @@ jobs:
           if($LASTEXITCODE){throw 'Native UI build failed'}
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup
           if($LASTEXITCODE){throw 'Startup support build failed'}
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
+          if($LASTEXITCODE){throw 'USB lineup startup checks failed'}
           $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
           Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
           if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid'){throw 'Reference installer signature is invalid'}
@@ -109,7 +111,7 @@ jobs:
           $hostWorker = Join-Path $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'
           & $hostWorker --prepare --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path $pwd 'work/build-native-startup/version.dll') --plan $plan
           if($LASTEXITCODE){throw 'Reference layout preparation failed'}
-          node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference
+          node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip
           if($LASTEXITCODE){throw 'Runtime staging failed'}
           ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
           if($LASTEXITCODE){throw 'Installer build failed'}

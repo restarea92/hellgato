@@ -327,6 +327,52 @@ mod tests {
         assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
     }
     #[test]
+    fn usb_connection_preserves_existing_controller_and_performance_controls() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(false);
+        state.value["hostTransport"] = json!("usb");
+        assert_eq!(state.value["settings"]["virtualDeviceEnabled"], true);
+        for _ in 0..3 {
+            draw(&context, &mut view, &state, vec![]);
+        }
+        assert!(view.hitboxes.contains_key("virtual-enabled"));
+        assert!(view.hitboxes.contains_key("virtual-device"));
+        assert_eq!(
+            click(&context, &mut view, &state, "connect"),
+            vec![Action::Api("connect-device", json!({"adapterId":"mirabox","deviceId":"n4-test"}))]
+        );
+
+        view.open_settings();
+        draw(&context, &mut view, &state, vec![]);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                view.show(ui, &state, false);
+            });
+        });
+        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                Some(text.galley.job.text.as_str())
+            } else {
+                None
+            }
+        }).collect();
+        assert!(labels.iter().any(|label| label.contains("Windows 가상 USB")));
+        assert!(labels.contains(&"가상 기기"));
+        assert!(labels.contains(&"크기"));
+        assert!(view.hitboxes.contains_key("virtual-enabled"));
+        assert!(view.hitboxes.contains_key("keep-connected"));
+        assert!(view.hitboxes.contains_key("fast-input-maximum"));
+        assert!(view.hitboxes.contains_key("fast-input-high"));
+        assert!(view.hitboxes.contains_key("fast-input-off"));
+
+        view.open_adapters();
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.hitboxes.contains_key("discover:mirabox"));
+        assert!(view.hitboxes.contains_key("virtual:mirabox"));
+    }
+    #[test]
     fn performance_modes_apply_the_three_presets() {
         let context = egui::Context::default();
         chrome::configure(&context);

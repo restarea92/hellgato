@@ -256,6 +256,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut dll = None;
     let mut fake = false;
     let mut describe = false;
+    let mut usb_serial_identity = false;
     while let Some(argument) = args.next() {
         match argument.as_str() {
             "--describe" => {
@@ -265,11 +266,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 hellgato_mirabox_rust::model::select(&args.next().ok_or("Missing model")?)?
             }
             "--dll" => dll = Some(PathBuf::from(args.next().ok_or("Missing DLL path")?)),
+            "--usb-serial-identity" => usb_serial_identity = true,
             "--fake" => fake = true,
             _ => {
                 return Err(Box::new(AdapterError::new(
                     "ERR_ARGUMENT",
-                    "Use --describe, --fake, or --dll ABSOLUTE_PATH",
+                    "Use --describe, --fake, or --dll ABSOLUTE_PATH [--usb-serial-identity]",
                 )))
             }
         }
@@ -282,7 +284,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         run(FakeBackend::default(), true)
     } else {
         run(
-            NativeBackend::new(dll.ok_or("An explicit --dll path is required")?),
+            NativeBackend::new(
+                dll.ok_or("An explicit --dll path is required")?,
+                usb_serial_identity,
+            ),
             false,
         )
     }
