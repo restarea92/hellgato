@@ -29,18 +29,35 @@ function Snapshot([string]$Label){
   @(Get-ChildItem $profileDirectory -Recurse -Filter manifest.json|ForEach-Object {@{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)}})|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
  }
 }
+function Save-Composite([string]$Label,$Item,[long]$After=0){
+ try {
+  $deadline=(Get-Date).AddSeconds(8)
+  do {
+   $frame=(Command 'virtual-frame' @{adapterId=$Item.id;deviceId="virtual:$($Item.id)";after=0}).result
+   if($frame.jpeg -and [long]$frame.sequence -gt $After){break}
+   Start-Sleep -Milliseconds 300
+  }while((Get-Date) -lt $deadline)
+  if(-not $frame.jpeg){Write-Warning "No runtime composite for $Label";return 0}
+  [IO.File]::WriteAllBytes("$Evidence/$Label-composite.jpg",[Convert]::FromBase64String($frame.jpeg))
+  Write-Host "Composite $Label sequence=$($frame.sequence) previous=$After rotation=$($frame.rotation)"
+  return [long]$frame.sequence
+ } catch {Write-Warning "Runtime composite unavailable for $Label";return 0}
+}
 function Test-FolderInput($item){
  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+  $beforeSequence=Save-Composite "$($item.id)-before-input" $item
   Snapshot "$($item.id)-before-input"
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
   Start-Sleep -Milliseconds 100
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
   Start-Sleep -Seconds 2
+  $openSequence=Save-Composite "$($item.id)-folder-opened" $item $beforeSequence
   Snapshot "$($item.id)-folder-opened"
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='down'}}|Out-Null
   Start-Sleep -Milliseconds 100
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='up'}}|Out-Null
   Start-Sleep -Seconds 2
+  [void](Save-Composite "$($item.id)-folder-returned" $item $openSequence)
   Snapshot "$($item.id)-folder-returned"
 
  $id='ESDKeyIconView_0_0'
@@ -133,5 +150,11 @@ try {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
  try { & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'failure' } catch { Write-Warning $_.Exception.Message }
+ if($control -and $status.runtimePreparation -eq 'passed'){
+  try {
+   Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+   [void](Save-Composite 'failure' @{id='sixteen-key-three-dial'})
+  } catch { Write-Warning 'Failure composite was unavailable' }
+ }
  throw
 }
