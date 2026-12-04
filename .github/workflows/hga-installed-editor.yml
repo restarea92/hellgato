@@ -151,4 +151,17 @@ jobs:
       if: always()
       shell: pwsh
       working-directory: .
-      run: if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
+      run: |
+        if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
+        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','failure')) {
+          $path = Join-Path evidence "$label-streamdeck.png"
+          if (!(Test-Path -LiteralPath $path)) { continue }
+          if ((Get-Item -LiteralPath $path).Length -gt 2MB) { continue }
+          $bytes=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+          $encoded=[Convert]::ToBase64String($bytes)
+          Write-Output "PNG_BASE64_BEGIN $label-streamdeck.png $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
+          for($i=0;$i -lt $encoded.Length;$i+=12000){
+            Write-Output $encoded.Substring($i,[Math]::Min(12000,$encoded.Length-$i))
+          }
+          Write-Output "PNG_BASE64_END $label-streamdeck.png"
+        }

@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 public static class InputDesktopProbe {
  [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
  [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
 }
 '@
 }
@@ -19,6 +20,27 @@ $bounds=[System.Windows.Forms.SystemInformation]::VirtualScreen
 $bitmap=New-Object System.Drawing.Bitmap($bounds.Width,$bounds.Height)
 $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
 try {$graphics.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bounds.Size);$bitmap.Save("$OutputDirectory/$Label.png")} finally {$graphics.Dispose();$bitmap.Dispose()}
+# Only this app-window image may leave the disposable runner; never publish the full desktop.
+try {
+ $app=@($info.processes | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq 'Stream Deck' })
+ if($app.Count -eq 1){
+  $handle=[IntPtr]$app[0].MainWindowHandle
+  $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  $rect=$window.Current.BoundingRectangle
+  $width=[int][Math]::Ceiling($rect.Width)
+  $height=[int][Math]::Ceiling($rect.Height)
+  if($width -gt 0 -and $height -gt 0 -and $width -le 4096 -and $height -le 4096){
+   $appImage=New-Object System.Drawing.Bitmap($width,$height)
+   $appGraphics=[System.Drawing.Graphics]::FromImage($appImage)
+   try {
+    $dc=$appGraphics.GetHdc()
+    try { $captured=[InputDesktopProbe]::PrintWindow($handle,$dc,2) }
+    finally { $appGraphics.ReleaseHdc($dc) }
+    if($captured){$appImage.Save("$OutputDirectory/$Label-streamdeck.png",[System.Drawing.Imaging.ImageFormat]::Png)}
+   } finally { $appGraphics.Dispose();$appImage.Dispose() }
+  }
+ }
+} catch { Write-Warning 'Stream Deck window-only capture was unavailable' }
 $root=[System.Windows.Automation.AutomationElement]::RootElement
 $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
 $nodes=@()
