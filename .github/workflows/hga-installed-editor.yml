@@ -162,6 +162,17 @@ jobs:
           cargo build --release --locked --manifest-path "$crate/Cargo.toml"
           if($LASTEXITCODE){throw "Rust build failed: $crate"}
         }
+    - name: Save completed Rust build cache
+      if: steps.installer-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |-
+          source/apps/stream-dog/rust/target
+          source/adapters/mirabox-rust/target
+          source/host-integrations/streamdeck/windows/rust/target
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ steps.rust-cache.outputs.cache-primary-key }}
     - name: Stage runtime and build installer
       if: steps.installer-cache.outputs.cache-hit != 'true'
       env:

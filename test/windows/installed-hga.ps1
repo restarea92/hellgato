@@ -142,6 +142,10 @@ function Test-AllSquareAssignments($item){
  Prepare-TestModel $item
  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
  & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label
+ $initial=($item.label -replace '^grid-','coexist-')+'-initial'
+ Start-Sleep -Seconds 2
+ [void](Save-Composite $initial $item)
+ Snapshot $initial
  $status[$item.label]="all $($item.rows*$item.columns) numbered key actions assigned"
  Save-Status
 }

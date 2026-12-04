@@ -221,8 +221,10 @@ export class FrameRuntimeManager {
     const adapter = this.#registry.register(path);
     const unchanged = records.some(record => record.id === adapter.id &&
       record.manifestHash === adapter.manifestHash && record.manifestPath === adapter.manifestPath);
+    // Host model preparation restarts the shared app, so detach every USB reader first.
+    const sharedHost = this.#config.hostTransport === 'usb' && this.#config.hostPreparation;
     const connected = [this, ...this.#children.values()].filter(owner =>
-      !unchanged && owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
+      !unchanged && (sharedHost || owner.#settings.selectedAdapterId === adapter.id) && owner.#supervisor.status().desired);
     try {
       for (const owner of connected) await owner.#supervisor.disconnect();
       const after = this.#registry.availableAdapters();
