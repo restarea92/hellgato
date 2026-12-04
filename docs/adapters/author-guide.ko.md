@@ -29,9 +29,11 @@ Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 
 
 [16키·3노브 검증용 HGA](examples/sixteen-key-three-dial.hga)는 8열·2행(키 120×120), 노브 3개, 960×340 전체 화면, 그리고 두 키 행 아래를 가로지르는 960×100 터치바를 선언한다. 헬가토에서 **어댑터 추가 → 추가하고 연결**을 선택하면 공식 앱용 가상 모델을 준비한다. 실행 중인 공식 앱은 바뀐 모델을 반영하기 위해 다시 시작한다. 버튼 전용 모델은 노브 수와 터치바 너비·높이를 모두 0으로 지정한다. 예제 파일은 아래 검증 표에서 열 수 있다.
 
-![N4 Pro, N4 CN, Mini, XL의 Hellgato 합성 화면](images/four-composited-layouts.png)
+4×4 버튼 전용 프로필의 합성 화면이다. 왼쪽 위부터 1~16번을 한 번씩 누르면 각 키의 배경이 채워진다.
 
-Mini 2×3과 XL 4×8은 제조사 규격으로 만든 Hellgato 합성 예시다. 키 간격과 여백은 테스트용이며, 물리 스위치는 생략했다. 편집기 등록과 실기기 동작은 확인하지 않았다. [Mini SDK](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/CPP-SDK/src/HotspotDevice/StreamDockMini/streamdockMini.cpp#L45) · [XL SDK](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/CPP-SDK/src/HotspotDevice/StreamDockXL/streamdockXL.cpp#L47)
+| 입력 전 | 전체 입력 후 |
+| --- | --- |
+| ![4×4 배열에 1~16번 키의 테두리가 보이는 합성 화면](images/five-models/coexist-square-initial-composite.jpg) | ![1~16번 키의 배경이 모두 채워진 합성 화면](images/five-models/coexist-square-all-pressed-composite.jpg) |
 
 데이터 전용 프로필은 `.hga` 텍스트 파일로 공유할 수 있다. ZIP 형식이 필요하면 같은 JSON을 `work/my-profile/adapter.json`으로 저장한 뒤 패키징하고 검사 결과가 `data-only`인지 확인한다.
 
@@ -120,4 +122,4 @@ Stream Deck 7.6.1.23033을 설치한 클라우드 Windows에서 기본 어댑터
 | Square Sixteen Key | [4×4 프로필](examples/square-sixteen-key.hga) | 4×4 | 0 |
 | Mini Six Key | [3×2 프로필](examples/mini-six-key.hga) | 3×2 | 0 |
 
-각 기기의 모든 키를 누른 뒤 58개 키 모두 배경이 채워졌음을 확인했다. 기기별로 누르기 전과 모두 누른 후의 Stream Deck 편집기와 합성 화면을 나란히 볼 수 있다. 실물 N4 CN의 키·노브·터치 입력과 USB 재연결은 별도 확인 항목이다. [다섯 모델의 캡처 20장](five-model-validation.ko.md) · [입력 기록과 검사 실행](https://github.com/restarea92/hellgato/actions/runs/47388410883)
+다섯 모델의 58개 키 모두 입력 후 배경이 채워졌다. 각 모델의 입력 순서와 편집기·합성 화면 캡처는 검사 실행의 아티팩트에서 확인할 수 있다. [Windows 검사 결과](https://github.com/restarea92/hellgato/actions/runs/47388410883)
