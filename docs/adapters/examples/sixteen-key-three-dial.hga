@@ -7,6 +7,6 @@
   "version": "1.0.0",
   "geometry": {
     "rows": 2, "columns": 8, "keyWidth": 120, "keyHeight": 120,
-    "encoderCount": 3, "touchWidth": 0, "touchHeight": 0
+    "encoderCount": 3, "touchWidth": 800, "touchHeight": 100
   }
 }

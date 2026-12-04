@@ -11,11 +11,11 @@ test('a data-only 8-column, 2-row HGA keeps registration and input on the same 1
   const adapter = inspectVirtualProfile({ ...manifest, productId: 0x902 });
   const [lineup] = collectDeviceLineups([adapter]);
   const bytes = encodeLineups([adapter]);
-  assert.deepEqual([lineup.columns, lineup.rows, lineup.encoders, lineup.touchWidth, lineup.touchHeight], [8, 2, 3, 0, 0]);
+  assert.deepEqual([lineup.columns, lineup.rows, lineup.encoders, lineup.touchWidth, lineup.touchHeight], [8, 2, 3, 800, 100]);
   assert.deepEqual([...bytes.subarray(96, 99)], [8, 2, 3]);
-  assert.equal(bytes.readUInt16LE(104), 0);
-  assert.equal(bytes.readUInt16LE(106), 0);
-  assert.equal(adapter.layout.strip, undefined);
+  assert.equal(bytes.readUInt16LE(104), 800);
+  assert.equal(bytes.readUInt16LE(106), 100);
+  assert.deepEqual(adapter.layout.strip, { x: 0, y: 240, width: 800, height: 100, logicalWidth: 800, logicalHeight: 100 });
   assert.deepEqual(adapter.layout.keys[15].rect, [840, 120, 120, 120]);
 
   const device = new UsbPlusDevice({ target: adapter.target, serialNumber: 'HGTEST000001', extendedKeys: true });
@@ -34,5 +34,5 @@ test('a data-only 8-column, 2-row HGA keeps registration and input on the same 1
   assert.equal(device.submitInput({ type: 'key', index: 16, state: 'down' }), false);
   assert.equal(device.submitInput({ type: 'dial', kind: 'rotate', index: 2, delta: 1 }), true);
   assert.equal(device.submitInput({ type: 'dial', kind: 'rotate', index: 3, delta: 1 }), false);
-  assert.equal(device.submitInput({ type: 'touch', gesture: 'tap', x: 0, y: 0 }), false);
+  assert.equal(device.submitInput({ type: 'touch', gesture: 'tap', x: 0, y: 0 }), true);
 });
