@@ -15,3 +15,26 @@ cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-s
 ```
 
 The production artifact is `work/build-native-startup/version.dll`. The isolated synthetic host checks preparation before footer publication, all 17 VERSION exports by name and ordinal, the three APIs imported by Stream Deck, process identity, missing or malformed plans, hash and guard mismatches, invalid model rejection, and rollback after descriptor mutation. Results are written to `work/build-native-startup/fixture/fixture-results.json`. These tests do not establish hardware behavior in Stream Deck.
+
+## Independent lineups (`--lineup-trial`)
+
+The independent-lineup build clones host model records and GUI descriptors for each
+adapter rather than resizing the original model. A record with zero encoders and
+zero touch width and height uses the Stream Deck XL (`20GAT9901`) key-only base;
+other records retain the existing Plus path. The key-only device factory, model
+record, and GUI stack location are discovered from the host executable only when
+needed. Its grid and image-size field signatures are checked before use. The view
+hook delegates to the original host factory with the XL identity for key-only
+models, preserving the host's own view allocation and constructor selection.
+
+`HGLAYT2` carries the existing fourteen Plus fields and four optional key-only
+fields, bound to the executable SHA-256. Old layout trailers are rejected so an
+old worker cannot supply an incomplete plan to the new proxy. GUI changes apply
+to cloned descriptors and coordinates; the key-only path verifies that those
+allocations do not alias the original XL model.
+
+Both official 7.6.0.23012 and 7.6.1.23033 executables passed discovery checks.
+This does not verify installed-editor or physical-device behavior. For the 4×4
+installed-editor check, run `test/windows/installed-hga.ps1` with the
+`square-plugin` or `square-folder` acceptance variant; `touch-plugin` deliberately
+skips that phase and must not be reported as a keypad pass.

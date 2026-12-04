@@ -2,7 +2,7 @@ use super::{compatibility::unique, executable::Executable, hex};
 use anyhow::{ensure, Context, Result};
 use regex::bytes::{Regex, RegexBuilder};
 
-pub const FIELD_COUNT: usize = 14;
+pub const FIELD_COUNT: usize = 18;
 
 fn pattern(source: &str) -> Regex {
     RegexBuilder::new(source)
@@ -36,7 +36,7 @@ fn field(exe: &Executable, at: usize) -> Result<usize> {
     Ok(u32::from_le_bytes(exe.slice(at, 4)?.try_into()?) as usize)
 }
 
-pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
+pub fn resolve(exe: &Executable, key_only: bool) -> Result<[u32; FIELD_COUNT]> {
     let model_id = unique(exe.locations(b"20GBD9901\0"), "Plus model identifier")?;
     let registration_prefix = hex("48895c2408574883ec20b980000000e8");
     let model_registration = unique(
@@ -148,6 +148,11 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
         }
     }
     let (view_factory, plus_view_ctor) = unique(factories, "Plus view factory")?;
+    let keys = if key_only {
+        resolve_key_only(exe, gui_start, gui_end)?
+    } else {
+        [0; 4]
+    };
     let fields = [
         lineup_gate,
         gui_gate,
@@ -163,12 +168,69 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
         model_map_ctor,
         model_insert,
         plus_pair_stack,
+        keys[0],
+        keys[1],
+        keys[2],
+        keys[3],
     ];
     let mut output = [0; FIELD_COUNT];
     for (slot, value) in output.iter_mut().zip(fields) {
         *slot = u32::try_from(value).context("Lineup RVA exceeds u32")?;
     }
     Ok(output)
+}
+
+// XL uses the same USB image protocol, with one key controller and no dials.
+fn resolve_key_only(exe: &Executable, gui_start: usize, gui_end: usize) -> Result<[usize; 4]> {
+    let id = unique(exe.locations(b"20GAT9901\0"), "Key-only model identifier")?;
+    let mut models = Vec::new();
+    for at in hits(
+        exe,
+        r"\x48\x8d\x05....\x48\x89\x05....\x48\x8d\x05....\x48\x89\x05....\x89\x35....",
+    ) {
+        if exe.rel(at + 3).ok() != Some(id) {
+            continue;
+        }
+        let model = exe.rel(at + 10)?;
+        let factory = exe.rel(at + 17)?;
+        if exe.rel(at + 24).ok() == model.checked_add(8)
+            && exe.rel(at + 30).ok() == model.checked_add(16)
+            && exe.section(model, false, true)
+            && exe.section(factory, true, false)
+        {
+            models.push((model, factory));
+        }
+    }
+    let (model, factory) = unique(models, "Key-only model initializer")?;
+    let (start, end) = exe.function(factory)?;
+    ensure!(start == factory, "Key-only factory is not a function entry");
+    let body = exe.slice(start, end - start)?;
+    for expression in [
+        r"\xba\x08\x00\x00\x00\x41\xb8\x04\x00\x00\x00\x48\x8d\x4c\x24.\xff\x15....\x48\x8b\x08\x48\x89\x8f\x94\x00\x00\x00",
+        r"\xba\x60\x00\x00\x00\x44\x8b\xc2\x48\x8d\x4c\x24.\xff\x15....\x48\x8b\x08\x48\x89\x8f\xc4\x00\x00\x00",
+    ] {
+        ensure!(
+            pattern(expression).find_iter(body).count() == 1,
+            "Key-only device geometry layout changed"
+        );
+    }
+    let mut pairs = Vec::new();
+    for at in hits(
+        exe,
+        r"\x41\xb8\x09\x00\x00\x00\x48\x8d\x15....\x48\x8d\x8c\x24....\xe8....\x90\x48\x8d\x84\x24....",
+    ) {
+        if !(gui_start..gui_end).contains(&at) || exe.rel(at + 9).ok() != Some(id) {
+            continue;
+        }
+        let stack = field(exe, at + 17)?;
+        ensure!(
+            (0x100..0x8000).contains(&stack) && field(exe, at + 31)? == stack + 0x20,
+            "Key-only GUI pair layout changed"
+        );
+        call(exe, at + 21)?;
+        pairs.push(stack);
+    }
+    Ok([model, id, factory, unique(pairs, "Key-only GUI pair")?])
 }
 
 #[cfg(test)]
@@ -197,10 +259,28 @@ mod tests {
             };
             let data = std::fs::read(path)?;
             let mut executable = Executable::parse(&data)?;
-            assert_eq!(resolve(&executable)?, expected);
+            assert_eq!(resolve(&executable, false)?[..14], expected);
+            let keys = resolve(&executable, true)?;
+            assert_eq!(keys[..14], expected);
+            assert!(keys[14..].iter().all(|value| *value != 0));
+            let (gui_start, gui_end) = executable.function(expected[1] as usize)?;
+            let factory = keys[16] as usize;
+            let (_, end) = executable.function(factory)?;
+            let store = pattern(r"\x48\x89\x8f\x94\x00\x00\x00")
+                .find(&executable.image[factory..end])
+                .unwrap()
+                .start()
+                + factory;
+            executable.image[store + 3] ^= 1;
+            assert!(resolve_key_only(&executable, gui_start, gui_end).is_err());
+            executable.image[store + 3] ^= 1;
+            executable.image[keys[15] as usize] ^= 1;
+            assert!(resolve(&executable, true).is_err());
+            assert!(resolve(&executable, false).is_ok());
+            executable.image[keys[15] as usize] ^= 1;
             executable.image[expected[9] as usize] ^= 1;
             assert!(
-                resolve(&executable).is_err(),
+                resolve(&executable, false).is_err(),
                 "changed model identity must not resolve"
             );
         }

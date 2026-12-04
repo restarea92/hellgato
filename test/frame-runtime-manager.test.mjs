@@ -722,3 +722,46 @@ test('USB pairings can exceed the network session limit and retain separate seri
   t.after(() => restored.close());
   assert.equal(restored.getState().sessions.length, 17);
 });
+
+test('adding a USB model detaches all readers and restores their pairings after preparation or rollback', async t => {
+  const first = await adapterFixture(t, 'shared-host-first');
+  const second = await adapterFixture(t, 'shared-host-second');
+  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
+  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
+  second.manifest.hostTarget.config.productId++;
+  await first.save(); await second.save();
+  const active = new Map(), serials = new Map();
+  let reject = true, prepared = false, preparations = 0;
+  const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
+    builtInAdapters: [first.path], hostTransport: 'usb', hostPreparation: {}, fake: true }, {
+    discover: async () => ['one', 'two'].map(id => ({ id, adapterId: first.manifest.id })),
+    syncHost: async adapters => {
+      if (adapters.length !== 2 || prepared) return;
+      preparations++;
+      assert.equal(active.size, 0, 'no existing USB session may remain attached during host preparation');
+      if (reject) throw new Error('Rejected model');
+      prepared = true;
+    },
+    createSession: async config => {
+      const done = deferred();
+      const serial = config.target.config.childSerialNumber;
+      if (serials.has(config.deviceId)) assert.equal(serial, serials.get(config.deviceId));
+      serials.set(config.deviceId, serial);
+      active.set(config.deviceId, serial);
+      return { stop: async () => { active.delete(config.deviceId); done.resolve(); }, completion: done.promise };
+    },
+  });
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: first.manifest.id });
+  for (const deviceId of ['one', 'two']) await manager.command('connect-device', { adapterId: first.manifest.id, deviceId });
+  await until(() => active.size === 2);
+  await assert.rejects(manager.command('register', { path: second.path }), /Rejected model/);
+  assert.equal(active.size, 2);
+  assert.equal(manager.getState().adapters.length, 1);
+  reject = false;
+  await manager.command('register', { path: second.path });
+  assert.equal(active.size, 2);
+  assert.equal(new Set(serials.values()).size, 2);
+  assert.equal(preparations, 2);
+  assert.equal(manager.getState().adapters.length, 2);
+});
