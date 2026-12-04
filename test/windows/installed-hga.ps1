@@ -16,7 +16,17 @@ function Wait-Until([scriptblock]$Check,[string]$Failure){
  throw $Failure
 }
 function Command([string]$Action,$Parameters){
- Invoke-RestMethod "$($control.endpoint)/api/command" -Method Post -Headers @{Authorization="Bearer $($control.token)"} -ContentType 'application/json' -Body (@{action=$Action;params=$Parameters}|ConvertTo-Json -Depth 20) -TimeoutSec 120
+ # Installing a model restarts the host and reconnects existing USB sessions.
+ $timeout=if($Action -eq 'install-package'){300}else{120}
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ Write-Host "Command begin: $Action (timeout ${timeout}s)"
+ try {
+  Invoke-RestMethod "$($control.endpoint)/api/command" -Method Post -Headers @{Authorization="Bearer $($control.token)"} -ContentType 'application/json' -Body (@{action=$Action;params=$Parameters}|ConvertTo-Json -Depth 20) -TimeoutSec $timeout
+ }catch{
+  throw "Command $Action failed after $([int]$timer.Elapsed.TotalSeconds)s: $($_.Exception.Message)"
+ }finally{
+  Write-Host "Command end: $Action ($([int]$timer.Elapsed.TotalSeconds)s)"
+ }
 }
 function Snapshot([string]$Label){
  Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"}|ConvertTo-Json -Depth 40|Set-Content "$Evidence/$Label-state.json"
