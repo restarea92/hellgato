@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 pub enum Model {
     Pro,
     N4,
+    N4Cn,
     S293,
 }
 static MODEL: OnceLock<Model> = OnceLock::new();
@@ -12,6 +13,7 @@ pub fn current() -> Model {
 pub fn select(name: &str) -> Result<(), String> {
     let model = match name {
         "n4" => Model::N4,
+        "n4-cn" => Model::N4Cn,
         "293s" => Model::S293,
         _ => return Err("Unknown compatibility model".into()),
     };
@@ -20,10 +22,14 @@ pub fn select(name: &str) -> Result<(), String> {
         .map_err(|_| "Model already configured".into())
 }
 impl Model {
+    pub fn is_n4_compatible(self) -> bool {
+        matches!(self, Self::N4 | Self::N4Cn)
+    }
     pub fn id(self) -> &'static str {
         match self {
             Self::Pro => "mirabox",
             Self::N4 => "mirabox-n4-beta",
+            Self::N4Cn => "mirabox-n4-cn",
             Self::S293 => "mirabox-293s-beta",
         }
     }
@@ -31,6 +37,7 @@ impl Model {
         match self {
             Self::Pro => "V4.N4 Pro E.02.010",
             Self::N4 => "V3.TS10N4.01.006",
+            Self::N4Cn => "V3.293N4.01.006",
             Self::S293 => "V2.293S.00.003",
         }
     }
@@ -38,6 +45,7 @@ impl Model {
         match self {
             Self::Pro => (0x5548, 0x1021),
             Self::N4 => (0x0400, 0x3001),
+            Self::N4Cn => (0x6602, 0x1001),
             Self::S293 => (0x0400, 0x1000),
         }
     }

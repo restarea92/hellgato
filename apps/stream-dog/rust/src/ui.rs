@@ -572,7 +572,7 @@ impl View {
                         ui.heading("어댑터 관리");ui.add_space(16.0);ui.horizontal(|ui|{if self.button(ui,"check-adapters","설치 상태 검사",available){actions.push(Action::Api("check-adapters",json!({})));}
 if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Register);}});ui.add_space(12.0);
                         for adapter in value["adapters"].as_array().into_iter().flatten().filter(|adapter|value["fake"]==true || string(adapter,"id")!="hellgato-simulator"){card(ui,string(adapter,"name"),|ui|{
-                            ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));ui.weak(if adapter["source"]=="official" {"공식 제공"}else{"사용자 추가 · 안전성 미확인"});ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
+                            ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
                             if let Some(error)=adapter["error"].as_str(){ui.colored_label(ERROR,error);}
                             if self.button(ui,&format!("discover:{}",string(adapter,"id")),"기기 검색",available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
                             if show_virtual && self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
@@ -675,6 +675,12 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     Page::Device=>{
                         if let Some(device)=selected {
                             ui.heading(string(device,"displayName"));ui.add_space(6.0);ui.label(RichText::new(format!("모델  {}",string(device,"modelId"))).size(11.0).color(MUTED));
+                            if let Some(adapter) = value["adapters"].as_array().and_then(|items| items.iter().find(|item| item["id"] == device["adapterId"])) {
+                                ui.horizontal(|ui| {
+                                    ui.label(string(adapter, "name"));
+                                    adapter_provenance(ui, adapter);
+                                });
+                            }
                             let serial=string(&session["settings"]["identity"],"childSerial");ui.label(RichText::new(format!("가상 일련번호  {}",if serial.is_empty(){"연결 시 부여"}else{serial})).size(11.0).color(MUTED));ui.add_space(18.0);
                             card(ui,"연결",|ui|{let (label,color)=status(session);ui.colored_label(color,if closing {"연결 종료 중"}else{label});
                                 if value["hostTransport"] == "usb" {
@@ -788,10 +794,12 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
         if state.review.is_object() {
             egui::Modal::new(egui::Id::new("external-adapter-review")).show(ui.ctx(), |ui| {
                 ui.set_max_width(470.0);
-                ui.heading("외부 어댑터 설치");
+                let profile = state.review["safety"] == "data-only";
+                ui.heading(if profile { "기기 프로필 추가" } else { "외부 어댑터 설치" });
                 ui.label(format!("{} · v{}", string(&state.review, "name"), string(&state.review, "version")));
                 ui.add_space(10.0);
-                ui.colored_label(ERROR, string(&state.review, "warning"));
+                if profile { ui.label(string(&state.review, "driver")); }
+                ui.colored_label(if profile { SUCCESS } else { ERROR }, string(&state.review, "warning"));
                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
                     if let Some(entry) = state.review.get("entry") {
                         ui.label("실행할 워커");
@@ -815,10 +823,10 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     if self.button(ui, "cancel-package", "취소", true) {
                         actions.push(Action::DismissPackage);
                     }
-                    if self.button(ui, "trust-package", "출처를 신뢰하며 설치", state.review["supportsPlatform"] == true) {
+                    if self.button(ui, "trust-package", if profile { "프로필 추가" } else { "출처를 신뢰하며 설치" }, state.review["supportsPlatform"] == true) {
                         actions.push(Action::Api("install-package", json!({
                             "path": state.review["path"], "packageHash": state.review["packageHash"],
-                            "acknowledgeExternalCode": true
+                            "acknowledgeExternalCode": !profile
                         })));
                     }
                 });
@@ -826,6 +834,13 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
         }
         chrome::resize_edges(ui, maximized);
         actions
+    }
+}
+fn adapter_provenance(ui: &mut egui::Ui, adapter: &Value) {
+    if adapter["source"] == "official" && adapter["available"] == true {
+        ui.colored_label(SUCCESS, "✓ 인증됨").on_hover_text("Hellgato가 배포한 어댑터입니다.");
+    } else if adapter["source"] != "official" {
+        ui.weak("사용자 추가");
     }
 }
 fn menu_style(ui: &mut egui::Ui) {

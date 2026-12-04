@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { inspectProfile } from './frame-adapter-profile.mjs';
 import { lineupFromAdapter } from './frame-lineup-config.mjs';
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -19,6 +20,19 @@ function artifact(root, name) {
   return path;
 }
 
+function validateTarget(id, target) {
+  requireValue(object(target) && ID.test(target.id) && object(target.geometry) && object(target.config), 'Explicit host target is required');
+  const geometry = target.geometry;
+  for (const name of ['rows', 'columns', 'keyCount', 'keyWidth', 'keyHeight']) {
+    requireValue(Number.isSafeInteger(geometry[name]) && geometry[name] > 0 && geometry[name] <= 8192, `Invalid target ${name}`);
+  }
+  requireValue(['touchWidth','touchHeight'].every(name => Number.isSafeInteger(geometry[name]) && geometry[name] >= 0 && geometry[name] <= 8192) && (geometry.touchWidth === 0) === (geometry.touchHeight === 0), 'Invalid target touch dimensions');
+  requireValue(geometry.keyCount <= 256 && geometry.rows * geometry.columns === geometry.keyCount &&
+    Number.isSafeInteger(geometry.encoderCount) && geometry.encoderCount >= 0 && geometry.encoderCount <= 4, 'Invalid host control geometry');
+  requireValue(Number.isSafeInteger(target.config.productId) && target.config.productId > 0 && target.config.productId <= 65535, 'Invalid host product ID');
+  lineupFromAdapter({ id, target });
+}
+
 export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platform = process.platform, arch = process.arch, nodeCommand = process.execPath } = {}) {
   const path = realpathSync(manifestPath), root = dirname(path);
   const bytes = readFileSync(path);
@@ -26,6 +40,9 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
   const manifestHash = sha256(bytes);
   if (expectedManifestHash) requireValue(manifestHash === expectedManifestHash, 'Registered adapter manifest changed; register the reviewed package again');
   const value = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+  if (value?.kind === 'hellgato-device-profile') {
+    return { ...inspectProfile(value), manifestPath: path, manifestHash };
+  }
   requireValue(object(value) && value.schemaVersion === 1 && value.kind === 'hellgato-frame-adapter' && value.protocolVersion === 1, 'Unsupported frame adapter manifest');
   requireValue(ID.test(value.id) && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 120 &&
     /^\d+\.\d+\.\d+$/.test(value.version), 'Invalid adapter identity');
@@ -49,48 +66,60 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
     });
   };
   const target = value.hostTarget;
-  requireValue(object(target) && ID.test(target.id) && object(target.geometry) && object(target.config), 'Explicit host target is required');
-  const geometry = target.geometry;
-  for (const name of ['rows', 'columns', 'keyCount', 'keyWidth', 'keyHeight']) {
-    requireValue(Number.isSafeInteger(geometry[name]) && geometry[name] > 0 && geometry[name] <= 8192, `Invalid target ${name}`);
+  if (value.hostTargetRef !== undefined) {
+    requireValue(value.hostTargetRef === 'hellgato/mirabox-ten-key' && target === undefined, 'Invalid host target reference');
+  } else {
+    validateTarget(value.id, target);
   }
-  requireValue(['touchWidth','touchHeight'].every(name => Number.isSafeInteger(geometry[name]) && geometry[name] >= 0 && geometry[name] <= 8192) && (geometry.touchWidth === 0) === (geometry.touchHeight === 0), 'Invalid target touch dimensions');
-  requireValue(geometry.keyCount <= 256 && geometry.rows * geometry.columns === geometry.keyCount &&
-    Number.isSafeInteger(geometry.encoderCount) && geometry.encoderCount >= 0 && geometry.encoderCount <= 4, 'Invalid host control geometry');
-  requireValue(Number.isSafeInteger(target.config.productId) && target.config.productId > 0 && target.config.productId <= 65535, 'Invalid host product ID');
-  lineupFromAdapter({ id: value.id, target });
   return { manifestPath: path, manifestHash, id: value.id, name: value.name, version: value.version,
-    target: structuredClone(target), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
+    target: structuredClone(target), ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
     fakeArgs: value.entry.fakeArgs ? argumentsFor(value.entry.fakeArgs) : undefined, cwd: root,
     license: typeof value.license === 'string' ? value.license : '' };
 }
 
 export class FrameAdapterRegistry {
   #records;
+  #bundledMirabox;
+  #bundledIds = new Set();
+  #inspect(path, options) {
+    const adapter = inspectFrameAdapter(path, options);
+    if (!adapter.driver && !adapter.hostTargetRef) return adapter;
+    if (!this.#bundledMirabox) throw new Error('Install the bundled Mirabox driver to use this profile');
+    const base = inspectFrameAdapter(this.#bundledMirabox.path, { expectedManifestHash: this.#bundledMirabox.hash });
+    if (!adapter.driver) return { ...adapter, target: base.target };
+    const preset = ['--compat-model', adapter.model];
+    return { ...adapter, target: base.target, command: base.command, cwd: base.cwd,
+      args: [...base.args, ...preset], fakeArgs: ['--fake', ...preset] };
+  }
   constructor(records = []) { this.#records = structuredClone(records); }
   records() { return structuredClone(this.#records); }
   list() {
     return this.#records.map(record => {
       try {
-        const adapter = inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash });
-        return { id: adapter.id, name: adapter.name, version: adapter.version, source: record.source ?? 'user', available: true, manifestPath: adapter.manifestPath };
+        const adapter = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash });
+        return { id: adapter.id, name: adapter.name, version: adapter.version, source: this.#bundledIds.has(adapter.id) ? 'official' : 'user', available: true, manifestPath: adapter.manifestPath };
       } catch (error) { return { id: record.id, name: record.name ?? record.id, source: record.source ?? 'user', available: false, error: error.message, manifestPath: record.manifestPath }; }
     });
   }
   register(path, { source = 'user' } = {}) {
-    const adapter = inspectFrameAdapter(path);
-    const lineup = lineupFromAdapter(adapter);
+    const adapter = this.#inspect(path);
+    if (source !== 'official' && this.#bundledIds.has(adapter.id)) throw new TypeError('User packages cannot replace a bundled official adapter');
+    const lineup = adapter.driver || adapter.hostTargetRef ? null : lineupFromAdapter(adapter);
     if (lineup && source !== 'official')
       throw new TypeError('New USB lineups must be included in the reviewed application installer');
     if (lineup) for (const record of this.#records) {
       if (record.id === adapter.id) continue;
       let existing;
-      try { existing = inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash }); }
+      try { existing = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash }); }
       catch { continue; } // A changed or missing saved package cannot register a live model.
-      const other = lineupFromAdapter(existing);
+      const other = existing.driver || existing.hostTargetRef ? null : lineupFromAdapter(existing);
       if (other && (other.modelId === lineup.modelId ||
           other.vendorId === lineup.vendorId && other.productId === lineup.productId))
         throw new TypeError(`Device lineup conflicts with adapter ${record.id}`);
+    }
+    if (source === 'official') this.#bundledIds.add(adapter.id);
+    if (source === 'official' && adapter.id === 'mirabox' && !adapter.driver) {
+      this.#bundledMirabox = { path: adapter.manifestPath, hash: adapter.manifestHash };
     }
     const record = { id: adapter.id, name: adapter.name, source, manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
     this.#records = [...this.#records.filter(item => item.id !== adapter.id), record];
@@ -100,6 +129,6 @@ export class FrameAdapterRegistry {
   resolve(id) {
     const record = this.#records.find(item => item.id === id);
     if (!record) throw new Error('Select a registered adapter');
-    return inspectFrameAdapter(record.manifestPath, { expectedManifestHash: record.manifestHash });
+    return this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash });
   }
 }

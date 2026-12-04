@@ -2,6 +2,28 @@
 
 이 예제는 Hellgato 0.5.5의 시뮬레이터를 개인용 8키 어댑터로 패키징한다. 장치 없이 패키징, 설치 전 검사, 검색까지 확인할 수 있다. Windows x64와 Node.js 24를 준비하고 저장소 루트에서 시작한다.
 
+## 미라박스 기기 프로필 공유하기
+
+공용 워커를 사용하는 모델은 아래 JSON을 빈 디렉터리의 `adapter.json`으로 저장한다. 이 형식은 프로필 지원 빌드에서 사용할 수 있다. `mirabox-n4`는 기존 N4 호환 모드이고, `mirabox-n4-cn`은 USB ID `6602:1001`에 기존 N4 매핑을 적용하는 실험용 모드다. CN 모델의 실제 키 순서, 펌웨어 통신, 이미지 방향은 실물 확인이 필요하다.
+
+```json
+{
+  "schemaVersion": 2,
+  "kind": "hellgato-device-profile",
+  "name": "Mirabox N4 CN",
+  "version": "0.1.0",
+  "driver": "mirabox-n4-cn"
+}
+```
+
+`work/my-profile/adapter.json`을 작성한 뒤 저장소 루트에서 패키징한다.
+
+```powershell
+node scripts/stream-dog/pack-adapter.mjs work/my-profile work/MyProfile.hga
+```
+
+검사 결과의 `safety`가 `data-only`이고 `driver`가 선택한 프리셋인지 확인한다. 프로필에는 매니페스트 하나만 들어간다. 앱은 설치된 공식 미라박스 워커와 통신 DLL을 사용하며, 같은 프리셋을 다시 등록하면 해당 프로필을 갱신한다. 현재 구현은 공식 호스트 모델을 재사용한다. 각 모델을 Stream Deck에 별도 이름으로 등록하는 기능은 후속 작업이다.
+
 ## 1. 워커 준비
 
 PowerShell에서 다음 명령을 실행한다.
@@ -38,7 +60,9 @@ Copy-Item adapters/simulator/worker.mjs work/my-adapter/worker.mjs
 }
 ```
 
-`hostTarget`은 Stream Deck에 제시하는 가상 장치다. 실제 USB 장치의 VID/PID와 펌웨어 감지는 워커가 맡는다. 0.5.5에서는 개인 HGA가 새 호스트 라인업을 등록할 수 없다. 예를 들어 N4 CN 워커에서 키 10개를 선언해도 Stream Deck에 10키 모델이 자동 등록되지는 않는다.
+`hostTarget`은 Stream Deck에 제시하는 가상 장치다. 실제 USB 장치의 VID/PID와 펌웨어 감지는 워커가 맡는다. 자체 워커와 기존 공식 10키 호스트 모델을 함께 쓰려면 프로필 지원 빌드에서 위의 `hostTarget` 객체 전체를 `"hostTargetRef": "hellgato/mirabox-ten-key"`로 교체한다. 호스트 모델과 가상 USB 정보는 설치된 공식 어댑터에서 가져오고, 실제 장치와의 통신은 기존 워커가 담당한다. 설치 화면에는 외부 코드 경고가 표시된다.
+
+0.5.5에서는 개인 HGA가 새 호스트 라인업을 등록할 수 없다. 예를 들어 N4 CN 워커에서 키 10개를 선언해도 Stream Deck에 10키 모델이 자동 등록되지는 않는다.
 
 ## 3. 패키징하고 실행 전에 검사
 

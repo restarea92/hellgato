@@ -494,8 +494,13 @@ export class FrameRuntimeManager {
       }
       case 'inspect-package': return packageTask('inspect',{path:params.path});
       case 'install-package': {
-        if (params.acknowledgeExternalCode !== true) throw new Error('Confirm the external adapter code warning before installation');
-        const installed = await packageTask('install',{path:params.path,destination:resolve(this.#config.stateDir,'adapters'),packageHash:params.packageHash,reserved:this.#adapters.filter(adapter=>adapter.source==='official').map(adapter=>adapter.id)});
+        const installed = await packageTask('install', {
+          path: params.path,
+          destination: resolve(this.#config.stateDir, 'adapters'),
+          acknowledgeExternalCode: params.acknowledgeExternalCode === true,
+          packageHash: params.packageHash,
+          reserved: this.#adapters.filter(adapter => adapter.source === 'official').map(adapter => adapter.id),
+        });
         const adapter = this.#registry.register(installed.manifestPath);
         this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }

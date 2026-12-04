@@ -2,6 +2,7 @@ import { inflateRawSync, deflateRawSync } from 'node:zlib';
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve, dirname, relative, isAbsolute, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { inspectProfile } from './frame-adapter-profile.mjs';
 import { inspectFrameAdapter, sha256 } from './frame-adapter-registry.mjs';
 
 const MAX_PACKAGE = 128 * 1024 * 1024, MAX_TOTAL = 256 * 1024 * 1024;
@@ -50,6 +51,11 @@ export function readAdapterPackage(path) {
   requireValue(at === end && files.size <= 513 && files.has('adapter.json'), 'Package must contain adapter.json at its root');
   const manifestBytes = files.get('adapter.json'); requireValue(manifestBytes.length <= 131072, 'Adapter manifest exceeds its byte limit');
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  if (manifest?.kind === 'hellgato-device-profile') {
+    requireValue(count === 1 && files.size === 1, 'Device profiles may contain only adapter.json');
+    const profile = inspectProfile(manifest);
+    return { files, manifest, profile, packageHash: sha256(bytes), dlls: [], nativeCode: false };
+  }
   requireValue(manifest.schemaVersion === 1 && manifest.kind === 'hellgato-frame-adapter' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.id) && /^\d+\.\d+\.\d+$/.test(manifest.version), 'Invalid adapter package identity');
   requireValue(manifest.files && Object.keys(manifest.files).length === files.size - 1, 'All packaged artifacts must belong to the manifest inventory');
   for (const [name, data] of files) if (name !== 'adapter.json') requireValue(manifest.files[name] === sha256(data), `Adapter artifact digest mismatch: ${name}`);
@@ -57,7 +63,10 @@ export function readAdapterPackage(path) {
 }
 
 export function inspectAdapterPackage(path) {
-  const { manifest, packageHash, dlls, nativeCode } = readAdapterPackage(path);
+  const { manifest, profile, packageHash, dlls, nativeCode } = readAdapterPackage(path);
+  if (profile) return { id: profile.id, name: profile.name, version: profile.version, driver: profile.driver,
+    source: 'user', safety: 'data-only', packageHash, dlls, nativeCode, supportsPlatform: process.platform === 'win32' && process.arch === 'x64',
+    warning: '기기 프로필 · 외부 실행 코드 없음. Hellgato에 포함된 Mirabox 드라이버를 사용합니다.' };
   const entry = manifest.entry;
   requireValue(typeof entry?.command === 'string', 'Adapter entry command is required');
   return { id: manifest.id, name: manifest.name, version: manifest.version, packageHash, dlls, nativeCode, source: 'user',
@@ -69,9 +78,12 @@ export function inspectAdapterPackage(path) {
 export function installAdapterPackage(path, destination, expectedHash) {
   const parsed = readAdapterPackage(path);
   requireValue(expectedHash === parsed.packageHash, 'Review this exact adapter package before installation');
-  const folder = resolve(destination, parsed.manifest.id, parsed.manifest.version + '-' + parsed.packageHash.slice(0, 16));
+  const folder = resolve(destination, parsed.profile?.id ?? parsed.manifest.id, parsed.manifest.version + '-' + parsed.packageHash.slice(0, 16));
   const manifestPath = resolve(folder, 'adapter.json');
-  if (existsSync(folder)) { inspectFrameAdapter(manifestPath); return manifestPath; }
+  if (existsSync(folder)) {
+    inspectFrameAdapter(manifestPath, { expectedManifestHash: sha256(parsed.files.get('adapter.json')) });
+    return manifestPath;
+  }
   const temporary = resolve(destination, '.install-' + randomUUID()); mkdirSync(temporary, { recursive: true });
   try {
     for (const [name, data] of parsed.files) { const file = resolve(temporary, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, data, { flag: 'wx' }); }
@@ -86,7 +98,7 @@ export function installAdapterPackage(path, destination, expectedHash) {
 export function packAdapter(directory, output) {
   const adapter = inspectFrameAdapter(resolve(directory, 'adapter.json'));
   const manifest = JSON.parse(readFileSync(adapter.manifestPath));
-  const names = ['adapter.json', ...Object.keys(manifest.files)].sort();
+  const names = ['adapter.json', ...Object.keys(manifest.files ?? {})].sort();
   const locals = [], central = []; let offset = 0;
   for (const name of names) {
     requireValue(safeName(name), 'Nonportable adapter artifact name');
