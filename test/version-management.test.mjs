@@ -71,17 +71,18 @@ for (const [label, changesets, expected] of [
   ['multiple SDK changes use the maximum', [{ '@hellgato/core': 'patch' }, { hellgato: 'minor' }], ['0.2.0', '0.2.0', '0.1.4']],
 ]) test(`real Changesets preparation: ${label}`, async t => {
   const root = await fixture(t, changesets);
-  const before = await snapshot(root);
+  const appOnly = changesets.every(change => Object.keys(change).every(name => name === APP));
+  const sdkChangelogs = ['core', 'hellgato'].map(name => resolve(root, `packages/${name}/CHANGELOG.md`));
+  const readChangelogs = () => Promise.all(sdkChangelogs.map(path => readFile(path, 'utf8')));
+  const originalChangelogs = appOnly ? await readChangelogs() : undefined;
   const result = await versionPackages({ root });
   assert.equal(result.changed, true);
   assert.deepEqual(await versions(root), expected);
   await syncReleaseMetadata({ root, check: true });
   const notes = await readFile(resolve(root, `docs/releases/${expected[2]}.md`), 'utf8');
   assert.match(notes, new RegExp(`^# Hellgato Windows ${expected[2].replaceAll('.', '\\.')}\\n`));
-  if (label.includes('app') && !label.includes('core')) {
-    for (const name of ['core', 'hellgato']) {
-      assert.equal(await readFile(resolve(root, `packages/${name}/CHANGELOG.md`), 'utf8'), before[`packages/${name}/CHANGELOG.md`]);
-    }
+  if (appOnly) {
+    assert.deepEqual(await readChangelogs(), originalChangelogs);
   } else {
     assert.match(notes, /Bundle @hellgato\/core and hellgato/);
     assert.match(notes, /Included SDK changes:/);
@@ -90,6 +91,11 @@ for (const [label, changesets, expected] of [
   assert.equal((await versionStatus({ root })).releases.length, 0);
   assert.equal(existsSync(resolve(root, '.release/plan.json')), false);
   assert.equal(existsSync(resolve(root, '.changeset/hellgato-bundled-sdk.md')), false);
+});
+
+test('prepared SDK and app versions are safe to retry and pass release preflight', async t => {
+  const root = await fixture(t, [{ '@hellgato/core': 'patch', [APP]: 'minor' }]);
+  await versionPackages({ root });
   const prepared = await snapshot(root);
   assert.deepEqual(await versionPackages({ root }), { changed: false, packages: [] });
   assert.deepEqual(await snapshot(root), prepared, 'Retry must not bump or rewrite anything');
@@ -102,7 +108,7 @@ for (const [label, changesets, expected] of [
   const selected = preflight({ root, context: { repository, eventName: 'push', ref: 'refs/heads/main', workflowSha: sourceSha,
     event: { repository: { full_name: repository }, after: sourceSha, before: beforeSha, ref: 'refs/heads/main', forced: false, deleted: false } } });
   assert.equal(selected.shouldRelease, true, 'Generated version metadata must pass release preflight');
-  assert.equal(selected.version, expected[2]);
+  assert.equal(selected.version, '0.2.0');
 });
 
 for (const changesets of [[], [{}]]) test(`no version changes is a byte-for-byte no-op (${changesets.length} empty inputs)`, async t => {

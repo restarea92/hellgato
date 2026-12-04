@@ -1,3 +1,4 @@
+import { receiveFrame } from './helpers/cora-wire.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -129,20 +130,9 @@ test('legacy restart preserves updated sleep duration without an output subscrib
     socket.write(encodeCoraFrame(Buffer.from([3, 0x0d, 75, 0, 0, 0]), 0, 1, 20));
     assert.equal((await duration)[0], 75);
     await value.stop(); await value.start(); socket = await child(value);
-    const received = new Promise(resolve => {
-      let bytes = Buffer.alloc(0);
-      socket.on('data', chunk => {
-        bytes = Buffer.concat([bytes, chunk]);
-        while (bytes.length >= 16) {
-          const length = bytes.readUInt32LE(12);
-          if (bytes.length < 16 + length) return;
-          const payload = bytes.subarray(16, 16 + length); bytes = bytes.subarray(16 + length);
-          if (payload[0] === 0x0a) resolve(payload.readInt32LE(2));
-        }
-      });
-    });
+    const received = receiveFrame(socket, frame => frame.id === 21 && frame.payload[0] === 0x0a);
     socket.write(encodeCoraFrame(Buffer.from([0x0a]), 0x8000, 2, 21));
-    assert.equal(await received, 75);
+    assert.equal((await received).payload.readInt32LE(2), 75);
   } finally { socket.destroy(); await value.stop(); }
 });
 

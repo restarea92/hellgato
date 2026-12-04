@@ -62,6 +62,7 @@ test('USB/IP preflight gates connection and paired devices keep their serials ac
     hostProbe: { command: process.execPath, args: ['-e', 'console.log(JSON.stringify({running:true,ready:true,tested:true,pid:42,created:"fixture",executableSha256:"fixture"}))', '--'] } };
   const devices = ['first', 'second'].map(id => ({ id, adapterId: fixture.manifest.id, displayName: id }));
   const device = index => ({ adapterId: fixture.manifest.id, deviceId: devices[index].id });
+  const activePorts = new Map();
   const starts = [], client = join(fixture.root, 'USBip', 'usbip.exe');
   let available = false, preflights = 0;
   const dependencies = { discover: async () => devices, checkUsbClient: async target => {
@@ -74,7 +75,9 @@ test('USB/IP preflight gates connection and paired devices keep their serials ac
     assert.equal(cfg.hostTransport, 'usb');
     assert.equal(cfg.keepConnected, true);
     starts.push([cfg.deviceId, cfg.target.config.childSerialNumber]);
-    const done = deferred(); return { stop: async () => done.resolve(), completion: done.promise };
+    activePorts.set(cfg.deviceId, cfg.childPort);
+    const done = deferred();
+    return { stop: async () => { activePorts.delete(cfg.deviceId); done.resolve(); }, completion: done.promise };
   } };
   let manager = new FrameRuntimeManager(config, dependencies);
   t.after(() => manager.close());
@@ -101,6 +104,12 @@ test('USB/IP preflight gates connection and paired devices keep their serials ac
   assert.deepEqual(Object.fromEntries(starts), serials);
   assert.equal(preflights, 5);
   assert.equal(manager.nativeState().fastInputIntervalMs, 4);
+  assert.equal(manager.getState().sessions.length, 1);
+  assert.notEqual(activePorts.get('first'), activePorts.get('second'));
+  await manager.command('disconnect-device', device(0));
+  assert.deepEqual([...activePorts.keys()], ['second']);
+  await manager.close();
+  assert.equal(activePorts.size, 0);
 });
 
 test('bundled USB lineup loads as an official adapter on startup', async t => {
