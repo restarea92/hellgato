@@ -14,6 +14,13 @@ const DLL: &str = "version.dll";
 const PLAN: &str = "HellgatoStartup.plan";
 const LINEUP: &str = "HellgatoLineup.bin";
 const MANIFEST: &str = "HellgatoStartup.json";
+fn lineup_needs_key_only(bytes: &[u8]) -> Result<bool> {
+    let end = lineup_end(bytes, 0)?;
+    Ok(bytes[12..end]
+        .chunks_exact(128)
+        .any(|record| record[86] == 0 && record[92..96] == [0; 4]))
+}
+
 fn lineup_end(bytes: &[u8], trailer: usize) -> Result<usize> {
     let invalid = || HostError::new("HOST_PLAN", "Invalid device lineup configuration");
     if bytes.len() < 12 || &bytes[..8] != b"HGLINE1\0" {
@@ -145,9 +152,10 @@ pub fn prepare_bundled_layout(
         .map(|path| {
             let mut bytes = read(path)?;
             lineup_end(&bytes, 0)?;
-            let fields = crate::startup_plan::discover_lineup(&image)
-                .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?;
-            bytes.extend_from_slice(b"HGLAYT1\0");
+            let fields =
+                crate::startup_plan::discover_lineup(&image, lineup_needs_key_only(&bytes)?)
+                    .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?;
+            bytes.extend_from_slice(b"HGLAYT2\0");
             bytes.extend_from_slice(&Sha256::digest(&image));
             for field in fields {
                 bytes.extend_from_slice(&field.to_le_bytes());
@@ -197,8 +205,8 @@ fn prepare_bytes(
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        let end = lineup_end(bytes, 96)?;
-        if &bytes[end..end + 8] != b"HGLAYT1\0"
+        let end = lineup_end(bytes, 112)?;
+        if &bytes[end..end + 8] != b"HGLAYT2\0"
             || bytes[end + 8..end + 40] != Sha256::digest(&read(executable)?)[..]
         {
             return Err(HostError::new(
@@ -382,9 +390,36 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn only_button_only_records_require_the_key_base() {
+        let mut bytes = vec![0; 12 + 2 * 128];
+        bytes[..8].copy_from_slice(b"HGLINE1\0");
+        bytes[8..12].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[12 + 86] = 4;
+        let second = 12 + 128;
+        for (encoders, width, height, expected) in [
+            (0_u8, 0_u16, 0_u16, true),
+            (4, 0, 0, false),
+            (0, 800, 100, false),
+            (3, 800, 100, false),
+            (0, 0, 100, false),
+            (0, 800, 0, false),
+        ] {
+            bytes[second + 86] = encoders;
+            bytes[second + 92..second + 94].copy_from_slice(&width.to_le_bytes());
+            bytes[second + 94..second + 96].copy_from_slice(&height.to_le_bytes());
+            assert_eq!(lineup_needs_key_only(&bytes).unwrap(), expected);
+        }
+        bytes.pop();
+        assert!(lineup_needs_key_only(&bytes).is_err());
+        bytes.truncate(12);
+        bytes[8..12].copy_from_slice(&0_u32.to_le_bytes());
+        assert!(!lineup_needs_key_only(&bytes).unwrap());
+    }
+
+    #[test]
     fn lineup_records_allow_empty_single_and_multiple_models() {
         for count in [0_u32, 1, 2, 65534] {
-            for trailer in [0, 96] {
+            for trailer in [0, 112] {
                 let end = 12 + count as usize * 128;
                 let mut bytes = vec![0; end + trailer];
                 bytes[..8].copy_from_slice(b"HGLINE1\0");

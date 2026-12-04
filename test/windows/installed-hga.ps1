@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square')][string]$Phase)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square')][string]$Phase,[switch]$KeyOnly)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -172,6 +172,10 @@ $variant=if($options){$options.variant}else{'combined'}
 $hostVersion=if($options -and $options.hostVersion){$options.hostVersion}else{'7.6.0'}
 if($hostVersion -notin @('7.6.0','7.6.1')){throw 'Unknown official Stream Deck version'}
 if($variant -notin @('combined','square-folder','square-plugin','touch-plugin','three-model-grid')){throw 'Unknown Windows acceptance variant'}
+if($KeyOnly){
+ if($Phase -ne 'square'){throw 'KeyOnly requires the square phase'}
+ $variant='square-plugin'
+}
 $status.phase=$Phase
 $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
@@ -296,9 +300,9 @@ try {
   }
   'square' {
    if($variant -eq 'three-model-grid'){
-    $currentAdapter='sixteen-key-six-dial'
-    Test-AllSquareAssignments @{id=$currentAdapter;name='Sixteen Key Six Dial';rows=2;columns=8;dials=6;label='grid-six-dial';path=(Join-Path $PSScriptRoot 'fixtures/sixteen-key-six-dial.hga')}
-    $required=@('mirabox','n4-cn-example','sixteen-key-six-dial')
+    $currentAdapter='sixteen-key-three-dial'
+    Test-AllSquareAssignments @{id=$currentAdapter;name='Sixteen Key Three Dial';rows=2;columns=8;dials=3;label='grid-three-dial';path=(Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga')}
+    $required=@('mirabox','n4-cn-example','sixteen-key-three-dial')
     $lineups=@((Read-Runtime).lineups|Where-Object {$_.adapterId -in $required})
     if(@($lineups.adapterId|Sort-Object -Unique).Count -ne 3 -or @($lineups.modelId|Sort-Object -Unique).Count -ne 3){throw 'The three adapters did not keep distinct virtual model IDs'}
     $status.distinctModels='three'
@@ -306,6 +310,7 @@ try {
     break
    }
    if($variant -eq 'touch-plugin'){ $status.squareVariant='skipped-isolated-touch'; Save-Status; break }
+  $status.squareVariant='running'
   $currentAdapter='square-sixteen-key'
   $squarePath=Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'
   $review=(Command 'inspect-package' @{path=$squarePath}).result
@@ -334,6 +339,7 @@ try {
    $status.assignment='persisted-in-official-profiles'
    $status.virtualInput='square-outline-to-cyan-verified'
    }
+   $status.squareVariant='key-only-input-verified'
   Save-Status
   }
  }

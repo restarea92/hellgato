@@ -223,7 +223,8 @@ jobs:
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase hellgato
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
-    - name: Launch apps and dismiss Stream Deck update prompt
+    - id: launch
+      name: Launch apps and dismiss Stream Deck update prompt
       timeout-minutes: 3
       shell: powershell
       working-directory: .
@@ -237,11 +238,22 @@ jobs:
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase touch
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
-    - name: Verify 8×2 six-dial model and all key assignments
+    - name: Verify 8×2 three-dial model and all key assignments
       timeout-minutes: 9
       shell: powershell
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify button-only 4×4 model and key input
+      if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+      timeout-minutes: 9
+      shell: powershell
+      working-directory: .
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square -KeyOnly
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.squareVariant -ne 'key-only-input-verified') { throw '4x4 key-only verification did not run to completion' }
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: Report acceptance status
@@ -250,7 +262,7 @@ jobs:
       working-directory: .
       run: |
         if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
-        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','square-editor','square-assigned','square-sixteen-key-before-input','square-sixteen-key-after-input','grid-n4-pro-before-input','grid-n4-pro-after-input','grid-n4-cn-before-input','grid-n4-cn-after-input','grid-six-dial-before-input','grid-six-dial-after-input','failure')) {
+        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','square-editor','square-assigned','square-sixteen-key-before-input','square-sixteen-key-after-input','grid-n4-pro-before-input','grid-n4-pro-after-input','grid-n4-cn-before-input','grid-n4-cn-after-input','grid-three-dial-before-input','grid-three-dial-after-input','failure')) {
           foreach ($suffix in @('streamdeck.png','composite.jpg')) {
           $file = "$label-$suffix"
           $path = Join-Path evidence $file

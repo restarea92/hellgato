@@ -81,6 +81,8 @@ Copy-Item adapters/simulator/worker.mjs work/my-adapter/worker.mjs
 
 기존 워커를 독립 모델로 등록하려면 `hostTarget.protocol`을 `virtual-usb`로 지정하고, 해당 모델의 논리 키 크기·키 배열·노브·터치 사양과 사용 중이지 않은 가상 `hostTarget.config.productId`를 설정한다. `hostTargetRef`와 `hostTarget.lineup`은 생략한다.
 
+버튼 전용 베이스를 지원하는 빌드에서는 `encoderCount`, `touchWidth`, `touchHeight`가 모두 `0`이면 Stream Deck XL 기반의 독립 모델을 준비한다. 노브 또는 터치바가 있으면 기존 Plus 기반 경로를 사용한다. 순정 모델의 배열은 수정하지 않고 새 모델의 복사본에 어댑터 배열을 적용한다.
+
 ### 3. 패키징하고 실행 전에 검사
 
 ```powershell

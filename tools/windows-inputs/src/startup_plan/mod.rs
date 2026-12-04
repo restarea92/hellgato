@@ -12,8 +12,8 @@ use std::{fs, path::Path};
 const IMAGE_SENTINEL: u64 = 0x111100000000;
 const ALLOCATION_SENTINEL: u64 = 0x222200000000;
 
-pub fn discover_lineup(data: &[u8]) -> Result<[u32; lineup::FIELD_COUNT]> {
-    lineup::resolve(&Executable::parse(data)?)
+pub fn discover_lineup(data: &[u8], key_only: bool) -> Result<[u32; lineup::FIELD_COUNT]> {
+    lineup::resolve(&Executable::parse(data)?, key_only)
 }
 
 struct Guard {

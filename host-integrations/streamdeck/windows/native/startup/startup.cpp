@@ -114,9 +114,14 @@ struct LineupLayout {
     DWORD guiPairConstructorRva, viewFactoryRva, plusViewConstructorRva, hostAllocateRva;
     DWORD plusModelRva, modelIdRva, plusFactoryRva, modelMapConstructorRva;
     DWORD modelRegistryInsertRva, plusPairStackOffset;
+    DWORD keyModelRva, keyModelIdRva, keyFactoryRva, keyPairStackOffset;
 };
-static_assert(sizeof(LineupLayout) == 56, "Lineup layout contract changed");
+static_assert(sizeof(LineupLayout) == 72, "Lineup layout contract changed");
 LineupLayout gLayout{};
+
+bool key_only(const LineupConfig& config) {
+    return config.encoders == 0 && config.touchWidth == 0 && config.touchHeight == 0;
+}
 
 void read_lineup_config() {
     wchar_t path[MAX_PATH]{};
@@ -129,7 +134,7 @@ void read_lineup_config() {
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     require(file != INVALID_HANDLE_VALUE, PlanMissing);
     const DWORD lengthBytes = GetFileSize(file, nullptr);
-    if (lengthBytes < 108 || lengthBytes > 12 + 65534 * sizeof(LineupConfig) + 96) {
+    if (lengthBytes < 124 || lengthBytes > 12 + 65534 * sizeof(LineupConfig) + 112) {
         CloseHandle(file);
         throw Failure{PlanInvalid};
     }
@@ -146,12 +151,12 @@ void read_lineup_config() {
     uint32_t count = 0;
     std::memcpy(&count, bytes + 8, sizeof(count));
     require(complete && noTrailing && std::memcmp(bytes, magic, sizeof(magic)) == 0 &&
-            count <= 65534 && lengthBytes == 12 + count * sizeof(LineupConfig) + 96, PlanInvalid);
+            count <= 65534 && lengthBytes == 12 + count * sizeof(LineupConfig) + 112, PlanInvalid);
     gModels.resize(count);
     for (size_t i = 0; i < count; ++i)
         std::memcpy(&gModels[i].config, bytes + 12 + i * sizeof(LineupConfig), sizeof(LineupConfig));
     const size_t layoutOffset = 12 + count * sizeof(LineupConfig);
-    const BYTE layoutMagic[]{'H','G','L','A','Y','T','1',0};
+    const BYTE layoutMagic[]{'H','G','L','A','Y','T','2',0};
     require(std::memcmp(bytes + layoutOffset, layoutMagic, sizeof(layoutMagic)) == 0 &&
             std::memcmp(bytes + layoutOffset + 8, gRuntime->plan.hash.data(), 32) == 0,
             PlanInvalid);
@@ -167,6 +172,12 @@ void read_lineup_config() {
             gLayout.plusPairStackOffset < 0x8000, PlanInvalid);
     for (size_t index = 0; index < gModels.size(); ++index) {
         const auto& gLineup = gModels[index].config;
+        if (key_only(gLineup)) {
+            for (DWORD rva : {gLayout.keyModelRva, gLayout.keyModelIdRva, gLayout.keyFactoryRva})
+                require(rva && rva < gImageSize, PlanInvalid);
+            require(gLayout.keyPairStackOffset >= 0x100 && gLayout.keyPairStackOffset < 0x8000 &&
+                    equal_memory(gImage + gLayout.keyModelIdRva, "20GAT9901", 10), PlanInvalid);
+        }
     require(gLineup.modelId[9] == 0 && gLineup.productName[0] &&
             std::memchr(gLineup.productName, 0, sizeof(gLineup.productName)) &&
             gLineup.vendorId && gLineup.vendorId != 0x0fd9 && gLineup.productId &&
@@ -197,8 +208,16 @@ void* stream_dog_view_factory(const BYTE* model) {
     std::memcpy(&capacity, model + 0x18, sizeof(capacity));
     const char* value = capacity <= 15 ? reinterpret_cast<const char*>(model)
                                        : *reinterpret_cast<const char* const*>(model);
-    if (length == 9 && value && std::any_of(gModels.begin(), gModels.end(),
-        [value](const RegisteredModel& model) { return std::memcmp(value, model.config.modelId, 9) == 0; })) {
+    const auto found = length == 9 && value ? std::find_if(gModels.begin(), gModels.end(),
+        [value](const RegisteredModel& item) { return std::memcmp(value, item.config.modelId, 9) == 0; }) : gModels.end();
+    if (found != gModels.end()) {
+        if (key_only(found->config)) {
+            // Let the host select its key-only view with its own allocation and constructor.
+            struct HostString { char text[16]; uint64_t length, capacity; };
+            const HostString base{"20GAT9901", 9, 15};
+            using Original = void* (*)(const void*);
+            return reinterpret_cast<Original>(gRuntime->viewFactoryTrampoline)(&base);
+        }
         using Allocate = void* (*)(size_t);
         using Construct = void* (*)(void*);
         auto allocate = reinterpret_cast<Allocate>(gImage + gLayout.hostAllocateRva);
@@ -238,11 +257,17 @@ void install_view_factory_hook(Runtime& runtime) {
 
 void* stream_dog_factory(void* descriptor, const LineupConfig* config) {
     using Factory = void* (*)(void*);
-    auto factory = reinterpret_cast<Factory>(gImage + gLayout.plusFactoryRva);
+    auto factory = reinterpret_cast<Factory>(gImage +
+        (key_only(*config) ? gLayout.keyFactoryRva : gLayout.plusFactoryRva));
     auto* device = static_cast<BYTE*>(factory(descriptor));
     if (device) {
         const DWORD grid[]{config->columns, config->rows};
         std::memcpy(device + 0x94, grid, sizeof(grid));
+        if (key_only(*config)) {
+            // These field offsets are checked by key-only factory discovery.
+            const DWORD imageSize[]{config->keyWidth, config->keyHeight};
+            std::memcpy(device + 0xc4, imageSize, sizeof(imageSize));
+        }
     }
     return device;
 }
@@ -284,17 +309,18 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
     using Insert = void (*)(void*, BYTE*, BYTE*);
     auto insert = reinterpret_cast<Insert>(gImage + gLayout.modelRegistryInsertRva);
 
-    const BYTE* plus = gImage + gLayout.plusModelRva;
+    const bool keys = key_only(gLineup);
+    const BYTE* base = gImage + (keys ? gLayout.keyModelRva : gLayout.plusModelRva);
     uint64_t model = 0, factory = 0, count = 0, sentinel = 0;
-    require(copy_memory(plus, &model, sizeof(model)) &&
-            copy_memory(plus + 8, &factory, sizeof(factory)) &&
-            copy_memory(plus + 0x28, &count, sizeof(count)) &&
-            copy_memory(plus + 0x20, &sentinel, sizeof(sentinel)) &&
-            model == reinterpret_cast<uint64_t>(gImage + gLayout.modelIdRva) &&
-            factory == reinterpret_cast<uint64_t>(gImage + gLayout.plusFactoryRva) &&
-            count == 4 && sentinel, ModelMismatch);
+    require(copy_memory(base, &model, sizeof(model)) &&
+            copy_memory(base + 8, &factory, sizeof(factory)) &&
+            copy_memory(base + 0x28, &count, sizeof(count)) &&
+            copy_memory(base + 0x20, &sentinel, sizeof(sentinel)) &&
+            model == reinterpret_cast<uint64_t>(gImage + (keys ? gLayout.keyModelIdRva : gLayout.modelIdRva)) &&
+            factory == reinterpret_cast<uint64_t>(gImage + (keys ? gLayout.keyFactoryRva : gLayout.plusFactoryRva)) &&
+            count == (keys ? 2u : 4u) && sentinel, ModelMismatch);
 
-    std::array<std::array<BYTE, 0x50>, 4> pairs{};
+    std::vector<std::array<BYTE, 0x50>> pairs(static_cast<size_t>(count));
     uint64_t node = 0;
     require(copy_memory(reinterpret_cast<void*>(sentinel), &node, sizeof(node)), ModelMismatch);
     unsigned seen = 0;
@@ -333,7 +359,7 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
         }
         require(copy_memory(reinterpret_cast<void*>(node), &node, sizeof(node)), ModelMismatch);
     }
-    require(seen == 15 && node == sentinel, ModelMismatch);
+    require(seen == (keys ? 3u : 15u) && node == sentinel, ModelMismatch);
 
     const uint64_t name = reinterpret_cast<uint64_t>(gLineup.modelId);
     // The host factory ABI has one argument. Bind this model as the second x64 argument.
@@ -363,30 +389,39 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
     insert(context, gStreamDogModel, gStreamDogModel + sizeof(gStreamDogModel));
 }
 
-void register_stream_dog_gui_model(const BYTE* plusPair, RegisteredModel& registered) {
+void register_stream_dog_gui_model(const BYTE* basePair, RegisteredModel& registered) {
     const auto& gLineup = registered.config;
+    const bool keys = key_only(gLineup);
     auto& gStreamDogGuiModel = registered.gui;
     using ConstructPair = void* (*)(void*, const void*, const void*);
     using Insert = void (*)(void*, BYTE*, BYTE*);
     auto construct = reinterpret_cast<ConstructPair>(gImage + gLayout.guiPairConstructorRva);
     auto insert = reinterpret_cast<Insert>(gImage + gLayout.guiRegistryInsertRva);
     const char* id = gLineup.modelId;
-    require(construct(gStreamDogGuiModel, &id, plusPair + 0x20) == gStreamDogGuiModel,
+    require(construct(gStreamDogGuiModel, &id, basePair + 0x20) == gStreamDogGuiModel,
             ModelMismatch);
     BYTE* descriptors = nullptr;
     BYTE* descriptorsEnd = nullptr;
     require(copy_memory(gStreamDogGuiModel + 0x20, &descriptors, sizeof(descriptors)) &&
             copy_memory(gStreamDogGuiModel + 0x28, &descriptorsEnd, sizeof(descriptorsEnd)) &&
-            descriptors && descriptorsEnd == descriptors + 160, ModelMismatch);
+            descriptors && descriptorsEnd == descriptors + (keys ? 80 : 160), ModelMismatch);
     uint32_t columns = 0, rows = 0;
     require(copy_memory(descriptors + 4, &columns, sizeof(columns)) &&
-            copy_memory(descriptors + 8, &rows, sizeof(rows)) && columns == 4 && rows == 2,
+            copy_memory(descriptors + 8, &rows, sizeof(rows)) && columns == (keys ? 8u : 4u) && rows == (keys ? 4u : 2u),
             ModelMismatch);
     BYTE* coordinates = nullptr;
     BYTE* coordinatesEnd = nullptr;
     require(copy_memory(descriptors + 56, &coordinates, sizeof(coordinates)) &&
             copy_memory(descriptors + 64, &coordinatesEnd, sizeof(coordinatesEnd)) &&
-            coordinates && coordinatesEnd == coordinates + 64, ModelMismatch);
+            coordinates && coordinatesEnd == coordinates + (keys ? 256 : 64), ModelMismatch);
+    if (keys) {
+        BYTE* originalDescriptors = nullptr;
+        BYTE* originalCoordinates = nullptr;
+        require(copy_memory(basePair + 0x20, &originalDescriptors, sizeof(originalDescriptors)) &&
+                originalDescriptors && descriptors != originalDescriptors &&
+                copy_memory(originalDescriptors + 56, &originalCoordinates, sizeof(originalCoordinates)) &&
+                coordinates != originalCoordinates, ModelMismatch);
+    }
     const size_t count = static_cast<size_t>(gLineup.columns) * gLineup.rows;
     auto* expanded = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, count * 8));
     require(expanded != nullptr, AllocationFailed);
@@ -445,8 +480,11 @@ void register_stream_dog(void* context, const BYTE* begin, const BYTE* end) {
     for (auto& model : gModels) register_stream_dog_model(context, begin, end, model);
 }
 
-void register_stream_dog_gui(const BYTE* plusPair) {
-    for (auto& model : gModels) register_stream_dog_gui_model(plusPair, model);
+void register_stream_dog_gui(const BYTE* stack) {
+    for (auto& model : gModels) {
+        const DWORD offset = key_only(model.config) ? gLayout.keyPairStackOffset : gLayout.plusPairStackOffset;
+        register_stream_dog_gui_model(stack + offset, model);
+    }
 }
 
 #endif
@@ -940,7 +978,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
         auto* context = exception->ContextRecord;
         const auto originalContext = reinterpret_cast<void*>(context->Rcx);
         const auto originalRange = reinterpret_cast<void*>(context->Rdx);
-        const BYTE* plusPair = reinterpret_cast<BYTE*>(context->Rsp + gLayout.plusPairStackOffset);
+        const BYTE* stack = reinterpret_cast<BYTE*>(context->Rsp);
         context->Rip = reinterpret_cast<DWORD64>(address + 5);
         write_code(address, &gRuntime->guiGateOriginal, 1);
         gRuntime->guiGateArmed = false;
@@ -948,7 +986,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
             using Construct = void (*)(void*, const void*);
             auto construct = reinterpret_cast<Construct>(gImage + gLayout.guiRegistryConstructorRva);
             construct(originalContext, originalRange);
-            register_stream_dog_gui(plusPair);
+            register_stream_dog_gui(stack);
             InterlockedExchange(&gGuiRegistered, 1);
             if (gUsbRegistered) publish(kReady);
         } catch (const Failure& failure) {
