@@ -125,3 +125,28 @@ fn beta_models_accept_only_their_whole_canvas_and_report_compatibility_output() 
         assert_eq!(messages[3]["result"]["status"], "closed");
     }
 }
+
+#[test]
+fn a_declared_grid_uses_its_own_canvas_and_control_count() {
+    let layout = json!({"rows":3,"columns":3,"keyWidth":96,"keyHeight":96,
+        "keyInputs":[1,2,3,4,5,6,7,8,9],"keyRegions":[11,12,13,14,15,6,7,8,9],
+        "dialInputs":[[160,161,55],[80,81,53],[144,145,51],[112,113,54]]});
+    let mut profile = json!({"id":"grid-test","name":"Grid Test","vendorId":65535,"productId":65535,"layout":layout});
+    let describe = |value: &Value| {
+        Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
+            .args(["--n4-profile", &value.to_string(), "--describe"])
+            .output()
+            .unwrap()
+    };
+    let output = describe(&profile);
+    assert!(output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["adapterId"], "grid-test");
+    assert_eq!(
+        result["layout"]["keys"][8]["rect"],
+        json!([192, 192, 96, 96])
+    );
+    assert_eq!(result["capabilities"]["dials"], 4);
+    profile["layout"]["dialInputs"][0][0] = json!(1);
+    assert!(!describe(&profile).status.success());
+}

@@ -1,9 +1,12 @@
+import { hasPreparedHostLineups, prepareHostLineups } from './frame-host-lineups.mjs';
+import { encodeLineups } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { FrameAdapterRegistry } from './frame-adapter-registry.mjs';
+import { removeInstalledPackage } from './frame-adapter-package.mjs';
+import { FrameAdapterRegistry, inspectFrameAdapter } from './frame-adapter-registry.mjs';
 import { FrameSessionSupervisor } from './frame-session-supervisor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 import { Worker } from 'node:worker_threads';
@@ -71,7 +74,7 @@ function retiredBundledAdapter(record) {
 }
 
 function validateSettings(value) {
-  if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) || value.adapters.length > 64 ||
+  if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
       !validFastInputInterval(value.fastInputIntervalMs) ||
       ![0.25, 0.5, 0.75, 1, 1.25, 1.5].includes(value.virtualDeviceScale) ||
@@ -89,19 +92,34 @@ function validateSettings(value) {
 export class FrameRuntimeManager {
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
   #checkUsbClient;
+  #syncHost;
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
+  #lineups = [];
   #fastInputReport;
   #backups = { serial: null, entries: [], busy: false, error: null, lastPath: null };
   #backupTask;
   #frame = null;
   #frameSequence = 0;
   #streamOwner;
-  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient } = {}, savedSettings) {
+  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient,
+    prepareHost = prepareHostLineups, syncHost } = {}, savedSettings) {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     this.#checkUsbClient = checkUsbClient;
+    let hostOperation = Promise.resolve();
+    this.#syncHost = syncHost ?? ((adapters, before) => {
+      const operation = hostOperation.then(async () => {
+        const desired = encodeLineups(adapters);
+        if (config.hostPreparation ? await hasPreparedHostLineups(config, desired)
+          : before && desired.equals(encodeLineups(before))) return false;
+        await prepareHost(config, adapters);
+        return Boolean(config.hostPreparation);
+      });
+      hostOperation = operation.catch(() => {});
+      return operation;
+    });
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
@@ -132,13 +150,16 @@ export class FrameRuntimeManager {
     }
     this.#registry = adapterRegistry ?? new FrameAdapterRegistry(settings.adapters);
     this.#devices = structuredClone(settings.knownDevices ?? []);
-    for (const path of adapterRegistry ? [] : config.builtInAdapters ?? []) {
-      const inspected = new FrameAdapterRegistry();
-      const entry = inspected.register(path, { source: 'official' });
+    const bundled = (adapterRegistry ? [] : config.builtInAdapters ?? []).map(path => inspectFrameAdapter(path));
+    bundled.sort((a, b) => Number(b.id === 'mirabox') - Number(a.id === 'mirabox'));
+    for (const entry of bundled) {
+      const path = entry.manifestPath;
       if (entry.id === 'hellgato-simulator' && !config.fake) continue;
+      const installed = this.#registry.records().find(record => record.id === entry.id);
+      if (installed && installed.source !== 'official' && installed.manifestPath !== entry.manifestPath) continue;
       this.#registry.register(path, { source: 'official' });
     }
-    this.#adapters = this.#registry.list();
+    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
     if (adapterRegistry && !this.#adapters.some(adapter => adapter.id === settings.selectedAdapterId)) {
       settings.connectionDesired = false;
     }
@@ -150,7 +171,9 @@ export class FrameRuntimeManager {
     this.#save();
   }
   #link(record) {
-    if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isInteger(record.slot) || record.slot < 0 || record.slot > 15) throw new Error('Invalid saved device session');
+    const usb = this.#config.hostTransport === 'usb';
+    if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isSafeInteger(record.slot) ||
+        record.slot < 0 || !usb && record.slot > 15) throw new Error('Invalid saved device session');
     const stateDir = resolve(this.#config.stateDir, 'devices', record.id);
     const settingsPath = resolve(stateDir, 'settings.json');
     const saved = existsSync(settingsPath) ? readJson(settingsPath) : undefined;
@@ -158,8 +181,9 @@ export class FrameRuntimeManager {
     if (saved?.adapters?.some(adapter => retiredBundledAdapter(adapter) && adapter.id === saved.selectedAdapterId)) return;
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
-      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, {
+      ...(usb ? {} : { port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }) }, {
       createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry, checkUsbClient: this.#checkUsbClient,
+      syncHost: this.#syncHost,
     }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
@@ -184,11 +208,36 @@ export class FrameRuntimeManager {
     writeRuntimeJson(this.#config.settingsPath, settings);
   }
   #saveAdapterRegistry() {
-    this.#adapters = this.#registry.list();
+    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
     this.#save();
     for (const child of this.#children.values()) {
-      child.#adapters = this.#adapters;
+      child.#adapters = this.#adapters; child.#lineups = this.#lineups;
       child.#save();
+    }
+  }
+  async #registerAdapter(path) {
+    const records = this.#registry.records();
+    const before = this.#registry.availableAdapters();
+    const adapter = this.#registry.register(path);
+    const unchanged = records.some(record => record.id === adapter.id &&
+      record.manifestHash === adapter.manifestHash && record.manifestPath === adapter.manifestPath);
+    const connected = [this, ...this.#children.values()].filter(owner =>
+      !unchanged && owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
+    try {
+      for (const owner of connected) await owner.#supervisor.disconnect();
+      const after = this.#registry.availableAdapters();
+      await this.#syncHost(after, before);
+      for (const owner of connected) await owner.#supervisor.connectAndWait();
+      return adapter;
+    } catch (error) {
+      for (const owner of connected) await owner.#supervisor.disconnect();
+      this.#registry.restore(records);
+      try {
+        await this.#syncHost(before);
+        for (const owner of connected) await owner.#supervisor.connectAndWait();
+      }
+      catch (rollback) { throw new AggregateError([error, rollback], 'Host registration and recovery failed'); }
+      throw error;
     }
   }
   #publish() {
@@ -216,7 +265,7 @@ export class FrameRuntimeManager {
       ? report.status : 'unavailable';
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
       hostTransport: this.#config.hostTransport ?? 'network',
-      adapters: structuredClone(this.#adapters), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
+      adapters: structuredClone(this.#adapters), lineups: structuredClone(this.#lineups), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
       fastInput: { status, intervalMs: status === 'active' || status === 'inactive' ? report.intervalMs : null },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
@@ -291,7 +340,11 @@ export class FrameRuntimeManager {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
       usbClient = await check(adapter.target);
     }
-    await this.#attachHost();
+    if (usb && this.#config.hostPreparation && (adapter.target.lineup || adapter.target.protocol === 'virtual-usb')) {
+      if (signal.aborted) throw new Error('Connection cancelled');
+      await this.#syncHost(this.#registry.availableAdapters());
+    }
+    if (adapter.target.protocol !== 'virtual-usb') await this.#attachHost();
     if (signal.aborted) throw new Error('Connection cancelled');
     const target = structuredClone(adapter.target);
     Object.assign(target.config, { serialNumber: this.#settings.identity.dockSerial,
@@ -332,6 +385,7 @@ export class FrameRuntimeManager {
     return this.#discoverFresh(adapter);
   }
   async #discoverFresh(adapter) {
+    if (adapter.driver === 'virtual-usb') return [virtualFrameDevice(adapter.id, adapter.target)];
     if (this.#discover) return this.#discover(adapter);
     const process = new FrameAdapterProcess({ command: adapter.command,
       args: this.#config.fake ? adapter.fakeArgs ?? adapter.args : adapter.args, cwd: adapter.cwd });
@@ -360,9 +414,11 @@ export class FrameRuntimeManager {
       await this.#command('select', params);
       return this;
     }
-    if (this.#config.fleetChild || this.#children.size >= 16) throw new Error('Device session limit reached');
+    if (this.#config.fleetChild || this.#config.hostTransport !== 'usb' && this.#children.size >= 16)
+      throw new Error('Device session limit reached');
     const used = new Set((this.#settings.linkedSessions ?? []).map(record => record.slot));
-    const slot = Array.from({ length: 16 }, (_, index) => index).find(index => !used.has(index));
+    let slot = 0;
+    while (used.has(slot)) slot++;
     const record = { id: randomBytes(8).toString('hex'), slot }, child = this.#link(record);
     try {
       child.#devices = [structuredClone(device)];
@@ -375,9 +431,48 @@ export class FrameRuntimeManager {
       await child.close(); this.#children.delete(record.id); throw error;
     }
   }
+  async #connectInstalledProfile(adapter, previous) {
+    const device = virtualFrameDevice(adapter.id, adapter.target);
+    const devicesBefore = this.#devices;
+    if (this.#config.hostTransport !== 'usb') {
+      if (previous) this.#registry.register(previous.manifestPath); else this.#registry.unregister(adapter.id);
+      throw new Error('Virtual USB profiles require the USB/IP runtime');
+    }
+    const linkedBefore = [...(this.#settings.linkedSessions ?? [])];
+    const ownerBefore = this.#deviceOwner({ adapterId: adapter.id, deviceId: device.id });
+    const wasConnected = ownerBefore?.#supervisor.status().desired;
+    this.#devices = [...this.#devices.filter(item => item.adapterId !== adapter.id || item.id !== device.id), device];
+    let owner;
+    try {
+      owner = await this.#pair({ adapterId: adapter.id, deviceId: device.id });
+      if (previous?.manifestHash !== adapter.manifestHash) await owner.#supervisor.disconnect();
+      await owner.#supervisor.connectAndWait();
+      owner.#settings.connectionDesired = true;
+      owner.#save();
+    } catch (error) {
+      await owner?.#supervisor.disconnect();
+      if (previous) this.#registry.register(previous.manifestPath);
+      else this.#registry.unregister(adapter.id);
+      this.#devices = devicesBefore;
+      if (owner && !ownerBefore) {
+        owner.#settings.selectedAdapterId = null; owner.#settings.selectedDeviceId = null;
+        owner.#settings.connectionDesired = false;
+        if (owner !== this) {
+          await owner.close();
+          for (const [id, child] of this.#children) if (child === owner) this.#children.delete(id);
+          this.#settings.linkedSessions = linkedBefore;
+        }
+      } else if (wasConnected) ownerBefore.#supervisor.connect();
+      this.#saveAdapterRegistry();
+      throw error;
+    }
+  }
   async #command(action, params) {
     if (this.#closing) throw new Error('Runtime is closing');
     switch (action) {
+      case 'prepare-host':
+        if (!this.#config.hostPreparation) throw new Error('Stream Deck preparation is unavailable');
+        return { changed: await this.#syncHost(this.#registry.availableAdapters()) };
       case 'virtual-frame': {
         if (!this.#settings.virtualDeviceEnabled) return { unchanged: true };
         const frame = this.frame(params);
@@ -473,6 +568,52 @@ export class FrameRuntimeManager {
         if (params.persist !== false) { this.#settings.knobBrightness = params.value; this.#save(); }
         return { ok: true, state: this.nativeState() };
       }
+      case 'switch-official': {
+        const official = this.#adapters.find(item => item.id === params.officialAdapterId && item.available &&
+          item.source === 'official' && item.replacesAdapters?.includes(params.adapterId));
+        const owner = this.#deviceOwner(params);
+        if (!official || !owner || this.#adapters.find(item => item.id === params.adapterId)?.source !== 'user')
+          throw new Error('No matching official adapter for this pairing');
+        const next = this.#registry.resolve(official.id);
+        const current = this.#registry.resolve(params.adapterId);
+        if (next.target.config.productId !== current.target.config.productId ||
+            next.target.lineup?.vendorId !== current.target.lineup?.vendorId ||
+            (next.target.protocol !== 'virtual-usb' || current.target.protocol !== 'virtual-usb') &&
+              next.target.id !== current.target.id)
+          throw new Error('Official adapter uses a different host model');
+        const physicalId = owner.#sessionState?.physicalDeviceId ?? params.deviceId;
+        const wasConnected = owner.#supervisor.status().desired;
+        await owner.#supervisor.disconnect();
+        const previousDevices = owner.#devices;
+        try {
+          const found = (await this.#discoverFresh(next)).filter(device =>
+            device.id === physicalId && device.adapterId === official.id);
+          if (found.length !== 1 || this.#deviceOwner({ adapterId: official.id, deviceId: physicalId }))
+            throw new Error('Could not match a unique device with the official driver');
+          owner.#devices = [...previousDevices.filter(device => device.id !== params.deviceId ||
+            ![official.id, params.adapterId].includes(device.adapterId)), found[0]];
+          owner.#settings.selectedAdapterId = official.id; owner.#settings.selectedDeviceId = physicalId;
+          owner.#sessionState = null;
+          await owner.#supervisor.connectAndWait();
+          if (!owner.#sessionState?.deviceConnected || owner.#sessionState.physicalDeviceId !== physicalId)
+            throw new Error('Official adapter could not open the selected device');
+          if (!wasConnected) await owner.#supervisor.disconnect();
+          owner.#save();
+          if (owner !== this) {
+            this.#devices = [...this.#devices.filter(device => device.id !== params.deviceId ||
+              ![official.id, params.adapterId].includes(device.adapterId)), found[0]];
+            this.#save();
+          }
+        } catch (error) {
+          await owner.#supervisor.disconnect();
+          owner.#devices = previousDevices;
+          owner.#settings.selectedAdapterId = current.id; owner.#settings.selectedDeviceId = params.deviceId;
+          owner.#save();
+          if (wasConnected) owner.#supervisor.connect();
+          throw error;
+        }
+        return this.getState();
+      }
       case 'device-settings': {
         const owner=[this,...this.#children.values()].find(manager=>{const settings=manager.getState().settings;return settings.selectedDeviceId===params.deviceId && settings.selectedAdapterId===params.adapterId;});
         if (!owner) throw new Error('Connect the selected device before changing its settings');
@@ -494,30 +635,76 @@ export class FrameRuntimeManager {
       }
       case 'inspect-package': return packageTask('inspect',{path:params.path});
       case 'install-package': {
-        if (params.acknowledgeExternalCode !== true) throw new Error('Confirm the external adapter code warning before installation');
-        const installed = await packageTask('install',{path:params.path,destination:resolve(this.#config.stateDir,'adapters'),packageHash:params.packageHash,reserved:this.#adapters.filter(adapter=>adapter.source==='official').map(adapter=>adapter.id)});
-        const adapter = this.#registry.register(installed.manifestPath);
-        this.#saveAdapterRegistry(); return { adapterId: adapter.id };
+        const installed = await packageTask('install', {
+          path: params.path,
+          destination: resolve(this.#config.stateDir, 'adapters'),
+          acknowledgeExternalCode: params.acknowledgeExternalCode === true,
+          packageHash: params.packageHash,
+          reserved: this.#adapters.filter(adapter => adapter.source === 'official').map(adapter => adapter.id),
+        });
+        const previous = this.#registry.records().find(record => record.id === installed.id);
+        let adapter;
+        try { adapter = await this.#registerAdapter(installed.manifestPath); }
+        catch (error) {
+          if (previous?.manifestPath !== installed.manifestPath)
+            removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), installed);
+          throw error;
+        }
+        if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
+          try { await this.#connectInstalledProfile(adapter, previous); }
+          catch (error) {
+            await this.#syncHost(this.#registry.availableAdapters());
+            if (previous?.manifestPath !== adapter.manifestPath)
+              removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), adapter);
+            throw error;
+          }
+        }
+        this.#saveAdapterRegistry();
+        if (adapter.driver === 'virtual-usb' && params.connect === true && previous?.manifestPath !== adapter.manifestPath)
+          removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
+        return { adapterId: adapter.id };
       }
-      case 'check-adapters': this.#adapters = this.#registry.list(); return this.getState();
+      case 'check-adapters': this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups(); return this.getState();
       case 'register': {
         if (this.#adapters.some(adapter => adapter.source === 'official' && adapter.manifestPath === params.path)) throw new Error('Bundled adapters are managed by the app');
-        const adapter = this.#registry.register(params.path);
+        const adapter = await this.#registerAdapter(params.path);
         this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }
       case 'unregister': {
         const registered = this.#adapters.find(adapter => adapter.id === params.adapterId);
         if (!registered) break;
         if (registered.source === 'official') throw new Error('Bundled adapters are managed by the app');
+        const recordsBefore = this.#registry.records();
+        const adaptersBefore = this.#registry.availableAdapters();
+        this.#registry.unregister(registered.id);
+        try {
+          const after = this.#registry.availableAdapters();
+          await this.#syncHost(after, adaptersBefore);
+        } catch (error) {
+          this.#registry.restore(recordsBefore);
+          try { await this.#syncHost(adaptersBefore); }
+          catch (rollback) { throw new AggregateError([error, rollback], 'Host removal and recovery failed'); }
+          throw error;
+        }
+
         for (const owner of [this, ...this.#children.values()]) {
           if (owner.#settings.selectedAdapterId !== registered.id) continue;
           await owner.#supervisor.disconnect();
           owner.#settings.connectionDesired = false;
+          owner.#settings.selectedAdapterId = null; owner.#settings.selectedDeviceId = null;
+          owner.#devices = owner.#devices.filter(device => device.adapterId !== registered.id);
         }
-        if (registered.id === this.#settings.selectedAdapterId) {
-          this.#settings.selectedAdapterId = null; this.#settings.selectedDeviceId = null;
+        this.#devices = this.#devices.filter(device => device.adapterId !== registered.id);
+        for (const [id, child] of this.#children) {
+          if (child.#settings.selectedAdapterId) continue;
+          await child.close();
+          this.#children.delete(id);
+          this.#settings.linkedSessions = this.#settings.linkedSessions.filter(record => record.id !== id);
         }
-        this.#registry.unregister(registered.id); this.#saveAdapterRegistry(); break;
+        const previous = recordsBefore.find(record => record.id === registered.id);
+        this.#registry.unregister(registered.id); this.#saveAdapterRegistry();
+        removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
+        break;
       }
       case 'discover':
         {

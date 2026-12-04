@@ -44,6 +44,19 @@ export class FrameSessionSupervisor extends EventEmitter {
       } finally { this.#session = null; }
     }
   }
+  async connectAndWait() {
+    return new Promise((resolve, reject) => {
+      const observe = ({ state, error }) => {
+        if (state === 'connecting') return;
+        this.off('state', observe);
+        if (state === 'running') resolve();
+        else reject(new Error(error ?? 'Device connection stopped'));
+      };
+      this.on('state', observe);
+      this.connect();
+      observe(this.status());
+    });
+  }
   async disconnect() {
     this.#desired = false;
     this.#abort?.abort();

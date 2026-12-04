@@ -206,14 +206,24 @@ fn run(
                     }
                 }
                 Ok(Command::PrepareHost) => {
-                    let result = crate::process::prepare_host(&bundle);
+                    let result = http::request(
+                        &core.endpoint, &core.token, Some(("prepare-host", &json!({}))),
+                    );
                     if let Ok(mut value) = state.lock() {
                         match result {
-                            Ok(notice) => {
-                                value.notice = notice;
+                            Ok(reply) => {
+                                value.notice = if reply["result"]["changed"] == false {
+                                    "Stream Deck가 이미 준비돼 있습니다."
+                                } else {
+                                    "Stream Deck 준비가 완료됐습니다."
+                                }
+                                .into();
                                 value.error.clear();
                             }
-                            Err(error) => value.error = error,
+                            Err(error) => {
+                                value.notice.clear();
+                                value.error = error;
+                            }
                         }
                     }
                 }

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 3,
+  "kind": "hellgato-device-profile",
+  "driver": "mirabox-n4-compatible",
+  "id": "example-mirabox-grid",
+  "name": "Mirabox Grid Example",
+  "version": "1.0.0",
+  "vendorId": 65535,
+  "productId": 65535,
+  "layout": {
+    "hostProductId": 2307,
+    "rows": 3, "columns": 3, "keyWidth": 96, "keyHeight": 96,
+    "keyInputs": [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    "keyRegions": [11, 12, 13, 14, 15, 6, 7, 8, 9],
+    "dialInputs": [[160, 161, 55], [80, 81, 53], [144, 145, 51], [112, 113, 54]]
+  }
+}

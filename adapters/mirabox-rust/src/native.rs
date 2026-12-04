@@ -285,7 +285,8 @@ mod windows_backend {
             let name: Vec<u16> = (if model::current() == Model::Pro {
                 "Local\\Hellgato.N4Pro.Bridge".to_owned()
             } else {
-                format!("Local\\Hellgato.Compat.{}", model::current().id())
+                let (vendor, product) = model::current().usb();
+                format!("Local\\Hellgato.Compat.{vendor:04x}.{product:04x}")
             } + "\0")
                 .encode_utf16()
                 .collect();
@@ -454,7 +455,7 @@ mod windows_backend {
                         && (model::current() == Model::Pro
                             || (info.usage_page == 0xffa0
                                 && info.release_number
-                                    == if model::current() == Model::N4 {
+                                    == if model::current().is_n4_compatible() {
                                         2
                                     } else {
                                         0x0300

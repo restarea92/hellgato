@@ -23,6 +23,9 @@ impl InputDecoder {
                 return vec![];
             }
             let (code, state) = (data[9], data[10]);
+            if let Some(layout) = model.profile_layout() {
+                return layout.input(code, state).into_iter().collect();
+            }
             if model == crate::model::Model::S293 {
                 const MAP: [usize; 16] = [99, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11, 0, 5, 10];
                 return if (1..=15).contains(&code) && state == 0 {

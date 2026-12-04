@@ -1,4 +1,4 @@
-param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','PrepareHost','RemoveHost','MigrateProfiles')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
+param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -Mode Prepare -InstallDir $InstallDir -ContextFile $ContextFile -Autostart $Autostart
@@ -53,18 +53,6 @@ function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
     }
 }
 
-function Write-HostOperationResult([string]$Operation,[int]$ExitCode,[string]$OutputJson) {
-    if ($Operation -eq 'PrepareHost' -and $ExitCode -eq 3) {
-        $comparison = (ConvertFrom-Json -InputObject $OutputJson).layoutCompatibility
-        if ($null -eq $comparison.matched -or $comparison.total -lt 1) { throw 'Missing host layout comparison' }
-        $message = "Stream Deck layout comparison matched $($comparison.matched) of $($comparison.total) locations. Automatic structural discovery failed; a layout update for the installed build is required."
-        Write-SetupLog $message
-        Write-Warning $message
-    } elseif ($ExitCode -ne 0) {
-        throw "Host startup integration operation failed: $OutputJson"
-    }
-}
-
 function Invoke-RustUserSetup {
     $destination=Test-RustInstallPath $InstallDir
     $localData=[Environment]::GetFolderPath('LocalApplicationData')
@@ -88,18 +76,15 @@ function Invoke-RustUserSetup {
         [IO.File]::WriteAllText($ContextFile, "[User]`r`nAutostart=$([int]$enabled)`r`n", [Text.Encoding]::Unicode)
         return
     }
-    if($taskMode -in @('PrepareHost','RemoveHost')){
+    if($taskMode -eq 'RemoveHost'){
         $config=Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw|ConvertFrom-Json
-        $arguments=@($(if($taskMode -eq 'RemoveHost'){'--remove'}else{'--prepare'}),'--exe',$config.service.host.executable,'--sha256',$config.service.host.executableSha256)
-        if($taskMode -eq 'PrepareHost'){$arguments+=@('--proxy',(Join-Path $destination $config.startupProxy),'--plan',(Join-Path $destination $config.startupPlan))}
-        if($taskMode -eq 'PrepareHost' -and $config.startupLineup){$arguments+=@('--lineup',(Join-Path $destination $config.startupLineup))}
-        $output = & (Join-Path $destination $config.hostWorker) @arguments
-        Write-HostOperationResult $taskMode $LASTEXITCODE ($output -join [Environment]::NewLine)
+        $output = & (Join-Path $destination $config.hostWorker) --remove --exe $config.service.host.executable --sha256 $config.service.host.executableSha256
+        if($LASTEXITCODE -ne 0){throw "Host startup integration removal failed: $($output -join [Environment]::NewLine)"}
         return
     }
     if($taskMode -eq 'MigrateProfiles'){
         $config=Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw|ConvertFrom-Json
-        if(-not $config.startupLineup){return}
+        if($config.service.hostTransport -ne 'usb' -and -not $config.startupLineup){return}
         $state=Join-Path $localData 'Hellgato\stream-dog-rust'
         $settings=Join-Path $state 'settings.json'
         if(-not (Test-Path -LiteralPath $settings -PathType Leaf)){return}

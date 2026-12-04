@@ -96,6 +96,13 @@ impl CoreProcess {
             .collect::<Vec<_>>());
         if !fake {
             config["hostProbe"] = serde_json::json!({"command":bundle.join(template["hostWorker"].as_str().ok_or("Missing host integration worker")?)});
+            if config["hostTransport"] == "usb" {
+                config["hostPreparation"] = serde_json::json!({
+                    "command": bundle.join(template["hostWorker"].as_str().ok_or("Missing host worker")?),
+                    "proxy": bundle.join(template["startupProxy"].as_str().ok_or("Missing startup proxy")?),
+                    "plan": bundle.join(template["startupPlan"].as_str().ok_or("Missing startup plan")?)
+                });
+            }
             config["nativeUi"] = serde_json::json!({"dllPath":bundle.join(template["nativeUi"].as_str().ok_or("Missing native extension")?),"configPath":state_dir.join("native-ui.json")});
         } else if fake {
             config["apiPort"] = serde_json::json!(0);
@@ -238,127 +245,4 @@ pub fn default_state_dir(fake: bool) -> PathBuf {
     } else {
         "stream-dog-rust"
     })
-}
-
-pub fn prepare_host(bundle: &Path) -> Result<String, String> {
-    let config: Value = serde_json::from_slice(
-        &fs::read(bundle.join("runtime.json")).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    let executable = PathBuf::from(
-        config["service"]["host"]["executable"]
-            .as_str()
-            .ok_or("Missing host executable")?,
-    );
-    let digest = config["service"]["host"]["executableSha256"]
-        .as_str()
-        .ok_or("Missing host digest")?;
-    let proxy = bundle.join(
-        config["startupProxy"]
-            .as_str()
-            .ok_or("Missing reviewed startup proxy")?,
-    );
-    let plan = bundle.join(
-        config["startupPlan"]
-            .as_str()
-            .ok_or("Missing reviewed startup plan")?,
-    );
-    let lineup = config["startupLineup"].as_str().map(|path| bundle.join(path));
-    match hellgato_windows_host::prepare::prepare_bundled_layout(&executable, digest, &proxy, &plan, lineup.as_deref()) {
-        Ok(value) if value["prepared"] == false => {
-            let comparison = &value["layoutCompatibility"];
-            let (matched, total) = (&comparison["matched"], &comparison["total"]);
-            Ok(if matched == total {
-                format!("화면 확장 검사 위치 {total}곳이 모두 일치하지만 자동 위치 탐색에 실패했습니다. 현재 Stream Deck 빌드용 확장이 필요합니다.")
-            } else {
-                format!("화면 확장 검사 위치 {total}곳 중 {matched}곳이 일치하고 자동 위치 탐색에 실패했습니다. 현재 Stream Deck 빌드용 확장이 필요합니다.")
-            })
-        }
-        Ok(value) => Ok(if value["changed"] == true {
-            "준비가 완료됐습니다. Stream Deck를 직접 열어주세요."
-        } else {
-            "Stream Deck가 이미 준비돼 있습니다."
-        }
-        .into()),
-        Err(error) if error.code == "HOST_PERMISSIONS" => {
-            #[cfg(windows)]
-            {
-                elevated_prepare(bundle, &config, &executable, digest, &proxy, &plan, lineup.as_deref())?;
-                Ok("준비가 완료됐습니다. Stream Deck를 직접 열어주세요.".into())
-            }
-            #[cfg(not(windows))]
-            {
-                Err(error.to_string())
-            }
-        }
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-#[cfg(windows)]
-fn elevated_prepare(
-    bundle: &Path,
-    config: &Value,
-    executable: &Path,
-    digest: &str,
-    proxy: &Path,
-    plan: &Path,
-    lineup: Option<&Path>,
-) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, GetLastError},
-        System::Threading::{GetExitCodeProcess, WaitForSingleObject},
-        UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW},
-    };
-    let wide = |value: &std::ffi::OsStr| value.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-    let helper = bundle.join(
-        config["hostWorker"]
-            .as_str()
-            .ok_or("Missing host preparation helper")?,
-    );
-    let helper = wide(helper.as_os_str());
-    let mut arguments = format!(
-        "--prepare --exe \"{}\" --sha256 {} --proxy \"{}\" --plan \"{}\"",
-        executable.display(),
-        digest,
-        proxy.display(),
-        plan.display()
-    );
-    if let Some(path) = lineup { arguments.push_str(&format!(" --lineup \"{}\"", path.display())); }
-    let arguments = wide(std::ffi::OsStr::new(&arguments));
-    let verb = wide(std::ffi::OsStr::new("runas"));
-    unsafe {
-        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
-        info.cbSize = std::mem::size_of_val(&info) as u32;
-        info.fMask = 0x40;
-        info.lpVerb = verb.as_ptr();
-        info.lpFile = helper.as_ptr();
-        info.lpParameters = arguments.as_ptr();
-        info.nShow = 0;
-        if ShellExecuteExW(&mut info) == 0 {
-            return Err(format!(
-                "관리자 권한 준비가 취소됐거나 실패했습니다. ({})",
-                GetLastError()
-            ));
-        }
-        if info.hProcess.is_null() {
-            return Err("준비 프로세스를 확인할 수 없습니다.".into());
-        }
-        let wait = WaitForSingleObject(info.hProcess, 15000);
-        let mut result = 1;
-        let read = GetExitCodeProcess(info.hProcess, &mut result);
-        CloseHandle(info.hProcess);
-        if wait != 0 {
-            return Err("준비 작업이 아직 진행 중입니다. 완료 후 상태를 확인하세요.".into());
-        }
-        if read == 0 || result != 0 {
-            return Err("준비에 실패했습니다. Stream Deck를 종료했는지 확인하세요.".into());
-        }
-    }
-    hellgato_windows_host::prepare::validate_owned(
-        executable.parent().ok_or("Missing host folder")?,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
 }
