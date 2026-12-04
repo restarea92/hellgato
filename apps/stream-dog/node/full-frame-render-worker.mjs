@@ -7,7 +7,7 @@ sharp.cache({ memory: 16, files: 0, items: 16 });
 sharp.concurrency(1);
 const metrics = { patches: 0, changedPatches: 0, keyUpdates: 0, changedKeyUpdates: 0, overlayUpdates: 0, overlayRestores: 0, renders: 0, decodeMs: 0, renderMs: 0 };
 let sourceReceivedAt = null;
-const compositor = new FullFrameCompositor({ layout: workerData.layout, decodeImage: async bytes => {
+const compositor = new FullFrameCompositor({ layout: workerData.layout, streamDeckKeyImages: workerData.streamDeckKeyImages, decodeImage: async bytes => {
   const started = performance.now();
   const { data, info } = await sharp(Buffer.from(bytes), { limitInputPixels: 16_777_216, failOn: 'warning' })
     .toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });

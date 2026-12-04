@@ -1,4 +1,4 @@
-param([int]$Rows,[int]$Columns,[string]$Evidence,[string]$Label)
+param([int]$Rows,[int]$Columns,[int]$Encoders,[string]$Evidence,[string]$Label)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 if(-not ('HgaMouse' -as [type])) {Add-Type @'
@@ -17,6 +17,8 @@ $window=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainW
 $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 $keys=@($elements|Where-Object {$_.Current.AutomationId -match 'ESDKeyIconView_\d+_\d+$' -and -not $_.Current.IsOffscreen})
 if($keys.Count -ne $Rows*$Columns){throw "Expected $($Rows*$Columns) editor keys, observed $($keys.Count)"}
+$dials=@($elements|Where-Object {$_.Current.AutomationId -match 'EncoderView_\d+_\d+$' -and -not $_.Current.IsOffscreen})
+if($dials.Count -ne $Encoders){throw "Expected $Encoders editor dials, observed $($dials.Count)"}
 $suffix="ESDKeyIconView_$($Rows-1)_$($Columns-1)"
 $target=$keys|Where-Object {$_.Current.AutomationId.EndsWith($suffix)}|Select-Object -First 1
 $source=$elements|Where-Object {$_.Current.Name -eq 'Create Folder' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem -and -not $_.Current.IsOffscreen}|Select-Object -First 1
@@ -32,4 +34,10 @@ Start-Sleep -Seconds 2
 $profiles=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV3'
 $documents=@(Get-ChildItem $profiles -Recurse -Filter manifest.json|ForEach-Object {@{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)}})
 $documents|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
-@{rows=$Rows;columns=$Columns;visibleKeys=$keys.Count;target=$target.Current.AutomationId;source='Create Folder'}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-attempt.json"
+@{rows=$Rows;columns=$Columns;visibleKeys=$keys.Count;visibleDials=$dials.Count;target=$target.Current.AutomationId;source='Create Folder'}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-attempt.json"
+$coordinate="$($Columns-1),$($Rows-1)"
+$assigned=@($documents|Where-Object {
+ @($_.document.Controllers|Where-Object {$_.Type -eq 'Keypad' -and $_.Actions.$coordinate.UUID -eq 'com.elgato.streamdeck.profile.openchild'}).Count -gt 0
+})
+if($assigned.Count -ne 1){throw "Expected one persisted folder action at $coordinate; found $($assigned.Count)"}
+@{coordinate=$coordinate;manifest=$assigned[0].path;uuid='com.elgato.streamdeck.profile.openchild'}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-verified.json"

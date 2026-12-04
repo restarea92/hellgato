@@ -85,8 +85,8 @@ jobs:
 
         $setup=Join-Path $env:RUNNER_TEMP ''innosetup.exe''
 
-        Invoke-WebRequest ''https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'' -OutFile
-        $setup
+        Invoke-WebRequest ''https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe''
+        -OutFile $setup
 
         if((Get-FileHash $setup -Algorithm SHA256).Hash -ne ''9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732''){throw
         ''Inno Setup checksum mismatch''}
@@ -104,8 +104,8 @@ jobs:
 
         if($LASTEXITCODE){throw ''Startup support build failed''}
 
-        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup
-        --test
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output
+        work/build-native-startup-lineup --test
 
         if($LASTEXITCODE){throw ''USB lineup startup checks failed''}
 
@@ -113,7 +113,8 @@ jobs:
 
         Invoke-WebRequest ''https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi'' -OutFile $msi
 
-        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne ''Valid''){throw ''Reference installer signature is invalid''}
+        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne ''Valid''){throw ''Reference installer signature
+        is invalid''}
 
         $reference=Join-Path $pwd ''work/streamdeck-reference''
 
@@ -144,37 +145,79 @@ jobs:
 
           source/adapters/mirabox-rust/target
 
-          source/host-integrations/streamdeck/windows/rust/target'
-        key: hga-editor-win2022-rust1981-${{ hashFiles('source/**/Cargo.lock') }}
-    - name: Build Node and Rust application
+          source/host-integrations/streamdeck/windows/rust/target
+
+          ~/.cargo/registry
+
+          ~/.cargo/git'
+        key: hga-editor-win2022-rust1981-v2-${{ hashFiles('source/apps/stream-dog/rust/Cargo.lock', 'source/adapters/mirabox-rust/Cargo.lock', 'source/host-integrations/streamdeck/windows/rust/Cargo.lock') }}
+    - name: Build Node SDK
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
-      run: "pnpm run prepare:cora\nif($LASTEXITCODE){throw 'CORA preparation failed'}\npnpm run build:npm\nif($LASTEXITCODE){throw\
-        \ 'SDK build failed'}\nnode scripts/stage-windows-sdk.mjs\nif($LASTEXITCODE){throw 'SDK staging failed'}\nforeach($crate\
-        \ in @('adapters/mirabox-rust','host-integrations/streamdeck/windows/rust','apps/stream-dog/rust')){\n  cargo build\
-        \ --release --locked --manifest-path \"$crate/Cargo.toml\"\n  if($LASTEXITCODE){throw \"Rust build failed: $crate\"\
-        }\n}\n$reference = (Get-Content work/startup-reference-path.txt)\n$executable = Join-Path $reference 'StreamDeck.exe'\n\
-        $plan = Join-Path $pwd 'work/build-native-startup/HellgatoStartup.plan'\ncargo run --locked --manifest-path tools/windows-inputs/Cargo.toml\
-        \ -- --startup-plan $executable $plan\nif($LASTEXITCODE){throw 'Startup plan generation failed'}\n$hostWorker = Join-Path\
-        \ $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'\n& $hostWorker --prepare\
-        \ --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path\
-        \ $pwd 'work/build-native-startup/version.dll') --plan $plan\nif($LASTEXITCODE){throw 'Reference layout preparation\
-        \ failed'}\nnode scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip\n\
-        if($LASTEXITCODE){throw 'Runtime staging failed'}\n./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release\
-        \ -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION\nif($LASTEXITCODE){throw 'Installer\
-        \ build failed'}\n"
+      run: 'pnpm run prepare:cora
+
+        if($LASTEXITCODE){throw ''CORA preparation failed''}
+
+        pnpm run build:npm
+
+        if($LASTEXITCODE){throw ''SDK build failed''}
+
+        node scripts/stage-windows-sdk.mjs
+
+        if($LASTEXITCODE){throw ''SDK staging failed''}
+
+        '
+    - name: Build Rust applications
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: "foreach($crate in @('adapters/mirabox-rust','host-integrations/streamdeck/windows/rust','apps/stream-dog/rust')){\n\
+        \  cargo build --release --locked --manifest-path \"$crate/Cargo.toml\"\n  if($LASTEXITCODE){throw \"Rust\
+        \ build failed: $crate\"}\n}\n"
+    - name: Stage runtime and build installer
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: '$reference = (Get-Content work/startup-reference-path.txt)
+
+        $executable = Join-Path $reference ''StreamDeck.exe''
+
+        $plan = Join-Path $pwd ''work/build-native-startup/HellgatoStartup.plan''
+
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --startup-plan $executable $plan
+
+        if($LASTEXITCODE){throw ''Startup plan generation failed''}
+
+        $hostWorker = Join-Path $pwd ''host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe''
+
+        & $hostWorker --prepare --exe $executable --sha256 ''2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3''
+        --proxy (Join-Path $pwd ''work/build-native-startup/version.dll'') --plan $plan
+
+        if($LASTEXITCODE){throw ''Reference layout preparation failed''}
+
+        node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip
+
+        if($LASTEXITCODE){throw ''Runtime staging failed''}
+
+        ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP ''InnoSetup/ISCC.exe'')
+        -Version $env:RELEASE_VERSION
+
+        if($LASTEXITCODE){throw ''Installer build failed''}
+
+        '
     - name: Check cache remains within free repository allowance
       id: cache-size
       if: steps.rust-cache.outputs.cache-hit != 'true'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: '$paths=@(''apps/stream-dog/rust/target'',''adapters/mirabox-rust/target'',''host-integrations/streamdeck/windows/rust/target'')
+      run: '$paths=@(''apps/stream-dog/rust/target'',''adapters/mirabox-rust/target'',''host-integrations/streamdeck/windows/rust/target'',(Join-Path
+        $env:USERPROFILE ''.cargo/registry''),(Join-Path $env:USERPROFILE ''.cargo/git''))
 
-        $bytes=($paths|ForEach-Object {Get-ChildItem $_ -Recurse -File}|Measure-Object Length -Sum).Sum
+        $bytes=($paths|ForEach-Object {Get-ChildItem $_ -Recurse -File -ErrorAction SilentlyContinue}|Measure-Object
+        Length -Sum).Sum
 
         $usage=gh api repos/restarea92/hellgato/actions/cache/usage|ConvertFrom-Json
 
-        if($LASTEXITCODE -eq 0 -and $bytes -lt 2GB -and $usage.active_caches_size_in_bytes -lt 7GB){''save=true'' >> $env:GITHUB_OUTPUT}
+        if($LASTEXITCODE -eq 0 -and $bytes -lt 2GB -and $usage.active_caches_size_in_bytes -lt 7GB){''save=true''
+        >> $env:GITHUB_OUTPUT}
 
         Write-Output "Rust cache bytes=$bytes; existing repository cache bytes=$($usage.active_caches_size_in_bytes)"'
     - name: Save bounded Rust build cache
@@ -185,8 +228,12 @@ jobs:
 
           source/adapters/mirabox-rust/target
 
-          source/host-integrations/streamdeck/windows/rust/target'
-        key: hga-editor-win2022-rust1981-${{ hashFiles('source/**/Cargo.lock') }}
+          source/host-integrations/streamdeck/windows/rust/target
+
+          ~/.cargo/registry
+
+          ~/.cargo/git'
+        key: hga-editor-win2022-rust1981-v2-${{ hashFiles('source/apps/stream-dog/rust/Cargo.lock', 'source/adapters/mirabox-rust/Cargo.lock', 'source/host-integrations/streamdeck/windows/rust/Cargo.lock') }}
     - name: Install official apps and exercise real HGA host preparation
       shell: powershell
       working-directory: .
@@ -197,9 +244,10 @@ jobs:
       if: always()
       working-directory: .
       shell: pwsh
-      run: "if (!(Test-Path evidence)) { exit 0 }\nGet-ChildItem evidence -File | ForEach-Object {\n  Write-Output \"EVIDENCE_FILE\
-        \ $($_.Name) SHA256=$((Get-FileHash $_.FullName).Hash)\"\n  if ($_.Extension -eq '.png' -and $_.Length -lt 4MB) {\n\
-        \    $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))\n    Write-Output \"PNG_BASE64_BEGIN\
-        \ $($_.Name)\"\n    for ($i=0; $i -lt $encoded.Length; $i+=12000) { Write-Output $encoded.Substring($i,[Math]::Min(12000,$encoded.Length-$i))\
-        \ }\n    Write-Output \"PNG_BASE64_END $($_.Name)\"\n  } elseif ($_.Extension -eq '.json' -and $_.Length -lt 1MB)\
-        \ { Get-Content $_.FullName }\n  elseif ($_.Extension -eq '.log') { Get-Content $_.FullName -Tail 150 }\n}"
+      run: "if (!(Test-Path evidence)) { exit 0 }\nGet-ChildItem evidence -File | ForEach-Object {\n  Write-Output\
+        \ \"EVIDENCE_FILE $($_.Name) SHA256=$((Get-FileHash $_.FullName).Hash)\"\n  if ($_.Extension -eq '.png'\
+        \ -and $_.Length -lt 4MB) {\n    $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))\n\
+        \    Write-Output \"PNG_BASE64_BEGIN $($_.Name)\"\n    for ($i=0; $i -lt $encoded.Length; $i+=12000) { Write-Output\
+        \ $encoded.Substring($i,[Math]::Min(12000,$encoded.Length-$i)) }\n    Write-Output \"PNG_BASE64_END $($_.Name)\"\
+        \n  } elseif ($_.Extension -eq '.json' -and $_.Length -lt 1MB) { Get-Content $_.FullName }\n  elseif ($_.Extension\
+        \ -eq '.log') { Get-Content $_.FullName -Tail 150 }\n}"

@@ -45,8 +45,9 @@ function assertDecoded(decoded, width, height) {
 }
 
 export class FullFrameCompositor {
-  #layout; #decode; #strip; #keys = new Map(); #background = [0, 0, 0]; #revision = 0; #overlay = null;
-  constructor({ layout, decodeImage }) {
+  #layout; #decode; #strip; #keys = new Map(); #background = [0, 0, 0]; #revision = 0; #overlay = null; #streamDeckKeyImages;
+  constructor({ layout, decodeImage, streamDeckKeyImages = false }) {
+    this.#streamDeckKeyImages = streamDeckKeyImages;
     const value = structuredClone(layout);
     dimension(value?.width, 'canvas width'); dimension(value?.height, 'canvas height');
     const strip = value.strip;
@@ -131,7 +132,16 @@ export class FullFrameCompositor {
   async applyKey(surfaceId, bytes) {
     const key = this.#keys.get(surfaceId);
     if (!key) throw new RangeError('Unknown key surface');
-    const decoded = await this.#decode(bytes);
+    let decoded = await this.#decode(bytes);
+    // The official USB host sends 1px clears and 120px Plus icons even for custom key sizes.
+    if (this.#streamDeckKeyImages && decoded.width === decoded.height && [1, 120].includes(decoded.width) &&
+        (decoded.width !== key.sourceWidth || decoded.height !== key.sourceHeight)) {
+      assertDecoded(decoded, decoded.width, decoded.height);
+      const data = Buffer.alloc(key.sourceWidth * key.sourceHeight * 3);
+      paintSurface(data, key.sourceWidth, decoded.data, decoded.width, decoded.height,
+        [0, 0, key.sourceWidth, key.sourceHeight]);
+      decoded = { data, width: key.sourceWidth, height: key.sourceHeight, channels: 3 };
+    }
     assertDecoded(decoded, key.sourceWidth, key.sourceHeight);
     const changed = !key.data.equals(decoded.data);
     if (changed) key.data = Buffer.from(decoded.data);

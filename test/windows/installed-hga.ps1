@@ -38,6 +38,7 @@ try {
  $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
  if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
  $status.officialInstall='passed';Save-Status
+ & "$PSScriptRoot/diagnose-host.ps1" -Executable $hostExe -Evidence $Evidence
  Write-Output 'Installing the pinned signed USB/IP prerequisite on the disposable VM'
  $usbSetup=Join-Path $env:RUNNER_TEMP 'hga-usbip.exe'
  & "$SourceRoot/scripts/stream-dog/get-usbip-installer.ps1" -Destination $usbSetup
@@ -88,7 +89,7 @@ try {
  Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Restarted editor has no visible window'
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Nine Key' -Evidence $Evidence
  Snapshot 'after'
- & "$PSScriptRoot/assign-folder.ps1" -Rows 3 -Columns 3 -Evidence $Evidence -Label 'nine-key'
+ & "$PSScriptRoot/assign-folder.ps1" -Rows 3 -Columns 3 -Encoders 4 -Evidence $Evidence -Label 'nine-key'
  $custom=Get-Content $path -Raw|ConvertFrom-Json
  $custom.id='acceptance-six-key';$custom.name='Custom Six Key'
  $custom.PSObject.Properties.Remove('productId')
@@ -101,14 +102,29 @@ try {
  Command 'install-package' @{path=$customPath;packageHash=$customReview.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/custom-install-response.json"
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Custom Six Key' -Evidence $Evidence
  Snapshot 'custom-six-key'
- & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 3 -Evidence $Evidence -Label 'six-key'
+ & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 3 -Encoders 2 -Evidence $Evidence -Label 'six-key'
  $status.dynamicModel='prepared-and-selected-in-editor'
  Save-Status
- $status.editor='evidence-captured-awaiting-visual-review'
- $status.assignment='blocked-until-observed-editor-controls-are-available'
+ $status.editor='geometry-and-dial-counts-passed'
+ $status.assignment='persisted-in-official-profiles'
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+ foreach($item in @(@{id='nine-key';name='Nine Key';last=8},@{id='acceptance-six-key';name='Custom Six Key';last=5})){
+  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+  Snapshot "$($item.id)-before-input"
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
+  Start-Sleep -Seconds 2
+  Snapshot "$($item.id)-folder-opened"
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='up'}}|Out-Null
+  Start-Sleep -Seconds 2
+  Snapshot "$($item.id)-folder-returned"
+ }
+ $status.virtualInput='sent-awaiting-observed-navigation'
  Save-Status
- # Do not infer editor geometry or an assigned action from PnP, state JSON, or host readiness.
- throw 'EDITOR_PENDING: inspect after.png and after-uia.json; implement grounded action assignment and verify its persisted effect before acceptance'
+ throw 'EDITOR_PENDING: review virtual key navigation and host layout diagnostics'
 } catch {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
