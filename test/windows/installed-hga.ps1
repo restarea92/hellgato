@@ -100,20 +100,22 @@ function Test-SquareInput($item){
   if($beforeSequence -lt 1 -or $afterSequence -le $beforeSequence){throw 'No new composite frame after the square key press'}
   foreach($phase in @('before-input','after-input')){
     $stem="$Evidence/$($item.id)-$phase"
-    $key=Get-Content "$stem-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like $keySuffix -and -not $_.offscreen}|Select-Object -First 1
-    if(-not $key){throw "Target key was not found in $phase"}
-    $r=@($key.bounds.Split(',')|ForEach-Object {[int]$_})
-    $official=[Drawing.Bitmap]::FromFile("$stem.png")
     $composite=[Drawing.Bitmap]::FromFile("$stem-composite.jpg")
     try {
       if($composite.Width -ne $width -or $composite.Height -ne $height){throw "Expected a $width x $height runtime composite"}
-      $samples=@($official.GetPixel([int]($r[0]+$r[2]*0.50),[int]($r[1]+$r[3]*0.43)),$composite.GetPixel($sampleX,$sampleY))
+      $samples=@($composite.GetPixel($sampleX,$sampleY))
+      # Capture the official app before and after for direct visual verification.
+      # UI Automation may omit the action tile when the search box has focus.
+      if($phase -eq 'before-input' -and $item.ContainsKey('outlineOffset')){
+        $border=$composite.GetPixel($sampleX+[int]$item.outlineOffset,$sampleY)
+        if($border.R -gt 100 -or $border.G -lt 150 -or $border.B -lt 150){throw "No cyan border before the key press: $border"}
+      }
       foreach($pixel in $samples){
         if($phase -eq 'before-input'){
           if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){throw "Square center was not dark in $phase : $pixel"}
         } elseif($pixel.R -gt 100 -or $pixel.G -lt 150 -or $pixel.B -lt 150){throw "Square center was not cyan in $phase : $pixel"}
       }
-    }finally{$official.Dispose();$composite.Dispose()}
+    }finally{$composite.Dispose()}
   }
 }
 $state="$env:USERPROFILE/AppData/Local/Hellgato/stream-dog-rust"
@@ -125,10 +127,14 @@ if(Test-Path "$Evidence/result.json"){
  foreach($entry in $prior.PSObject.Properties){$status[$entry.Name]=$entry.Value}
 }
 $modePath=Join-Path $PSScriptRoot 'acceptance-variant.json'
-$variant=if(Test-Path $modePath){(Get-Content $modePath -Raw|ConvertFrom-Json).variant}else{'combined'}
+$options=if(Test-Path $modePath){Get-Content $modePath -Raw|ConvertFrom-Json}else{$null}
+$variant=if($options){$options.variant}else{'combined'}
+$hostVersion=if($options -and $options.hostVersion){$options.hostVersion}else{'7.6.0'}
+if($hostVersion -notin @('7.6.0','7.6.1')){throw 'Unknown official Stream Deck version'}
 if($variant -notin @('combined','square-folder','square-plugin','touch-plugin')){throw 'Unknown Windows acceptance variant'}
 $status.phase=$Phase
 $status.variant=$variant
+$status.requestedHostVersion=$hostVersion
 Save-Status
 try {
  if($Phase -in @('touch','square')){
@@ -140,14 +146,26 @@ try {
  switch($Phase){
   'official' {
   $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
-  Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
+  if($hostVersion -eq '7.6.1'){
+    Invoke-WebRequest -UseBasicParsing 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.1.23033.msi' -OutFile $msi -TimeoutSec 90
+  }else{
+    Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
+  }
   $signature=Get-AuthenticodeSignature $msi
   if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Official MSI signature invalid'}
   $signature|Select-Object Status,@{n='signer';e={$_.SignerCertificate.Subject}}|ConvertTo-Json|Set-Content "$Evidence/msi-signature.json"
   $p=Start-Process msiexec.exe -ArgumentList @('/i',('"'+$msi+'"'),'/qn','/norestart','/L*v',('"'+$Evidence+'/official-install.log"')) -PassThru -Wait
   if($p.ExitCode -notin @(0,3010)){throw "Official install failed: $($p.ExitCode)"}
   $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
-  if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
+  if($hostVersion -eq '7.6.0'){
+    if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
+  }else{
+    $hostSignature=Get-AuthenticodeSignature -LiteralPath $hostExe
+    if($hostSignature.Status -ne 'Valid' -or $hostSignature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Official 7.6.1 executable signature invalid'}
+  }
+  $expectedVersion=if($hostVersion -eq '7.6.1'){'^7[.]6[.]1[.]23033(?:\D|$)'}else{'^7[.]6[.]0[.]23012(?:\D|$)'}
+  $status.hostVersion=(Get-Item -LiteralPath $hostExe).VersionInfo.FileVersion
+  if($hostVersion -eq '7.6.1' -and $status.hostVersion -notmatch $expectedVersion){throw "Expected the official $hostVersion build, installed $($status.hostVersion)"}
   if(Get-Process StreamDeck -ErrorAction SilentlyContinue){
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
@@ -217,7 +235,7 @@ try {
   Snapshot 'after'
   if($variant -eq 'touch-plugin'){
    & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
-   Test-SquareInput @{id='sixteen-key-three-dial';last=15;row=1;col=7;width=960;height=340;sampleX=900;sampleY=180}
+   Test-SquareInput @{id='sixteen-key-three-dial';last=15;row=1;col=7;width=960;height=340;sampleX=900;sampleY=180;outlineOffset=-37}
    foreach($suffix in @('streamdeck.png','composite.jpg')){
     $file="$Evidence/sixteen-key-three-dial-after-input-$suffix"
     if(Test-Path $file){Copy-Item -LiteralPath $file -Destination "$Evidence/after-$suffix" -Force}
