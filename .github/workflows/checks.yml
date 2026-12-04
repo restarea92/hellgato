@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      virtual_usb:
+        description: 'Exercise Windows PnP enumeration using the signed USB/IP driver'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,7 +54,7 @@ jobs:
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
   test:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.virtual_usb
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
@@ -90,3 +95,28 @@ jobs:
           $applicationTests = @(Get-ChildItem test -Filter '*.test.mjs' | Where-Object { $_.Name -notlike 'release-*.test.mjs' } | ForEach-Object { $_.FullName })
           ./work/build-runtime/node.exe --test @applicationTests
           if ($LASTEXITCODE) { throw 'Application checks failed' }
+
+  virtual-usb:
+    if: github.event_name == 'workflow_dispatch' && inputs.virtual_usb
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.19.0'
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install the signed Windows USB/IP driver on the disposable runner
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'usbip-setup.exe'
+          ./scripts/stream-dog/get-usbip-installer.ps1 -Destination $setup
+          $process = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "USB/IP setup exited with $($process.ExitCode)" }
+      - name: Import and remove a reviewed HGA through Windows Plug and Play
+        run: node test/windows/virtual-usb.mjs
