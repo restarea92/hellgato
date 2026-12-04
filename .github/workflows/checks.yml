@@ -31,6 +31,10 @@ jobs:
         node-version: 24.19.0
         package-manager-cache: false
     - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      with:
+        package_json_file: source/package.json
+        run_install: false
+        cache: false
     - id: metadata
       env:
         EXPECTED_SHA: 9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe
