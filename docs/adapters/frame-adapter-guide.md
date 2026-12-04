@@ -21,7 +21,7 @@ The 4×4 example below uses a numbered test action. Pressing a key fills its bac
 | --- | --- |
 | ![Numbered outlines on the 4×4 keypad](images/five-models/coexist-square-initial-composite.jpg) | ![The same 16 keys with filled backgrounds](images/five-models/coexist-square-all-pressed-composite.jpg) |
 
-[Beta author guide and profiles](https://github.com/restarea92/hellgato/blob/3131521661ffd671a2a1bc822873c7ff7ce58c17/docs/adapters/author-guide.ko.md) · [View all five adapter layouts (20 captures)](layout-examples.ko.md) · [Windows verification](https://github.com/restarea92/hellgato/actions/runs/47388410883)
+[Example adapter profiles](https://github.com/restarea92/hellgato/tree/v0.6.0-beta.1/docs/adapters/examples) · [View all five adapter layouts (20 captures)](layout-examples.md) · [Windows verification](https://github.com/restarea92/hellgato/actions/runs/47388410883)
 
 ## Protocol
 

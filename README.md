@@ -32,7 +32,7 @@ A custom `.hga` adapter can name a compatible device and declare its key grid, d
 | --- | --- |
 | ![Stream Deck editor with 16 filled keys in two rows above three dials](docs/adapters/images/five-models/coexist-three-dial-all-pressed-streamdeck.png) | ![Stream Deck editor with 16 filled keys in a square grid](docs/adapters/images/five-models/coexist-square-all-pressed-streamdeck.png) |
 
-On Windows with Stream Deck 7.6.1.23033, five virtual devices stayed connected while all 58 keys were pressed. [Adapter layouts in the editor and on the device (20 captures)](docs/adapters/layout-examples.ko.md) · [Windows 0.6.0-beta.1](https://github.com/restarea92/hellgato/releases/tag/v0.6.0-beta.1)
+On Windows with Stream Deck 7.6.1.23033, five virtual devices stayed connected while all 58 keys were pressed. [Adapter layouts in the editor and composed frames (20 captures)](docs/adapters/layout-examples.md) · [Windows 0.6.0-beta.1](https://github.com/restarea92/hellgato/releases/tag/v0.6.0-beta.1)
 
 ## How it works
 
