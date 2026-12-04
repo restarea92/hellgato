@@ -6,6 +6,10 @@ on:
         description: Attach the verified N4 CN beta artifacts to its draft
         type: boolean
         default: false
+      stage_cn_sample:
+        description: Attach the independent N4 CN profile to the published beta
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       source-sha:
@@ -26,7 +30,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: ${{ !inputs.stage_beta_assets }}
+    if: ${{ !inputs.stage_beta_assets && !inputs.stage_cn_sample }}
     runs-on: windows-2022
     timeout-minutes: 45
     outputs:
@@ -172,7 +176,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   stage-beta-assets:
-    if: github.event_name == 'workflow_dispatch' && inputs.stage_beta_assets && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_beta_assets && !inputs.stage_cn_sample && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -208,3 +212,21 @@ jobs:
             dist/Hellgato-0.6.0-beta.0-Setup.exe.sha256 \
             dist/build-manifest.json \
             docs/adapters/examples/mirabox-n4-cn-example.hga
+  stage-cn-sample:
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_cn_sample && !inputs.stage_beta_assets && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Attach the independent profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view v0.6.0-beta.0 --json isDraft,isPrerelease,targetCommitish |
+            jq -e '.isPrerelease and (.isDraft | not) and .targetCommitish == "4ff1e618806c704511f5dab0f8dae4d0cf7470da"'
+          gh release upload v0.6.0-beta.0 docs/adapters/examples/mirabox-n4-cn-independent.hga
