@@ -122,4 +122,4 @@ Stream Deck 7.6.1.23033을 설치한 클라우드 Windows에서 기본 어댑터
 | Square Sixteen Key | [4×4 프로필](examples/square-sixteen-key.hga) | 4×4 | 0 |
 | Mini Six Key | [3×2 프로필](examples/mini-six-key.hga) | 3×2 | 0 |
 
-다섯 모델의 58개 키 모두 입력 후 배경이 채워졌다. 각 모델의 입력 순서와 편집기·합성 화면 캡처는 검사 실행의 아티팩트에서 확인할 수 있다. [Windows 검사 결과](https://github.com/restarea92/hellgato/actions/runs/47388410883)
+다섯 모델의 58개 키 모두 입력 후 배경이 채워졌다. 각 모델의 입력 순서와 편집기·합성 화면 캡처는 검사 실행의 아티팩트에서 확인할 수 있다. [모델별 배열과 입력 전후 화면 20장](layout-examples.ko.md) · [Windows 검사 결과](https://github.com/restarea92/hellgato/actions/runs/47388410883)
