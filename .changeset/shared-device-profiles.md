@@ -2,6 +2,6 @@
 "@hellgato/windows-release": minor
 ---
 
-Add data-only Mirabox device profiles, show the worker entry before installing an external adapter, and let compatible adapters use the bundled ten-key host layout.
+Add data-only Mirabox device profiles and independent virtual USB models. Prepare the bundled model on first connection and prepare user models when adapters are added.
 
-Import data-only virtual USB grids with keys and encoders, configure compatible Mirabox input and display region maps, and switch an individual pairing to a bundled replacement adapter.
+Add an independent N4 CN example and a guide for configuring key layouts and input mappings. [Windows verification and screenshots](https://github.com/restarea92/hellgato/pull/108)
