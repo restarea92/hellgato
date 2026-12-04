@@ -49,7 +49,19 @@ function Save-Composite([string]$Label,$Item,[long]$After=0){
    Start-Sleep -Milliseconds 300
   }while((Get-Date) -lt $deadline)
   if(-not $frame.jpeg){Write-Warning "No runtime composite for $Label";return 0}
-  [IO.File]::WriteAllBytes("$Evidence/$Label-composite.jpg",[Convert]::FromBase64String($frame.jpeg))
+  $bytes=[Convert]::FromBase64String($frame.jpeg)
+  if($frame.rotation -in @(90,180,270)){
+   # Match the virtual controller's display of the rotated USB wire image.
+   [IO.File]::WriteAllBytes("$Evidence/$Label-wire.jpg",$bytes)
+   Add-Type -AssemblyName System.Drawing
+   $stream=New-Object IO.MemoryStream(,$bytes)
+   $bitmap=[Drawing.Bitmap]::FromStream($stream)
+   try {
+    $rotation=switch([int]$frame.rotation){90{[Drawing.RotateFlipType]::Rotate270FlipNone}180{[Drawing.RotateFlipType]::Rotate180FlipNone}270{[Drawing.RotateFlipType]::Rotate90FlipNone}}
+    $bitmap.RotateFlip($rotation)
+    $bitmap.Save("$Evidence/$Label-composite.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
+   }finally{$bitmap.Dispose();$stream.Dispose()}
+  }else{[IO.File]::WriteAllBytes("$Evidence/$Label-composite.jpg",$bytes)}
   $frame.layout|ConvertTo-Json -Depth 20|Set-Content "$Evidence/$Label-layout.json"
   Write-Host "Composite $Label sequence=$($frame.sequence) previous=$After rotation=$($frame.rotation)"
   return [long]$frame.sequence
