@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models')][string]$Phase,[switch]$KeyOnly)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models','register-models','connect-model','select-models','assign-model','input-model','verify-five')][string]$Phase,[switch]$KeyOnly,[string]$Model,[switch]$TwoModels)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -144,53 +144,65 @@ function Test-SquareInput($item){
 function Read-Runtime {
  Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"} -TimeoutSec 15
 }
-function Prepare-FiveModels {
- $runtime=Read-Runtime
- if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Five-model preparation requires a fresh disconnected runtime'}
- $packages=@(
-  (Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga'),
-  (Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga'),
-  (Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'),
-  (Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')
+function Get-TestModels {
+ @(
+  @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;dials=4;label='grid-n4-pro'},
+  @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;dials=4;label='grid-n4-cn';path=(Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga')},
+  @{id='sixteen-key-three-dial';name='Sixteen Key Three Dial';rows=2;columns=8;dials=3;label='grid-three-dial';path=(Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga')},
+  @{id='square-sixteen-key';name='Square Sixteen Key';rows=4;columns=4;dials=0;label='grid-square';path=(Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga')},
+  @{id='mini-six-key';name='Mini Six Key';rows=2;columns=3;dials=0;label='grid-mini';path=(Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')}
  )
- foreach($path in $packages){
-  $review=(Command 'inspect-package' @{path=$path}).result
-  if(-not $review.packageHash){throw 'Could not review the model package'}
-  Command 'install-package' @{path=$path;packageHash=$review.packageHash;connect=$false}|Out-Null
+}
+function Register-FiveModels {
+ $runtime=Read-Runtime
+ if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Model registration requires a fresh disconnected runtime'}
+ foreach($item in (Get-TestModels|Where-Object {$_.path})){
+  $review=(Command 'inspect-package' @{path=$item.path}).result
+  if(-not $review.packageHash){throw "Could not review $($item.id)"}
+  Command 'install-package' @{path=$item.path;packageHash=$review.packageHash;connect=$false}|Out-Null
+  Write-Host "Registered without connecting: $($item.id)"
  }
- $ids=@('mirabox','n4-cn-example','sixteen-key-three-dial','square-sixteen-key','mini-six-key')
- Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
- foreach($id in $ids){
-  Command 'virtual-device' @{adapterId=$id}|Out-Null
-  Wait-Until {
-   $runtime=Read-Runtime
-   @(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -and $_.settings.selectedAdapterId -eq $id}).Count -gt 0
-  } "Pre-registered model $id did not connect"
-  Write-Host "Connected pre-registered model: $id"
-  if($id -eq 'n4-cn-example'){
-   foreach($name in @('Stream Dog N4 Pro','Mirabox N4 CN','Stream Dog N4 Pro')){
-    & "$PSScriptRoot/select-editor-device.ps1" -Name $name -Evidence $Evidence
-    Write-Host "Two-model selection verified: $name"
-   }
-  }
- }
- Wait-Until {
-  $runtime=Read-Runtime
-  $connected=@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected}|ForEach-Object {$_.settings.selectedAdapterId}|Sort-Object -Unique)
-  @($ids|Where-Object {$_ -notin $connected}).Count -eq 0
- } 'The five pre-registered models did not connect together'
  $hostProcess=@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0)
- if($hostProcess.Count -ne 1){throw 'Expected one editor after model preparation'}
+ if($hostProcess.Count -ne 1){throw 'Expected one editor after registration'}
  $status.preparedHostPid=$hostProcess[0].Id
  $status.modelPreparation='five-registered-before-first-connection'
  $status.reconnection='separate-test-not-run'
  Save-Status
- foreach($name in @('Stream Dog N4 Pro','Mirabox N4 CN','Sixteen Key Three Dial','Square Sixteen Key','Mini Six Key','Stream Dog N4 Pro')){
-  & "$PSScriptRoot/select-editor-device.ps1" -Name $name -Evidence $Evidence
-  Write-Host "Five-model selection verified: $name"
- }
- $status.deviceSelection='all-five-and-return-verified'
+}
+function Connect-TestModel([string]$Id){
+ if($status.modelPreparation -ne 'five-registered-before-first-connection'){throw 'Register all models before connecting'}
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+ Command 'virtual-device' @{adapterId=$Id}|Out-Null
+ Wait-Until {
+  $runtime=Read-Runtime
+  @(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -and $_.settings.selectedAdapterId -eq $Id}).Count -gt 0
+ } "Pre-registered model $Id did not connect"
+ $status["connected-$Id"]='passed'
  Save-Status
+}
+function Assert-FiveConnected {
+ $runtime=Read-Runtime
+ $connected=@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected}|ForEach-Object {$_.settings.selectedAdapterId}|Sort-Object -Unique)
+ $ids=@((Get-TestModels).id)
+ if(@($ids|Where-Object {$_ -notin $connected}).Count){throw 'Not all five models remain connected'}
+ $lineups=@($runtime.lineups|Where-Object {$_.adapterId -in $ids})
+ if(@($lineups.modelId|Sort-Object -Unique).Count -ne 5){throw 'The five models do not have distinct IDs'}
+ if(-not (Get-Process -Id $status.preparedHostPid -ErrorAction SilentlyContinue)){throw 'Editor restarted during verification'}
+}
+function Select-TestModels([switch]$PairOnly){
+ $items=@(Get-TestModels)
+ if($PairOnly){$items=$items[0..1]}else{Assert-FiveConnected}
+ foreach($item in @($items)+@($items[0])){
+  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+  Write-Host "Selection verified: $($item.id)"
+ }
+ if($PairOnly){$status.twoModelSelection='passed'}else{$status.deviceSelection='all-five-and-return-verified'}
+ Save-Status
+}
+function Prepare-FiveModels {
+ Register-FiveModels
+ foreach($item in (Get-TestModels)){Connect-TestModel $item.id}
+ Select-TestModels
 }
 function Prepare-TestModel($item){
  if($status.modelPreparation -eq 'five-registered-before-first-connection'){
@@ -293,6 +305,7 @@ if($KeyOnly){
  if($Phase -ne 'square'){throw 'KeyOnly requires the square phase'}
  $variant='square-plugin'
 }
+$status.harness=$env:HARNESS_SHA
 $status.phase=$Phase
 $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
@@ -301,13 +314,43 @@ try {
  if($Phase -in @('square','all-models') -and $options.variant -eq 'three-model-grid' -and $status.deviceSelection -ne 'all-five-and-return-verified'){
   throw 'Device selection preflight did not complete; capture phases require it'
  }
- if($Phase -in @('touch','square','all-models')){
+ if($Phase -in @('touch','square','all-models','register-models','connect-model','select-models','assign-model','input-model','verify-five')){
   $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
   $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
   if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
   $installedHash=(Get-Content "$Evidence/installed-hellgato.sha256" -Raw).Trim()
  }
  switch($Phase){
+  'register-models' {Register-FiveModels}
+  'connect-model' {
+   if($Model -notin @((Get-TestModels).id)){throw 'Unknown test model'}
+   Connect-TestModel $Model
+  }
+  'select-models' {Select-TestModels -PairOnly:$TwoModels}
+  'assign-model' {
+   if($status.deviceSelection -ne 'all-five-and-return-verified'){throw 'Complete device selection preflight first'}
+   $item=Get-TestModels|Where-Object {$_.id -eq $Model}
+   if(-not $item){throw 'Unknown test model'}
+   Assert-FiveConnected
+   Test-AllSquareAssignments $item
+  }
+  'input-model' {
+   $item=Get-TestModels|Where-Object {$_.id -eq $Model}
+   if(-not $item -or -not $status[$item.label]){throw 'Assign this model before input verification'}
+   Assert-FiveConnected
+   & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+   $item.label=$item.label -replace '^grid-','coexist-'
+   Test-AllKeyInputs $item
+  }
+  'verify-five' {
+   Assert-FiveConnected
+   foreach($item in (Get-TestModels)){
+    $label=$item.label -replace '^grid-','coexist-'
+    if($status[$label] -notlike '*backgrounds verified; paired captures saved'){throw "Incomplete input evidence for $($item.id)"}
+   }
+   $status.fiveModels='connected-together-and-all-keys-verified'
+   Save-Status
+  }
   'official' {
   $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
   if($hostVersion -eq '7.6.1'){
@@ -501,6 +544,11 @@ try {
  }
 } catch {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
+ if($control){try {
+  $runtime=Read-Runtime
+  $connections=@(@($runtime)+@($runtime.sessions)|Select-Object @{n='adapter';e={$_.settings.selectedAdapterId}},hostConnected,manager,errors)
+  Write-Host ('Connection diagnostics: '+($connections|ConvertTo-Json -Depth 6 -Compress))
+ }catch{Write-Warning 'Connection diagnostics unavailable'}}
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
  try { & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'failure' } catch { Write-Warning $_.Exception.Message }
  if($control -and $status.runtimePreparation -eq 'passed'){
