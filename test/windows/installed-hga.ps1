@@ -24,6 +24,39 @@ function Snapshot([string]$Label){
  $cfg|ConvertTo-Json -Depth 20|Set-Content "$Evidence/$Label-config.json"
  Get-ChildItem "$env:ProgramFiles/Elgato/StreamDeck" -File | Where-Object Name -Match '^(StreamDeck.exe|version.dll|Hellgato.*)$' | Get-FileHash | ConvertTo-Json | Set-Content "$Evidence/$Label-host-files.json"
  & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label $Label
+ $profileDirectory=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV3'
+ if(Test-Path $profileDirectory){
+  @(Get-ChildItem $profileDirectory -Recurse -Filter manifest.json|ForEach-Object {@{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)}})|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
+ }
+}
+function Test-FolderInput($item){
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+  Snapshot "$($item.id)-before-input"
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
+  Start-Sleep -Seconds 2
+  Snapshot "$($item.id)-folder-opened"
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='up'}}|Out-Null
+  Start-Sleep -Seconds 2
+  Snapshot "$($item.id)-folder-returned"
+ 
+ $id='ESDKeyIconView_0_0'
+ $samples=@()
+ foreach($phase in @('before-input','folder-opened','folder-returned')){
+  $base="$Evidence/$($item.id)-$phase"
+  $key=Get-Content "$base-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like "*.$id" -and -not $_.offscreen}|Select-Object -First 1
+  if(-not $key){throw "Missing first key for $phase"}
+  $r=@($key.bounds.Split(',')|ForEach-Object {[int]$_})
+  $bitmap=[Drawing.Bitmap]::FromFile("$base.png")
+  try{
+   $colors=foreach($y in 6..($r[3]-7)){foreach($x in 6..($r[2]-7)){$bitmap.GetPixel($r[0]+$x,$r[1]+$y).ToArgb()}}
+   $samples+=,($colors -join ',')
+  }finally{$bitmap.Dispose()}
+ }
+ if($samples[0] -eq $samples[1] -or $samples[0] -ne $samples[2]){throw "First key did not show and clear parent-folder action on $($item.name)"}
 }
 try {
  Save-Status
@@ -90,6 +123,7 @@ try {
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Nine Key' -Evidence $Evidence
  Snapshot 'after'
  & "$PSScriptRoot/assign-folder.ps1" -Rows 3 -Columns 3 -Encoders 4 -Evidence $Evidence -Label 'nine-key'
+ Test-FolderInput @{id='nine-key';name='Nine Key';last=8}
  $custom=Get-Content $path -Raw|ConvertFrom-Json
  $custom.id='acceptance-six-key';$custom.name='Custom Six Key'
  $custom.PSObject.Properties.Remove('productId')
@@ -103,28 +137,25 @@ try {
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Custom Six Key' -Evidence $Evidence
  Snapshot 'custom-six-key'
  & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 3 -Encoders 2 -Evidence $Evidence -Label 'six-key'
+ Test-FolderInput @{id='acceptance-six-key';name='Custom Six Key';last=5}
  $status.dynamicModel='prepared-and-selected-in-editor'
  Save-Status
  $status.editor='geometry-and-dial-counts-passed'
  $status.assignment='persisted-in-official-profiles'
- Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
- foreach($item in @(@{id='nine-key';name='Nine Key';last=8},@{id='acceptance-six-key';name='Custom Six Key';last=5})){
-  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
-  Snapshot "$($item.id)-before-input"
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
-  Start-Sleep -Milliseconds 100
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
-  Start-Sleep -Seconds 2
-  Snapshot "$($item.id)-folder-opened"
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='down'}}|Out-Null
-  Start-Sleep -Milliseconds 100
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='up'}}|Out-Null
-  Start-Sleep -Seconds 2
-  Snapshot "$($item.id)-folder-returned"
- }
- $status.virtualInput='sent-awaiting-observed-navigation'
+ $miraboxPath=Join-Path $SourceRoot 'docs/adapters/examples/mirabox-grid.hga'
+ $miraboxReview=(Command 'inspect-package' @{path=$miraboxPath}).result
+ Command 'install-package' @{path=$miraboxPath;packageHash=$miraboxReview.packageHash;connect=$false}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/mirabox-profile-install.json"
+ $miraboxProbe=& $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256
+ $miraboxProbe|Set-Content "$Evidence/mirabox-host-probe.json"
+ if($LASTEXITCODE -ne 0 -or -not ($miraboxProbe|ConvertFrom-Json).ready){throw 'Mirabox profile host preparation is not ready'}
+ Snapshot 'mirabox-profile-registered'
+ $registered=Get-Content "$Evidence/mirabox-profile-registered-state.json" -Raw|ConvertFrom-Json
+ $miraboxLineup=@($registered.lineups|Where-Object adapterId -EQ 'example-mirabox-grid')
+ if($miraboxLineup.Count -ne 1 -or $miraboxLineup[0].rows -ne 3 -or $miraboxLineup[0].columns -ne 3 -or $miraboxLineup[0].keyWidth -ne 96){throw 'Mirabox profile data was not registered correctly'}
+ $status.miraboxProfile='real-host-prepared-without-hardware'
+ $status.virtualInput='folder-open-and-return-verified'
  Save-Status
- throw 'EDITOR_PENDING: review virtual key navigation and host layout diagnostics'
+
 } catch {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}

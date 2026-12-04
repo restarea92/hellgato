@@ -413,6 +413,8 @@ void register_stream_dog_gui_model(const BYTE* plusPair, RegisteredModel& regist
     for (size_t offset : {size_t{32}, size_t{40}}) std::memcpy(descriptors + offset, &keyHeight, 4);
     if (gLineup.encoders) {
         const uint32_t encoders = gLineup.encoders;
+        const uint32_t dialRow = height + 1;
+        std::memcpy(descriptors + 80 + 16, &dialRow, 4);
         std::memcpy(descriptors + 80 + 4, &encoders, 4);
         std::memcpy(descriptors + 80 + 20, &canvasWidth, 4);
         std::memcpy(descriptors + 80 + 24, &stripHeight, 4);
