@@ -94,7 +94,7 @@ An external worker with a compatible 2×5 layout can set
 `hostTarget`. Hellgato resolves this reference from its installed Mirabox
 adapter. The external worker keeps its identity and executable-code warning.
 The host uses the bundled model name and layout. A device profile can reuse
-both the host target and the bundled worker. See the [profile example](author-guide.ko.md).
+both the host target and the bundled worker. See the [N4 CN profile](examples/mirabox-n4-cn-independent.hga) and [adapter layout examples](layout-examples.md).
 
 The manager supplies persisted dock/child serials and MAC addresses per device.
 Do not hardcode a shared virtual identity.

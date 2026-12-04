@@ -32,14 +32,14 @@ A custom `.hga` adapter can name a compatible device and declare its key grid, d
 | --- | --- |
 | ![Stream Deck editor with 16 filled keys in two rows above three dials](docs/adapters/images/five-models/coexist-three-dial-all-pressed-streamdeck.png) | ![Stream Deck editor with 16 filled keys in a square grid](docs/adapters/images/five-models/coexist-square-all-pressed-streamdeck.png) |
 
-On Windows with Stream Deck 7.6.1.23033, five virtual devices stayed connected while all 58 keys were pressed. [Adapter layouts in the editor and on the device (20 captures)](docs/adapters/layout-examples.ko.md) · [Windows 0.6.0-beta.1](https://github.com/restarea92/hellgato/releases/tag/v0.6.0-beta.1)
+On Windows with Stream Deck 7.6.1.23033, five virtual devices stayed connected while all 58 keys were pressed. [Adapter layouts in the editor and composed frames (20 captures)](docs/adapters/layout-examples.md) · [Windows 0.6.0-beta.1](https://github.com/restarea92/hellgato/releases/tag/v0.6.0-beta.1)
 
 ## How it works
 
 An independent Rust adapter translates device input for the Node core and Stream Deck. The core composes key images, one continuous touch strip and screensavers into a retained device canvas. The N4 Pro adapter sends the complete canvas to the device over USB. The Rust GUI manages devices, adapters, backups and the tray, and generates its floating virtual controllers from adapter coordinates and capabilities.
 
 - [Runtime boundaries](docs/architecture/0002-full-frame-runtime.md)
-- [Build and QA](apps/stream-dog/rust/README.md) · [Create an .hga adapter](docs/adapters/frame-adapter-guide.md) · [어댑터 제작 가이드](docs/adapters/author-guide.ko.md)
+- [Build and QA](apps/stream-dog/rust/README.md) · [Create an .hga adapter](docs/adapters/frame-adapter-guide.md) · [Adapter author guide (Korean)](docs/adapters/author-guide.ko.md)
 - [Public SDK](packages/hellgato/README.md) · [Versioning](.changeset/README.md) · [Windows releases](docs/windows-releases.md)
 - [Report an issue](https://github.com/restarea92/hellgato/issues)
 
