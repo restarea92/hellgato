@@ -453,3 +453,22 @@ test('wake invalidation resends an unchanged complete frame once and restores du
     assert.equal(submitted.length, 2);
   } finally { await scheduler.close(); }
 });
+
+
+test('official USB clear pixels and Plus icons scale into custom keys without relaxing other frame validation', async () => {
+  const options = { layout: { width: 96, height: 96, keys: [
+    { id: 'key:0', sourceWidth: 96, sourceHeight: 96, rect: [0, 0, 96, 96] },
+  ] }, decodeImage };
+  const strict = new FullFrameCompositor(options);
+  await assert.rejects(strict.applyKey('key:0', image(1, 1, red)), /declared region/);
+  const display = new FullFrameCompositor({ ...options, streamDeckKeyImages: true });
+  await display.applyKey('key:0', image(1, 1, red));
+  assert.deepEqual(pixel(display.snapshot(), 95, 95), red);
+  await display.applyKey('key:0', image(120, 120, (x, y) => x < 60 && y < 60 ? green : blue));
+  assert.deepEqual(pixel(display.snapshot(), 47, 47), green);
+  assert.deepEqual(pixel(display.snapshot(), 48, 48), blue);
+  const before = display.snapshot().data;
+  await assert.rejects(display.applyKey('key:0', image(2, 2, red)), /declared region/);
+  await assert.rejects(display.applyKey('key:0', image(120, 120, red).subarray(0, 20)), /declared region/);
+  assert.deepEqual(display.snapshot().data, before);
+});

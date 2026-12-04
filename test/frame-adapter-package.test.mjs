@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { adapterFixture } from './helpers/frame-runtime-fixture.mjs';
+import sharp from 'sharp';
+import { adapterFixture, until } from './helpers/frame-runtime-fixture.mjs';
 import { inspectAdapterPackage, installAdapterPackage, packAdapter } from '../apps/stream-dog/node/frame-adapter-package.mjs';
 import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
+import { encodeLineups, preferredUsbProductId } from '../apps/stream-dog/node/frame-lineup-config.mjs';
 
 test('hga review warns for DLLs, pins the reviewed bytes and installs an independent complete pack', async t => {
   const f=await adapterFixture(t), path=join(f.root,'adapter.hga');
@@ -118,6 +121,96 @@ test('a reviewed virtual profile connects, retains identity across updates and r
   assert.equal(manager.getState().runtime.state, 'running');
   await assert.rejects(install({ ...profile, geometry: { ...profile.geometry, rows: 0 } }), /geometry/);
   await assert.rejects(install({ ...profile, entry: 'worker.exe' }), /identity/);
+});
+
+test('first connection prepares the official model and three later HGAs render independently', async t => {
+  const bundled = await adapterFixture(t, 'hellgato-simulator');
+  const worker = readFileSync(new URL('../adapters/simulator/worker.mjs', import.meta.url));
+  writeFileSync(join(bundled.root, 'worker.mjs'), worker);
+  bundled.manifest.entry = { command: '@runtime/node', args: ['${root}/worker.mjs'], fakeArgs: ['${root}/worker.mjs'] };
+  bundled.manifest.files = { 'worker.mjs': createHash('sha256').update(worker).digest('hex') };
+  bundled.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGSIM0001', vendorId: 0x1209 };
+  bundled.manifest.hostTarget.config.productId = preferredUsbProductId('wide-keys');
+  Object.assign(bundled.manifest.hostTarget.geometry, {
+    columns: 4, keyCount: 8, keyWidth: 96, keyHeight: 96, touchWidth: 600, touchHeight: 80,
+  });
+  bundled.manifest.hostTarget.displays[0] = { id: 'lcd', width: 600, height: 360, format: 'jpeg', partial: false };
+  await bundled.save();
+  const lineup = join(bundled.root, 'HellgatoLineup.bin');
+  const manifest = join(bundled.root, 'HellgatoStartup.json');
+  const preparations = [];
+  const manager = new FrameRuntimeManager({
+    stateDir: bundled.root, settingsPath: join(bundled.root, 'settings.json'), builtInAdapters: [bundled.path],
+    fake: true, hostTransport: 'usb', hostPreparation: {},
+    host: { executable: join(bundled.root, 'host.exe'), executableSha256: 'fixture' },
+  }, { async prepareHost(_config, adapters) {
+    const bytes = encodeLineups(adapters);
+    writeFileSync(lineup, bytes);
+    writeFileSync(manifest, JSON.stringify({ owner: 'Hellgato.Startup.VERSION/1', executableSha256: 'fixture',
+      files: { 'HellgatoLineup.bin': createHash('sha256').update(bytes).digest('hex') } }));
+    preparations.push(adapters.map(adapter => adapter.id));
+  } });
+  t.after(() => manager.close());
+  assert.deepEqual(preparations, []);
+  await manager.command('settings', { virtualDeviceEnabled: true });
+  const adapterId = bundled.manifest.id;
+  const { devices: [official] } = await manager.command('discover', { adapterId });
+  await manager.command('connect-device', { adapterId, deviceId: official.id });
+  await until(() => manager.getState().runtime.state === 'running');
+  assert.deepEqual(preparations, [[adapterId]]);
+
+  const profiles = [
+    { id: 'wide-keys', geometry: { rows: 1, columns: 2, keyWidth: 64, keyHeight: 40, encoderCount: 0, touchWidth: 0, touchHeight: 0 },
+      layout: { width: 220, height: 100, keys: [[110, 10, 90, 64], [10, 20, 60, 48]] } },
+    { id: 'side-dials', geometry: { rows: 2, columns: 1, keyWidth: 48, keyHeight: 54, encoderCount: 2, touchWidth: 0, touchHeight: 0 },
+      layout: { width: 130, height: 190, keys: [[10, 15, 56, 68], [38, 100, 70, 72]], dials: [[155, 140], [155, 35]] } },
+    { id: 'side-touch', geometry: { rows: 2, columns: 2, keyWidth: 72, keyHeight: 56, encoderCount: 1, touchWidth: 64, touchHeight: 32 },
+      layout: { width: 290, height: 160, keys: [[10, 10, 55, 50], [80, 10, 85, 45], [10, 80, 55, 55], [80, 75, 70, 65]],
+        dials: [[240, 181]], strip: [184, 18, 85, 112] } },
+  ];
+  async function install({ id, geometry, layout }) {
+    const path = join(bundled.root, id + '.hga');
+    writeFileSync(path, JSON.stringify({ schemaVersion: 3, kind: 'hellgato-device-profile', driver: 'virtual-usb',
+      id, name: id, version: '1.0.0', geometry, layout }));
+    const { packageHash } = await manager.command('inspect-package', { path });
+    await manager.command('install-package', { path, packageHash, connect: true });
+  }
+  for (const profile of profiles) await install(profile);
+  const ids = [adapterId, ...profiles.map(profile => profile.id)];
+  assert.deepEqual(preparations, ids.map((_, index) => ids.slice(0, index + 1)));
+  const state = manager.getState();
+  assert.equal(new Set(state.lineups.map(({ vendorId, productId }) => `${vendorId}:${productId}`)).size, 4);
+  const owners = [state, ...state.sessions];
+  assert.equal(new Set(owners.map(({ settings }) => settings.identity.childSerial)).size, 4);
+  for (const { id, geometry, layout } of profiles) {
+    const params = { adapterId: id, deviceId: 'virtual:' + id };
+    await until(() => {
+      const state = manager.getState();
+      const owner = [state, ...state.sessions].find(({ settings }) => settings.selectedAdapterId === id);
+      return owner?.screensaverEntries > 0 && !owner.screensaverActive;
+    });
+    const frame = await manager.command('virtual-frame', params);
+    assert.deepEqual([frame.layout.width, frame.layout.height], [layout.width, layout.height]);
+    assert.deepEqual(frame.layout.keys.map(key => key.rect), layout.keys);
+    assert.deepEqual(frame.layout.dials, layout.dials);
+    assert.equal(frame.layout.encoderCount, geometry.encoderCount);
+    const strip = frame.layout.strip;
+    assert.deepEqual(strip && [strip.x, strip.y, strip.width, strip.height], layout.strip);
+    const { data, info } = await sharp(Buffer.from(frame.jpeg, 'base64')).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height], [layout.width, layout.height]);
+    for (const [index, [x, y, width, height]] of layout.keys.entries()) {
+      const offset = ((y + (height >> 1)) * info.width + x + (width >> 1)) * 3;
+      const [r, g, b] = data.subarray(offset, offset + 3);
+      assert.ok(index % 2 ? b > g && g > r : g > b && b > r, `${id} key ${index} color`);
+    }
+  }
+  assert.ok(manager.frame({ adapterId, deviceId: official.id }));
+  await install(profiles[0]);
+  assert.equal(preparations.length, 4);
+  unlinkSync(lineup);
+  await install(profiles[0]);
+  assert.deepEqual(preparations.at(-1), ids);
+  assert.equal(preparations.length, 5);
 });
 
 test('the bundled Mirabox worker receives validated USB IDs and region maps from a data-only HGA', async t => {

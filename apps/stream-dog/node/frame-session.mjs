@@ -34,8 +34,8 @@ export async function startFullFrameSession(config, options = {}) {
 
 class RenderWorker {
   #worker; #pending = new Map(); #next = 0; #bytes = 0; #closed = false;
-  constructor(layout, includePreview = true) {
-    this.#worker = new Worker(new URL('./full-frame-render-worker.mjs', import.meta.url), { workerData: { layout, includePreview } });
+  constructor(layout, includePreview = true, streamDeckKeyImages = false) {
+    this.#worker = new Worker(new URL('./full-frame-render-worker.mjs', import.meta.url), { workerData: { layout, includePreview, streamDeckKeyImages } });
     this.#worker.on('message', value => {
       const pending = this.#pending.get(value.id);
       if (!pending) return;
@@ -382,7 +382,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     layout = opened.layout ?? metadata.layout;
     state.layout = structuredClone(layout);
-    renderer = new RenderWorker(layout, Boolean(preview));
+    renderer = new RenderWorker(layout, Boolean(preview), usb);
     await renderer.request('stats');
     checkpoint();
     state.display = { width: layout.width, height: layout.height };
