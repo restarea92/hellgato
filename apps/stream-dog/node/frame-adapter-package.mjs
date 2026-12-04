@@ -58,7 +58,10 @@ export function readAdapterPackage(path) {
 
 export function inspectAdapterPackage(path) {
   const { manifest, packageHash, dlls, nativeCode } = readAdapterPackage(path);
+  const entry = manifest.entry;
+  requireValue(typeof entry?.command === 'string', 'Adapter entry command is required');
   return { id: manifest.id, name: manifest.name, version: manifest.version, packageHash, dlls, nativeCode, source: 'user',
+    entry: { command: entry.command, args: entry.args ?? [], ...(entry.fakeArgs ? { fakeArgs: entry.fakeArgs } : {}) },
     supportsPlatform: manifest.platforms?.includes(process.platform) && manifest.architectures?.includes(process.arch),
     safety: 'unverified', warning: dlls.length ? '외부 어댑터에 DLL이 포함되어 있습니다. 난독화·패킹된 DLL은 분석이 제한되며 파일·해시 검사만으로 안전을 보장할 수 없습니다. 출처를 신뢰할 때만 설치하세요.' : '외부 어댑터는 실행 가능한 코드입니다. 출처를 신뢰할 때만 설치하세요.' };
 }

@@ -10,6 +10,7 @@ test('hga review warns for DLLs, pins the reviewed bytes and installs an indepen
   const f=await adapterFixture(t), path=join(f.root,'adapter.hga');
   packAdapter(f.root,path); const review=inspectAdapterPackage(path);
   assert.equal(review.source,'user'); assert.equal(review.safety,'unverified'); assert.match(review.warning,/DLL/);
+  assert.deepEqual(review.entry, f.manifest.entry);
   assert.deepEqual(review.dlls,['vendor/transport.dll']);
   assert.throws(()=>installAdapterPackage(path,join(f.root,'installed'),'0'.repeat(64)),/Review this exact/);
   const installed=installAdapterPackage(path,join(f.root,'installed'),review.packageHash);

@@ -586,7 +586,7 @@ mod tests {
         chrome::configure(&context);
         let mut view = View::new(&context);
         let mut state = fixture(false);
-        state.review = json!({"id":"external","name":"External","version":"1.0.0","path":"C:/example.hga","packageHash":"reviewed-hash","supportsPlatform":true,"warning":"外部 DLL · 안전성 미확인","dlls":["vendor/transport.dll"]});
+        state.review = json!({"id":"external","name":"External","version":"1.0.0","path":"C:/example.hga","packageHash":"reviewed-hash","supportsPlatform":true,"entry":{"command":"worker.exe","args":[]},"warning":"外部 DLL · 안전성 미확인","dlls":["vendor/transport.dll"]});
         for _ in 0..3 {
             draw(&context, &mut view, &state, vec![]);
         }

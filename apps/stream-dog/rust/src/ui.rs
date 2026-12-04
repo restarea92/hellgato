@@ -786,8 +786,43 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
             });});
         }
         if state.review.is_object() {
-            egui::Modal::new(egui::Id::new("external-adapter-review")).show(ui.ctx(),|ui|{ui.set_max_width(470.0);ui.heading("외부 어댑터 설치");ui.label(format!("{} · v{}",string(&state.review,"name"),string(&state.review,"version")));ui.add_space(10.0);ui.colored_label(ERROR,string(&state.review,"warning"));for dll in state.review["dlls"].as_array().into_iter().flatten(){ui.weak(dll.as_str().unwrap_or(""));}ui.add_space(10.0);ui.label("해시 검사는 무결성 확인용이며 악성코드 검사나 안전성 인증이 아닙니다.");ui.horizontal(|ui|{if self.button(ui,"cancel-package","취소",true){actions.push(Action::DismissPackage);}
-if self.button(ui,"trust-package","출처를 신뢰하며 설치",state.review["supportsPlatform"]==true){actions.push(Action::Api("install-package",json!({"path":state.review["path"],"packageHash":state.review["packageHash"],"acknowledgeExternalCode":true})));}});});
+            egui::Modal::new(egui::Id::new("external-adapter-review")).show(ui.ctx(), |ui| {
+                ui.set_max_width(470.0);
+                ui.heading("외부 어댑터 설치");
+                ui.label(format!("{} · v{}", string(&state.review, "name"), string(&state.review, "version")));
+                ui.add_space(10.0);
+                ui.colored_label(ERROR, string(&state.review, "warning"));
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    if let Some(entry) = state.review.get("entry") {
+                        ui.label("실행할 워커");
+                        ui.monospace(string(entry, "command"));
+                        for (key, label) in [("args", "실행 인자"), ("fakeArgs", "모의 실행 인자")] {
+                            if let Some(args) = entry[key].as_array().filter(|args| !args.is_empty()) {
+                                ui.label(label);
+                                for arg in args {
+                                    ui.monospace(arg.to_string());
+                                }
+                            }
+                        }
+                    }
+                    for dll in state.review["dlls"].as_array().into_iter().flatten() {
+                        ui.weak(dll.as_str().unwrap_or(""));
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label("해시 검사는 무결성 확인용이며 악성코드 검사나 안전성 인증이 아닙니다.");
+                ui.horizontal(|ui| {
+                    if self.button(ui, "cancel-package", "취소", true) {
+                        actions.push(Action::DismissPackage);
+                    }
+                    if self.button(ui, "trust-package", "출처를 신뢰하며 설치", state.review["supportsPlatform"] == true) {
+                        actions.push(Action::Api("install-package", json!({
+                            "path": state.review["path"], "packageHash": state.review["packageHash"],
+                            "acknowledgeExternalCode": true
+                        })));
+                    }
+                });
+            });
         }
         chrome::resize_edges(ui, maximized);
         actions

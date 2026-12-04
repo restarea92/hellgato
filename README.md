@@ -29,7 +29,7 @@ Startup support adjusts Stream Deck process memory on launch and leaves `StreamD
 An independent Rust adapter translates device input for the Node core and Stream Deck. The core composes key images, one continuous touch strip and screensavers into a retained device canvas. The N4 Pro adapter sends the complete canvas to the device over USB. The Rust GUI manages devices, adapters, backups and the tray, and generates its floating virtual controllers from adapter coordinates and capabilities.
 
 - [Runtime boundaries](docs/architecture/0002-full-frame-runtime.md)
-- [Build and QA](apps/stream-dog/rust/README.md) · [Create an .hga adapter](docs/adapters/frame-adapter-guide.md)
+- [Build and QA](apps/stream-dog/rust/README.md) · [Create an .hga adapter](docs/adapters/frame-adapter-guide.md) · [어댑터 제작 가이드](docs/adapters/author-guide.ko.md)
 - [Public SDK](packages/hellgato/README.md) · [Versioning](.changeset/README.md) · [Windows releases](docs/windows-releases.md)
 - [Report an issue](https://github.com/restarea92/hellgato/issues)
 
