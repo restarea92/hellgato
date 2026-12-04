@@ -7,6 +7,7 @@ $Evidence=(Resolve-Path $Evidence).Path
 $expected=$env:EXPECTED_PRODUCT_SHA
 if(-not $expected){throw 'An explicit product SHA is required'}
 if((git -C $SourceRoot rev-parse HEAD) -ne $expected){throw 'Wrong product source SHA'}
+$currentAdapter='sixteen-key-three-dial'
 $status=@{source=$expected;officialInstall='not-run';hellgatoInstall='not-run';runtimePreparation='not-run';restart='not-run';editor='not-run';assignment='not-run';physical='not-tested'}
 function Save-Status {$status|ConvertTo-Json -Depth 6|Set-Content "$Evidence/result.json"; Write-Output ($status|ConvertTo-Json -Compress)}
 function Wait-Until([scriptblock]$Check,[string]$Failure){
@@ -75,6 +76,38 @@ function Test-FolderInput($item){
  }
  if($samples[0] -eq $samples[1] -or $samples[0] -ne $samples[2]){throw "First key did not show and clear parent-folder action on $($item.name)"}
 }
+function Test-SquareInput($item){
+  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+  Add-Type -AssemblyName System.Drawing
+  $label="$($item.id)-before-input"
+  $beforeSequence=Save-Composite $label $item
+  Snapshot $label
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=15;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=15;state='up'}}|Out-Null
+  Start-Sleep -Seconds 2
+  $label="$($item.id)-after-input"
+  $afterSequence=Save-Composite $label $item $beforeSequence
+  Snapshot $label
+  if($beforeSequence -lt 1 -or $afterSequence -le $beforeSequence){throw 'No new composite frame after the square key press'}
+  foreach($phase in @('before-input','after-input')){
+    $stem="$Evidence/$($item.id)-$phase"
+    $key=Get-Content "$stem-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like '*.ESDKeyIconView_3_3' -and -not $_.offscreen}|Select-Object -First 1
+    if(-not $key){throw "Fourth-row fourth-column key not found in $phase"}
+    $r=@($key.bounds.Split(',')|ForEach-Object {[int]$_})
+    $official=[Drawing.Bitmap]::FromFile("$stem.png")
+    $composite=[Drawing.Bitmap]::FromFile("$stem-composite.jpg")
+    try {
+      if($composite.Width -ne 800 -or $composite.Height -ne 800){throw 'Expected an 800 x 800 runtime composite'}
+      $samples=@($official.GetPixel([int]($r[0]+$r[2]*0.50),[int]($r[1]+$r[3]*0.43)),$composite.GetPixel(700,700))
+      foreach($pixel in $samples){
+        if($phase -eq 'before-input'){
+          if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){throw "Square center was not dark in $phase : $pixel"}
+        } elseif($pixel.R -gt 100 -or $pixel.G -lt 150 -or $pixel.B -lt 150){throw "Square center was not cyan in $phase : $pixel"}
+      }
+    }finally{$official.Dispose();$composite.Dispose()}
+  }
+}
 try {
  Save-Status
  & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'desktop-preflight'
@@ -87,6 +120,11 @@ try {
  if($p.ExitCode -notin @(0,3010)){throw "Official install failed: $($p.ExitCode)"}
  $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
  if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
+ if(Get-Process StreamDeck -ErrorAction SilentlyContinue){
+   Stop-Process -Name StreamDeck
+   Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
+ }
+ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot
  $status.officialInstall='passed';Save-Status
  Write-Output 'Installing the pinned signed USB/IP prerequisite on the disposable VM'
  $usbSetup=Join-Path $env:RUNNER_TEMP 'hga-usbip.exe'
@@ -140,10 +178,20 @@ try {
  Snapshot 'after'
  & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key'
  Test-FolderInput @{id='sixteen-key-three-dial';name='Sixteen Key Three Dial';last=15}
+ $status.touchVariant='folder-open-and-return-verified';Save-Status
+ $currentAdapter='square-sixteen-key'
+ $squarePath=Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'
+ $review=(Command 'inspect-package' @{path=$squarePath}).result
+ Command 'install-package' @{path=$squarePath;packageHash=$review.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/install-square-hga-response.json"
+ Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Square variant editor has no visible window'
+ & "$PSScriptRoot/select-editor-device.ps1" -Name 'Square Sixteen Key' -Evidence $Evidence
+ Snapshot 'square-editor'
+ & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+ Test-SquareInput @{id=$currentAdapter}
  $status.dynamicModel='prepared-and-selected-in-editor'
  $status.editor='geometry-and-dial-counts-passed'
  $status.assignment='persisted-in-official-profiles'
- $status.virtualInput='folder-open-and-return-verified'
+ $status.virtualInput='square-outline-to-cyan-verified'
  Save-Status
 
 } catch {
@@ -153,7 +201,7 @@ try {
  if($control -and $status.runtimePreparation -eq 'passed'){
   try {
    Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
-   [void](Save-Composite 'failure' @{id='sixteen-key-three-dial'})
+   [void](Save-Composite 'failure' @{id=$currentAdapter})
   } catch { Write-Warning 'Failure composite was unavailable' }
  }
  throw

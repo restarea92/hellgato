@@ -1,0 +1,45 @@
+{
+  "Actions": [
+    {
+      "Icon": "action",
+      "Name": "Toggle Square",
+      "States": [
+        {
+          "Image": "outline",
+          "ShowTitle": false
+        },
+        {
+          "Image": "filled",
+          "ShowTitle": false
+        }
+      ],
+      "DisableAutomaticStates": false,
+      "Controllers": [
+        "Keypad"
+      ],
+      "UUID": "com.hellgato.qa.square.toggle"
+    }
+  ],
+  "Category": "Hellgato QA",
+  "CategoryIcon": "action",
+  "Author": "Hellgato",
+  "CodePath": "register.mjs",
+  "Description": "Test action for validating the image returned by Stream Deck.",
+  "Icon": "plugin",
+  "Name": "Hellgato QA Square",
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.6"
+  },
+  "UUID": "com.hellgato.qa.square",
+  "Version": "1.0.0.0"
+}

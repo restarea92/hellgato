@@ -153,7 +153,7 @@ jobs:
       working-directory: .
       run: |
         if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
-        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','failure')) {
+        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','square-editor','square-assigned','square-sixteen-key-before-input','square-sixteen-key-after-input','failure')) {
           foreach ($suffix in @('streamdeck.png','composite.jpg')) {
           $file = "$label-$suffix"
           $path = Join-Path evidence $file
