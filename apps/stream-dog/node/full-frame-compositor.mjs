@@ -40,7 +40,7 @@ function paintSurface(canvas, canvasWidth, pixels, width, height, [x, y, targetW
 function assertDecoded(decoded, width, height) {
   if (decoded.width !== width || decoded.height !== height || decoded.channels !== 3 ||
       !Buffer.isBuffer(decoded.data) || decoded.data.length !== width * height * 3) {
-    throw new TypeError('Decoded image does not match its declared region');
+    throw new TypeError(`Decoded image ${decoded.width}x${decoded.height} (${decoded.channels} channels) does not match its declared region ${width}x${height}`);
   }
 }
 

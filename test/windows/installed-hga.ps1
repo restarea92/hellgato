@@ -88,6 +88,7 @@ try {
  Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Restarted editor has no visible window'
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Nine Key' -Evidence $Evidence
  Snapshot 'after'
+ & "$PSScriptRoot/assign-folder.ps1" -Rows 3 -Columns 3 -Evidence $Evidence -Label 'nine-key'
  $custom=Get-Content $path -Raw|ConvertFrom-Json
  $custom.id='acceptance-six-key';$custom.name='Custom Six Key'
  $custom.PSObject.Properties.Remove('productId')
@@ -100,6 +101,7 @@ try {
  Command 'install-package' @{path=$customPath;packageHash=$customReview.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/custom-install-response.json"
  & "$PSScriptRoot/select-editor-device.ps1" -Name 'Custom Six Key' -Evidence $Evidence
  Snapshot 'custom-six-key'
+ & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 3 -Evidence $Evidence -Label 'six-key'
  $status.dynamicModel='prepared-and-selected-in-editor'
  Save-Status
  $status.editor='evidence-captured-awaiting-visual-review'
