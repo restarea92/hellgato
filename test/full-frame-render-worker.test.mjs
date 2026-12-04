@@ -239,3 +239,39 @@ test('full-screen saver JPEG covers preview and wire output while hidden surface
     assert.equal(stats.overlayRestores, 1);
   } finally { await client.close(); }
 });
+
+test('the USB render worker decodes real clear/icon JPEGs into a custom 96px key', { timeout: 10000 }, async () => {
+  const worker = new Worker(new URL('../apps/stream-dog/node/full-frame-render-worker.mjs', import.meta.url), {
+    workerData: { streamDeckKeyImages: true, includePreview: false, layout: {
+      width: 96, height: 96, keys: [{ id: 'key:0', sourceWidth: 96, sourceHeight: 96, rect: [0, 0, 96, 96] }],
+    } },
+  });
+  let next = 0;
+  const request = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++next;
+    const onError = error => { worker.off('message', onMessage); reject(error); };
+    const onMessage = message => {
+      if (message.id !== id) return;
+      worker.off('message', onMessage); worker.off('error', onError);
+      message.error ? reject(new Error(message.error.message)) : resolve(message.result);
+    };
+    worker.on('message', onMessage); worker.once('error', onError);
+    worker.postMessage({ id, method, params });
+  });
+  try {
+    for (const size of [1, 120]) {
+      const data = await sharp({ create: { width: size, height: size, channels: 3, background: '#e02010' } }).jpeg().toBuffer();
+      await request('key', { surface: 'key:0', data });
+      const frame = await request('render');
+      assert.equal(frame.wireWidth, 96); assert.equal(frame.wireHeight, 96);
+      const { data: pixels, info } = await sharp(Buffer.from(frame.wireJpeg)).raw().toBuffer({ resolveWithObject: true });
+      assert.equal(info.width, 96); assert.equal(info.height, 96);
+      for (const offset of [0, pixels.length - 3]) {
+        assert.ok(Math.abs(pixels[offset] - 224) <= 5);
+        assert.ok(Math.abs(pixels[offset + 1] - 32) <= 5);
+        assert.ok(Math.abs(pixels[offset + 2] - 16) <= 5);
+      }
+    }
+    await assert.rejects(request('key', { surface: 'key:0', data: Buffer.from('invalid JPEG') }), /unsupported image|corrupt|invalid/i);
+  } finally { await worker.terminate(); }
+});

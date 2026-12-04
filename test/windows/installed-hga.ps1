@@ -42,12 +42,12 @@ function Test-FolderInput($item){
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=0;state='up'}}|Out-Null
   Start-Sleep -Seconds 2
   Snapshot "$($item.id)-folder-returned"
- 
+
  $id='ESDKeyIconView_0_0'
  $samples=@()
  foreach($phase in @('before-input','folder-opened','folder-returned')){
   $base="$Evidence/$($item.id)-$phase"
-  $key=Get-Content "$base-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like "*.$id" -and -not $_.offscreen}|Select-Object -First 1
+  $key=(Get-Content "$base-uia.json" -Raw|ConvertFrom-Json)|Where-Object {$_.id -like "*.$id" -and -not $_.offscreen}|Select-Object -First 1
   if(-not $key){throw "Missing first key for $phase"}
   $r=@($key.bounds.Split(',')|ForEach-Object {[int]$_})
   $bitmap=[Drawing.Bitmap]::FromFile("$base.png")
