@@ -4,7 +4,7 @@
 
 ## 미라박스 기기 프로필 공유하기
 
-공용 워커를 사용하는 모델은 아래 JSON을 빈 디렉터리의 `adapter.json`으로 저장한다. 이 형식은 프로필 지원 빌드에서 사용할 수 있다. `mirabox-n4`는 기존 N4 호환 모드이고, `mirabox-n4-cn`은 USB ID `6602:1001`에 기존 N4 매핑을 적용하는 실험용 모드다. CN 모델의 실제 키 순서, 펌웨어 통신, 이미지 방향은 실물 확인이 필요하다.
+공용 워커를 사용하는 모델은 아래 JSON을 UTF-8 텍스트 파일 `MyProfile.hga`로 저장해 바로 공유할 수 있다. 컴파일이나 압축은 필요 없다. 이 형식은 프로필 지원 빌드에서 사용할 수 있다. `mirabox-n4`는 기존 N4 호환 모드이고, `mirabox-n4-cn`은 USB ID `6602:1001`에 기존 N4 매핑을 적용하는 실험용 모드다. CN 모델의 실제 키 순서, 펌웨어 통신, 이미지 방향은 실물 확인이 필요하다.
 
 ```json
 {
@@ -16,7 +16,7 @@
 }
 ```
 
-`work/my-profile/adapter.json`을 작성한 뒤 저장소 루트에서 패키징한다.
+ZIP 기반 HGA가 필요하면 같은 JSON을 `work/my-profile/adapter.json`으로 저장한 뒤 저장소 루트에서 패키징한다.
 
 ```powershell
 node scripts/stream-dog/pack-adapter.mjs work/my-profile work/MyProfile.hga

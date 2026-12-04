@@ -17,10 +17,21 @@ function crc32(bytes) {
   for (const byte of bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); }
   return (crc ^ 0xffffffff) >>> 0;
 }
+function readProfile(files, manifest, bytes) {
+  const profile = inspectProfile(manifest);
+  return { files, manifest, profile, packageHash: sha256(bytes), dlls: [], nativeCode: false };
+}
+
 export function readAdapterPackage(path) {
   const file=statSync(path); requireValue(file.isFile() && file.size>=22 && file.size<=MAX_PACKAGE,'Adapter package size exceeds its limit');
   const bytes = readFileSync(path);
   requireValue(bytes.length >= 22 && bytes.length <= MAX_PACKAGE, 'Adapter package size exceeds its limit');
+  if (bytes.length <= 131072 && bytes[0] !== 0x50) {
+    const source = bytes.toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    if (source.startsWith('{')) {
+      return readProfile(new Map([['adapter.json', bytes]]), JSON.parse(source), bytes);
+    }
+  }
   let end = -1;
   for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65557); offset--) {
     if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) { end = offset; break; }
@@ -53,8 +64,7 @@ export function readAdapterPackage(path) {
   const manifest = JSON.parse(manifestBytes.toString('utf8'));
   if (manifest?.kind === 'hellgato-device-profile') {
     requireValue(count === 1 && files.size === 1, 'Device profiles may contain only adapter.json');
-    const profile = inspectProfile(manifest);
-    return { files, manifest, profile, packageHash: sha256(bytes), dlls: [], nativeCode: false };
+    return readProfile(files, manifest, bytes);
   }
   requireValue(manifest.schemaVersion === 1 && manifest.kind === 'hellgato-frame-adapter' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.id) && /^\d+\.\d+\.\d+$/.test(manifest.version), 'Invalid adapter package identity');
   requireValue(manifest.files && Object.keys(manifest.files).length === files.size - 1, 'All packaged artifacts must belong to the manifest inventory');

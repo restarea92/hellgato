@@ -49,10 +49,15 @@ test('data-only profiles bind to the bundled driver and survive registry reload'
   assert.equal(review.safety, 'data-only');
   assert.equal(review.nativeCode, false);
   assert.deepEqual(review.dlls, []);
+  const plain = join(profile.root, 'plain.hga');
+  writeFileSync(plain, JSON.stringify(metadata));
+  const plainReview = inspectAdapterPackage(plain);
+  assert.equal(plainReview.driver, review.driver);
+  assert.notEqual(plainReview.packageHash, review.packageHash);
   const config = { stateDir: profile.root, settingsPath: join(profile.root, 'settings.json'), builtInAdapters: [bundled.path] };
   const manager = new FrameRuntimeManager(config);
   t.after(() => manager.close());
-  assert.deepEqual(await manager.command('install-package', { path, packageHash: review.packageHash }), { adapterId: 'mirabox-n4-cn' });
+  assert.deepEqual(await manager.command('install-package', { path: plain, packageHash: plainReview.packageHash }), { adapterId: 'mirabox-n4-cn' });
   const restored = new FrameRuntimeManager(config);
   t.after(() => restored.close());
   assert.ok(restored.getState().adapters.some(item => item.id === 'mirabox-n4-cn' && item.available && item.source === 'user'));
