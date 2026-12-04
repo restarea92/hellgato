@@ -1,6 +1,11 @@
 name: Windows Rust build
 on:
   workflow_dispatch:
+    inputs:
+      stage_beta_assets:
+        description: Attach the verified N4 CN beta artifacts to its draft
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       source-sha:
@@ -21,6 +26,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: ${{ !inputs.stage_beta_assets }}
     runs-on: windows-2022
     timeout-minutes: 45
     outputs:
@@ -165,3 +171,40 @@ jobs:
             dist/build-manifest.json
           if-no-files-found: error
           retention-days: 14
+  stage-beta-assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_beta_assets && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-installer-47393812391-1
+          github-token: ${{ github.token }}
+          run-id: 47393812391
+          path: dist
+          digest-mismatch: error
+      - name: Verify and attach the beta assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_SOURCE: f56f7dfad6f9c1938dcf9f7bf79612eb05ef782f
+        run: |
+          set -euo pipefail
+          gh run view 47393812391 --json headSha,conclusion |
+            jq -e --arg source "$BETA_SOURCE" '.headSha == $source and .conclusion == "success"'
+          gh release view v0.6.0-beta.1 --json isDraft,isPrerelease,targetCommitish |
+            jq -e --arg source "$BETA_SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $source'
+          mkdir verified-source
+          git archive "$BETA_SOURCE" | tar -x -C verified-source
+          python scripts/verify-n4-cn-beta.py verified-source dist 47393812391 1
+          gh release upload v0.6.0-beta.1 \
+            dist/Hellgato-0.6.0-beta.1-Setup.exe \
+            dist/Hellgato-0.6.0-beta.1-Setup.exe.sha256 \
+            dist/build-manifest.json \
+            verified-source/docs/adapters/examples/mirabox-n4-cn-independent.hga
