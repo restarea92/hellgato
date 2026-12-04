@@ -69,6 +69,9 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
       return files.get(name);
     });
   };
+  const replacesAdapters = value.replacesAdapters ?? [];
+  requireValue(Array.isArray(replacesAdapters) && replacesAdapters.length <= 64 &&
+    replacesAdapters.every(id => typeof id === 'string' && ID.test(id) && id !== value.id), 'Invalid adapter replacement list');
   const target = value.hostTarget;
   if (value.hostTargetRef !== undefined) {
     requireValue(value.hostTargetRef === 'hellgato/mirabox-ten-key' && target === undefined, 'Invalid host target reference');
@@ -76,7 +79,7 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
     validateTarget(value.id, target);
   }
   return { manifestPath: path, manifestHash, id: value.id, name: value.name, version: value.version,
-    target: structuredClone(target), ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
+    replacesAdapters, target: structuredClone(target), ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
     fakeArgs: value.entry.fakeArgs ? argumentsFor(value.entry.fakeArgs) : undefined, cwd: root,
     license: typeof value.license === 'string' ? value.license : '' };
 }
@@ -112,6 +115,7 @@ export class FrameAdapterRegistry {
       try {
         const adapter = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash });
         return { id: adapter.id, name: adapter.name, version: adapter.version, source: this.#bundledIds.has(adapter.id) ? 'official' : 'user', available: true,
+          ...(this.#bundledIds.has(adapter.id) && adapter.replacesAdapters?.length && { replacesAdapters: adapter.replacesAdapters }),
           manifestPath: adapter.manifestPath };
       } catch (error) { return { id: record.id, name: record.name ?? record.id, source: record.source ?? 'user', available: false, error: error.message, manifestPath: record.manifestPath }; }
     });

@@ -601,6 +601,18 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     }
                     Page::Settings=>{
                         ui.heading("설정");ui.add_space(16.0);
+                        if !session.is_null() {
+                            for official in value["adapters"].as_array().into_iter().flatten().filter(|item|
+                                item["available"] == true && item["source"] == "official" &&
+                                item["replacesAdapters"].as_array().is_some_and(|ids| ids.contains(&device["adapterId"]))) {
+                                card(ui, "공식 어댑터", |ui| {
+                                    ui.label("이 기기의 어댑터를 Hellgato에서 공식 제공합니다.");
+                                    if self.button(ui, &format!("switch-official:{}", string(official, "id")), "공식 어댑터로 전환", available) {
+                                        actions.push(Action::Api("switch-official", device_params(device, json!({"officialAdapterId": official["id"]}))));
+                                    }
+                                });
+                            }
+                        }
                         if let Some(autostart) = &state.autostart {
                             card(ui, "Windows", |ui| {
                                 let mut enabled = autostart.as_ref().copied().unwrap_or(false);

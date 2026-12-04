@@ -612,3 +612,54 @@ test('native virtual input uses the selected session and rejects out-of-range ke
   for(const input of [{type:'key',index:10,state:'down'},{type:'dial',index:4,kind:'pulse'},{type:'touch',gesture:'tap',x:800,y:0}])await assert.rejects(f.manager.command('virtual-input',{...params,input}),/Invalid virtual/);
   assert.equal(f.inputs.length,4);
 });
+
+test('only a bundled replacement may take over a matching individual device', async t => {
+  const original = await adapterFixture(t, 'community-device');
+  const official = await adapterFixture(t, 'maintained-device');
+  official.manifest.replacesAdapters = [original.manifest.id];
+  await official.save();
+  const registry = new FrameAdapterRegistry();
+  registry.register(original.path);
+  registry.register(official.path, { source: 'official' });
+  let available = false;
+  const manager = new FrameRuntimeManager({ fake: true, hostTransport: 'usb', stateDir: original.root,
+    settingsPath: join(original.root, 'settings.json') }, { adapterRegistry: registry,
+    discover: async adapter => (adapter.id === original.manifest.id || available ? ['first', 'second'] : [])
+      .map(id => ({ id, adapterId: adapter.id, capabilities: {} })),
+    createSession: async ({ deviceId }, { onState }) => {
+      const lifetime = deferred();
+      onState({ deviceConnected: true, physicalDeviceId: deviceId });
+      return { stop: lifetime.resolve, completion: lifetime.promise };
+    },
+  });
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: original.manifest.id });
+  const selected = { adapterId: original.manifest.id, deviceId: 'first' };
+  await manager.command('connect-device', selected);
+  await manager.command('connect-device', { ...selected, deviceId: 'second' });
+  const serial = manager.getState().settings.identity.childSerial;
+  const change = { ...selected, officialAdapterId: official.manifest.id };
+  await assert.rejects(manager.command('switch-official', change), /unique device/);
+  assert.equal(manager.getState().settings.selectedAdapterId, original.manifest.id);
+  available = true;
+  await manager.command('switch-official', change);
+  const state = manager.getState();
+  assert.equal(state.settings.selectedAdapterId, official.manifest.id);
+  assert.equal(state.settings.identity.childSerial, serial);
+  assert.equal(state.sessions[0].settings.selectedAdapterId, original.manifest.id);
+  assert.equal(state.runtime.state, 'running');
+});
+
+test('a future bundle with the same ID preserves the existing personal adapter', async t => {
+  const user = await adapterFixture(t, 'shared-id');
+  const bundled = await adapterFixture(t, 'shared-id');
+  const config = { fake: true, stateDir: user.root, settingsPath: join(user.root, 'settings.json') };
+  const first = new FrameRuntimeManager(config);
+  await first.command('register', { path: user.path });
+  await first.close();
+  const upgraded = new FrameRuntimeManager({ ...config, builtInAdapters: [bundled.path] });
+  t.after(() => upgraded.close());
+  const [adapter] = upgraded.getState().adapters;
+  assert.equal(adapter.manifestPath, user.path);
+  assert.equal(adapter.source, 'user');
+});

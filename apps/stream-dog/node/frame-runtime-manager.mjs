@@ -137,6 +137,8 @@ export class FrameRuntimeManager {
       const inspected = new FrameAdapterRegistry();
       const entry = inspected.register(path, { source: 'official' });
       if (entry.id === 'hellgato-simulator' && !config.fake) continue;
+      const installed = this.#registry.records().find(record => record.id === entry.id);
+      if (installed && installed.source !== 'official' && installed.manifestPath !== entry.manifestPath) continue;
       this.#registry.register(path, { source: 'official' });
     }
     this.#adapters = this.#registry.list();
@@ -510,6 +512,50 @@ export class FrameRuntimeManager {
         if (!await this.#supervisor.configure({ knobBrightness: params.value })) throw new Error('Device is not connected');
         if (params.persist !== false) { this.#settings.knobBrightness = params.value; this.#save(); }
         return { ok: true, state: this.nativeState() };
+      }
+      case 'switch-official': {
+        const official = this.#adapters.find(item => item.id === params.officialAdapterId && item.available &&
+          item.source === 'official' && item.replacesAdapters?.includes(params.adapterId));
+        const owner = this.#deviceOwner(params);
+        if (!official || !owner || this.#adapters.find(item => item.id === params.adapterId)?.source !== 'user')
+          throw new Error('No matching official adapter for this pairing');
+        const next = this.#registry.resolve(official.id);
+        const current = this.#registry.resolve(params.adapterId);
+        if (next.target.config.productId !== current.target.config.productId ||
+            next.target.lineup?.vendorId !== current.target.lineup?.vendorId ||
+            next.target.id !== current.target.id)
+          throw new Error('Official adapter uses a different host model');
+        const wasConnected = owner.#supervisor.status().desired;
+        await owner.#supervisor.disconnect();
+        const previousDevices = owner.#devices;
+        try {
+          const found = (await this.#discoverFresh(next)).filter(device =>
+            device.id === params.deviceId && device.adapterId === official.id);
+          if (found.length !== 1 || this.#deviceOwner({ adapterId: official.id, deviceId: params.deviceId }))
+            throw new Error('Could not match a unique device with the official driver');
+          owner.#devices = [...previousDevices.filter(device => device.id !== params.deviceId ||
+            ![official.id, params.adapterId].includes(device.adapterId)), found[0]];
+          owner.#settings.selectedAdapterId = official.id;
+          owner.#sessionState = null;
+          await owner.#supervisor.connectAndWait();
+          if (!owner.#sessionState?.deviceConnected || owner.#sessionState.physicalDeviceId !== params.deviceId)
+            throw new Error('Official adapter could not open the selected device');
+          if (!wasConnected) await owner.#supervisor.disconnect();
+          owner.#save();
+          if (owner !== this) {
+            this.#devices = [...this.#devices.filter(device => device.id !== params.deviceId ||
+              ![official.id, params.adapterId].includes(device.adapterId)), found[0]];
+            this.#save();
+          }
+        } catch (error) {
+          await owner.#supervisor.disconnect();
+          owner.#devices = previousDevices;
+          owner.#settings.selectedAdapterId = current.id;
+          owner.#save();
+          if (wasConnected) owner.#supervisor.connect();
+          throw error;
+        }
+        return this.getState();
       }
       case 'device-settings': {
         const owner=[this,...this.#children.values()].find(manager=>{const settings=manager.getState().settings;return settings.selectedDeviceId===params.deviceId && settings.selectedAdapterId===params.adapterId;});
