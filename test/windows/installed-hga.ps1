@@ -160,7 +160,20 @@ function Prepare-FiveModels {
  }
  $ids=@('mirabox','n4-cn-example','sixteen-key-three-dial','square-sixteen-key','mini-six-key')
  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
- foreach($id in $ids){Command 'virtual-device' @{adapterId=$id}|Out-Null}
+ foreach($id in $ids){
+  Command 'virtual-device' @{adapterId=$id}|Out-Null
+  Wait-Until {
+   $runtime=Read-Runtime
+   @(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -and $_.settings.selectedAdapterId -eq $id}).Count -gt 0
+  } "Pre-registered model $id did not connect"
+  Write-Host "Connected pre-registered model: $id"
+  if($id -eq 'n4-cn-example'){
+   foreach($name in @('Stream Dog N4 Pro','Mirabox N4 CN','Stream Dog N4 Pro')){
+    & "$PSScriptRoot/select-editor-device.ps1" -Name $name -Evidence $Evidence
+    Write-Host "Two-model selection verified: $name"
+   }
+  }
+ }
  Wait-Until {
   $runtime=Read-Runtime
   $connected=@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected}|ForEach-Object {$_.settings.selectedAdapterId}|Sort-Object -Unique)
@@ -171,6 +184,12 @@ function Prepare-FiveModels {
  $status.preparedHostPid=$hostProcess[0].Id
  $status.modelPreparation='five-registered-before-first-connection'
  $status.reconnection='separate-test-not-run'
+ Save-Status
+ foreach($name in @('Stream Dog N4 Pro','Mirabox N4 CN','Sixteen Key Three Dial','Square Sixteen Key','Mini Six Key','Stream Dog N4 Pro')){
+  & "$PSScriptRoot/select-editor-device.ps1" -Name $name -Evidence $Evidence
+  Write-Host "Five-model selection verified: $name"
+ }
+ $status.deviceSelection='all-five-and-return-verified'
  Save-Status
 }
 function Prepare-TestModel($item){
@@ -279,6 +298,9 @@ $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
 Save-Status
 try {
+ if($Phase -in @('square','all-models') -and $options.variant -eq 'three-model-grid' -and $status.deviceSelection -ne 'all-five-and-return-verified'){
+  throw 'Device selection preflight did not complete; capture phases require it'
+ }
  if($Phase -in @('touch','square','all-models')){
   $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
   $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
