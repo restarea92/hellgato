@@ -202,10 +202,46 @@ jobs:
       with:
         path: installer-reuse
         key: hga-acceptance-win2022-installer-v1-${{ steps.metadata.outputs.installer-inputs }}
-    - name: Install official apps and exercise real HGA host preparation
+    - name: Stream Deck installation
+      timeout-minutes: 6
       shell: powershell
       working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase official
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: USB/IP driver installation
+      timeout-minutes: 4
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase usbip
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Hellgato installation
+      timeout-minutes: 4
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase hellgato
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Launch apps and dismiss Stream Deck update prompt
+      timeout-minutes: 3
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase launch
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify 8×2 touch device and folder input
+      timeout-minutes: 6
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase touch
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify 4×4 keypad and square color
+      timeout-minutes: 6
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: Report acceptance status
