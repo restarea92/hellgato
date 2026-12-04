@@ -6,7 +6,22 @@
   "name": "Sixteen Key Three Dial",
   "version": "1.0.0",
   "geometry": {
-    "rows": 2, "columns": 8, "keyWidth": 120, "keyHeight": 120,
-    "encoderCount": 3, "touchWidth": 800, "touchHeight": 100
+    "rows": 2,
+    "columns": 8,
+    "keyWidth": 120,
+    "keyHeight": 120,
+    "encoderCount": 3,
+    "touchWidth": 960,
+    "touchHeight": 100
+  },
+  "layout": {
+    "width": 960,
+    "height": 340,
+    "strip": [
+      0,
+      240,
+      960,
+      100
+    ]
   }
 }
