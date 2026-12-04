@@ -49,8 +49,13 @@ jobs:
           if($source -ne $env:EXPECTED_SHA){throw 'Build source changed'}
           "source-sha=$source" >> $env:GITHUB_OUTPUT
           $version=(Get-Content packages/windows-release/package.json -Raw|ConvertFrom-Json).version
-          if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$'){throw 'Invalid stable Windows version'}
+          if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-beta\.(0|[1-9]\d*))?$'){throw 'Invalid Windows version'}
+          $channel=if($version -match '-beta\.'){ 'beta' } else { 'stable' }
+          if($channel -eq 'beta' -and ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REF -notlike 'refs/heads/beta/*')){throw 'Run beta builds manually from a beta branch'}
+          $release=Get-Content app/release.json -Raw|ConvertFrom-Json
+          if($release.version -ne $version -or $release.channel -ne $channel){throw 'Release metadata mismatch'}
           "version=$version" >> $env:GITHUB_OUTPUT
+          "channel=$channel" >> $env:GITHUB_OUTPUT
           "artifact-name=windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - name: Prepare build tools and reviewed inputs
         run: |
@@ -122,6 +127,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
           RELEASE_SOURCE_SHA: ${{ steps.metadata.outputs.source-sha }}
+          RELEASE_CHANNEL: ${{ steps.metadata.outputs.channel }}
         run: |
           $version = $env:RELEASE_VERSION
           $installer = "Hellgato-$version-Setup.exe"
@@ -138,7 +144,7 @@ jobs:
             repository = $env:GITHUB_REPOSITORY
             component = 'windows'
             version = $version
-            channel = 'stable'
+            channel = $env:RELEASE_CHANNEL
             tag = "v$version"
             releaseSha = $env:RELEASE_SOURCE_SHA
             planSha256 = $null

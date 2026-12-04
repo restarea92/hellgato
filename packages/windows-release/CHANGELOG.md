@@ -1,5 +1,17 @@
 # @hellgato/windows-release
 
+## 0.6.0-beta.1
+
+- Register independent Stream Deck layouts for knob and button-only adapters. Display button-only key images upright. N4 Pro is the officially supported device.
+
+## 0.6.0-beta.0
+
+### Minor Changes
+
+- 37e1b3b: Add data-only Mirabox device profiles, show the worker entry before installing an external adapter, and let compatible adapters use the bundled ten-key host layout.
+
+  Import data-only virtual USB grids with keys and encoders, configure compatible Mirabox input and display region maps, and switch an individual pairing to a bundled replacement adapter.
+
 ## 0.5.5
 
 ### Patch Changes
