@@ -1,6 +1,6 @@
 # 첫 Hellgato 어댑터 만들기
 
-프로필을 지원하는 USB/IP용 Windows x64 빌드를 사용한다. 직접 개발한 워커를 패키징할 때는 Node.js 24가 필요하다.
+아래 커스텀 배열을 사용하려면 Windows x64용 [0.6.0-beta.1](https://github.com/restarea92/hellgato/releases/tag/v0.6.0-beta.1)을 설치한다. 공식 지원 기기는 N4 Pro 한 종이다. 직접 개발한 워커를 패키징할 때는 Node.js 24가 필요하다.
 
 ## 미라박스 N4 호환 기기 추가하기
 
@@ -25,9 +25,9 @@ Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 
 
 `driver`가 `virtual-usb`인 프로필은 `geometry`에 키 행·열, 키 이미지 크기, 노브 수, 선택적 터치 크기를 선언한다. 합성 화면의 좌표를 지정하려면 `layout.width`와 `layout.height`에 화면 크기, `layout.keys`와 `layout.strip`에 `[x,y,width,height]`, `layout.dials`에 `[x,y]` 중심을 넣는다. 키와 노브의 배열 순서가 입력 번호다. 키 좌표를 생략하면 왼쪽 위부터 행 순서로 배치한다.
 
-공개 베타 0.6.0-beta.0의 Stream Deck 모델 등록은 논리 키 이미지 120×120, 노브 4개, 터치 800×100 조합을 지원한다. [공식 10키 모델을 공유하는 가상 HGA](examples/ten-key.hga)는 이 구성을 사용한다. [3×3 가상 HGA](examples/nine-key.hga)는 레이아웃 선언 형식의 예제다.
+[공식 10키 모델을 공유하는 가상 HGA](examples/ten-key.hga)는 논리 키 이미지 120×120, 노브 4개, 터치바 800×100을 사용한다. [3×3 가상 HGA](examples/nine-key.hga)는 레이아웃 선언 형식의 예제다.
 
-[16키·3노브 검증용 HGA](examples/sixteen-key-three-dial.hga)는 8열·2행(키 120×120), 노브 3개, 960×340 전체 화면, 그리고 두 키 행 아래를 가로지르는 960×100 터치바를 선언한다. 헬가토에서 **어댑터 추가 → 추가하고 연결**을 선택하면 공식 앱용 가상 모델을 준비한다. 실행 중인 공식 앱은 바뀐 모델을 반영하기 위해 다시 시작한다. 이 예제는 공개 베타가 아닌 별도 Windows 실설치 검증 대상이다. 물리 장치 없이 새 모델이 표시되고 마지막 키에 배정한 동작이 실행되는지를 검사한다.
+[16키·3노브 검증용 HGA](examples/sixteen-key-three-dial.hga)는 8열·2행(키 120×120), 노브 3개, 960×340 전체 화면, 그리고 두 키 행 아래를 가로지르는 960×100 터치바를 선언한다. 헬가토에서 **어댑터 추가 → 추가하고 연결**을 선택하면 공식 앱용 가상 모델을 준비한다. 실행 중인 공식 앱은 바뀐 모델을 반영하기 위해 다시 시작한다. 버튼 전용 모델은 노브 수와 터치바 너비·높이를 모두 0으로 지정한다. 예제 파일은 아래 검증 표에서 열 수 있다.
 
 ![N4 Pro, N4 CN, Mini, XL의 Hellgato 합성 화면](images/four-composited-layouts.png)
 
@@ -108,17 +108,16 @@ node --input-type=module -e "import {inspectAdapterPackage} from './apps/stream-
 
 [워커 프로토콜과 패키지 규격](frame-adapter-guide.md) · [하드웨어 검증 절차](../compatibility/hardware-testing.md)
 
-### 다섯 모델 동시 검증 예제
+## 다섯 모델을 함께 연결한 결과
 
-공식 N4 Pro 어댑터와 다음 네 사용자 어댑터를 같은 설치 환경에 추가한다.
+Stream Deck 7.6.1.23033을 설치한 클라우드 Windows에서 기본 어댑터 1개와 사용자 정의 어댑터 4개를 등록했다. 다섯 가상 기기를 동시에 연결한 채 편집기에서 한 대씩 선택하고, 각 키에 번호를 지정해 왼쪽 위에서부터 행 순서로 눌렀다.
 
-| 모델 | 예제 | 키 배열 | 노브 |
+| 편집기에 표시된 모델 | 어댑터 | 키 배열(열×행) | 노브 |
 | --- | --- | --- | --- |
-| 일반 N4 (N4 CN) | `examples/mirabox-n4-cn-independent.hga` | 5×2 | 4 |
-| 8×2 커스텀 | `examples/sixteen-key-three-dial.hga` | 8×2 | 3 |
-| 버튼 전용 4×4 | `examples/square-sixteen-key.hga` | 4×4 | 0 |
-| 버튼 전용 3×2 | `examples/mini-six-key.hga` | 3×2 | 0 |
+| Stream Dog N4 Pro | 기본 제공 | 5×2 | 4 |
+| Mirabox N4 CN | [N4 CN 독립 프로필](examples/mirabox-n4-cn-independent.hga) | 5×2 | 4 |
+| Sixteen Key Three Dial | [8×2 프로필](examples/sixteen-key-three-dial.hga) | 8×2 | 3 |
+| Square Sixteen Key | [4×4 프로필](examples/square-sixteen-key.hga) | 4×4 | 0 |
+| Mini Six Key | [3×2 프로필](examples/mini-six-key.hga) | 3×2 | 0 |
 
-Windows 설치 검사는 각 모델의 모든 키에 액션을 저장한 다음, 다섯 모델이 서로 다른 모델 ID로 함께 연결된 상태에서 각 모델의 모든 번호 키를 한 번씩 눌러 모든 네모의 배경이 채워졌는지 확인한다. 초기 상태와 전체 입력 후 상태마다 Stream Deck 앱 창과 실제 합성 화면을 함께 저장한다. 이 검사는 가상 장치 입력을 사용하며 실제 USB 하드웨어 검증을 대신하지 않는다.
-
-각 키에는 행 우선 1번부터 번호가 표시된다. 다섯 모델의 58개 키를 모두 한 번씩 누른 뒤, 각 키의 네모 안쪽 색을 검사한다. CI의 `five-model-numbered-keys-<실행 ID>` 아티팩트에는 모델별 초기·전체 입력 후 앱 화면/합성 화면 4장과 입력 인덱스 기록을 저장한다.
+각 기기의 모든 키를 누른 뒤 58개 키 모두 배경이 채워졌음을 확인했다. 기기별로 누르기 전과 모두 누른 후의 Stream Deck 편집기와 합성 화면을 나란히 볼 수 있다. 실물 N4 CN의 키·노브·터치 입력과 USB 재연결은 별도 확인 항목이다. [다섯 모델의 캡처 20장](five-model-validation.ko.md) · [입력 기록과 검사 실행](https://github.com/restarea92/hellgato/actions/runs/47388410883)
