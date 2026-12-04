@@ -851,7 +851,7 @@ void prepare_model() {
     require(HeapValidate(GetProcessHeap(), 0, candidate.coordinates) != FALSE, ModelMismatch);
     runtime.replacement = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, 80));
     require(runtime.replacement != nullptr, AllocationFailed);
-    std::vector<int32_t> points(count * 2);
+    int32_t points[20]{};
     for (size_t i = 0; i < 10; ++i) {
         points[i * 2] = 13 + static_cast<int32_t>(i % 5) * 164;
         points[i * 2 + 1] = 12 + static_cast<int32_t>(i / 5) * 160;
