@@ -116,7 +116,11 @@ if(Test-Path "$Evidence/result.json"){
  if($prior.source -ne $expected){throw 'Prior evidence is from a different source commit'}
  foreach($entry in $prior.PSObject.Properties){$status[$entry.Name]=$entry.Value}
 }
+$modePath=Join-Path $PSScriptRoot 'acceptance-variant.json'
+$variant=if(Test-Path $modePath){(Get-Content $modePath -Raw|ConvertFrom-Json).variant}else{'combined'}
+if($variant -notin @('combined','square-folder','square-plugin')){throw 'Unknown Windows acceptance variant'}
 $status.phase=$Phase
+$status.variant=$variant
 Save-Status
 try {
  if($Phase -in @('touch','square')){
@@ -140,7 +144,7 @@ try {
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
   }
-  & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot
+  if($variant -ne 'square-folder'){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
   $status.officialInstall='passed';Save-Status
   }
   'usbip' {
@@ -186,6 +190,7 @@ try {
    $status.launch='passed';Save-Status
   }
   'touch' {
+   if($variant -ne 'combined'){ $status.touchVariant='skipped-isolated-square'; Save-Status; break }
   $before=Get-Process StreamDeck
   if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}
   $path=Join-Path $SourceRoot 'docs/adapters/examples/sixteen-key-three-dial.hga'
@@ -214,12 +219,27 @@ try {
   Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Square variant editor has no visible window'
   & "$PSScriptRoot/select-editor-device.ps1" -Name 'Square Sixteen Key' -Evidence $Evidence
   Snapshot 'square-editor'
-  & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
-  Test-SquareInput @{id=$currentAdapter}
-  $status.dynamicModel='prepared-and-selected-in-editor'
-  $status.editor='geometry-and-dial-counts-passed'
-  $status.assignment='persisted-in-official-profiles'
-  $status.virtualInput='square-outline-to-cyan-verified'
+   $status.runtimePreparation='passed';Save-Status
+   if($variant -eq 'square-folder'){
+    & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square'
+    Test-FolderInput @{id=$currentAdapter;name='Square Sixteen Key';last=15}
+    # This run uses the built-in folder, not the color-changing plugin.
+    foreach($suffix in @('streamdeck.png','composite.jpg')){
+      $evidenceFile="$Evidence/$currentAdapter-folder-opened-$suffix"
+      if(Test-Path $evidenceFile){Copy-Item -LiteralPath $evidenceFile -Destination "$Evidence/$currentAdapter-after-input-$suffix"}
+    }
+    $status.dynamicModel='prepared-and-selected-in-editor'
+    $status.editor='geometry-and-dial-counts-passed'
+    $status.assignment='stock-folder-persisted-in-official-profiles'
+    $status.virtualInput='stock-folder-open-and-return-verified'
+   }else{
+   & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+   Test-SquareInput @{id=$currentAdapter}
+   $status.dynamicModel='prepared-and-selected-in-editor'
+   $status.editor='geometry-and-dial-counts-passed'
+   $status.assignment='persisted-in-official-profiles'
+   $status.virtualInput='square-outline-to-cyan-verified'
+   }
   Save-Status
   }
  }
