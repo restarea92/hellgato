@@ -4,7 +4,8 @@ $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 $Evidence=(Resolve-Path $Evidence).Path
-$expected='9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe'
+$expected=$env:EXPECTED_PRODUCT_SHA
+if(-not $expected){throw 'An explicit product SHA is required'}
 if((git -C $SourceRoot rev-parse HEAD) -ne $expected){throw 'Wrong product source SHA'}
 $status=@{source=$expected;officialInstall='not-run';hellgatoInstall='not-run';runtimePreparation='not-run';restart='not-run';editor='not-run';assignment='not-run';physical='not-tested'}
 function Save-Status {$status|ConvertTo-Json -Depth 6|Set-Content "$Evidence/result.json"; Write-Output ($status|ConvertTo-Json -Compress)}
@@ -84,14 +85,31 @@ try {
  if(@($after).Count -ne 1 -or ($after.Id -eq $before.Id -and $after.StartTime -eq $before.StartTime)){throw 'Stream Deck restart not observed'}
  $status.restart='passed'
  if((Get-FileHash $app).Hash -ne $installedHash){throw 'Installed Hellgato executable changed'}
+ Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Restarted editor has no visible window'
+ & "$PSScriptRoot/select-editor-device.ps1" -Name 'Nine Key' -Evidence $Evidence
  Snapshot 'after'
+ $custom=Get-Content $path -Raw|ConvertFrom-Json
+ $custom.id='acceptance-six-key';$custom.name='Custom Six Key'
+ $custom.PSObject.Properties.Remove('productId')
+ $custom.geometry.rows=2;$custom.geometry.columns=3
+ $custom.geometry.keyWidth=96;$custom.geometry.keyHeight=96;$custom.geometry.encoderCount=2
+ $customPath=Join-Path $env:RUNNER_TEMP 'custom-six-key.hga'
+ $custom|ConvertTo-Json -Depth 10|Set-Content $customPath
+ Copy-Item $customPath "$Evidence/custom-six-key.hga"
+ $customReview=(Command 'inspect-package' @{path=$customPath}).result
+ Command 'install-package' @{path=$customPath;packageHash=$customReview.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/custom-install-response.json"
+ & "$PSScriptRoot/select-editor-device.ps1" -Name 'Custom Six Key' -Evidence $Evidence
+ Snapshot 'custom-six-key'
+ $status.dynamicModel='prepared-and-selected-in-editor'
+ Save-Status
  $status.editor='evidence-captured-awaiting-visual-review'
  $status.assignment='blocked-until-observed-editor-controls-are-available'
  Save-Status
  # Do not infer editor geometry or an assigned action from PnP, state JSON, or host readiness.
  throw 'EDITOR_PENDING: inspect after.png and after-uia.json; implement grounded action assignment and verify its persisted effect before acceptance'
 } catch {
- $status.error=$_.Exception.Message;Save-Status
+ $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
+ if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
  try { & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'failure' } catch { Write-Warning $_.Exception.Message }
  throw
 }

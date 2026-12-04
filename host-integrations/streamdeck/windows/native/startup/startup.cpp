@@ -171,8 +171,15 @@ void read_lineup_config() {
             std::memchr(gLineup.productName, 0, sizeof(gLineup.productName)) &&
             gLineup.vendorId && gLineup.vendorId != 0x0fd9 && gLineup.productId &&
             gLineup.rows && gLineup.columns && gLineup.rows * gLineup.columns <= 255 &&
-            gLineup.encoders == 4 && gLineup.keyWidth == 120 && gLineup.keyHeight == 120 &&
-            gLineup.touchWidth == 800 && gLineup.touchHeight == 100, PlanInvalid);
+            gLineup.encoders <= 4 && gLineup.keyWidth && gLineup.keyWidth <= 1024 &&
+            gLineup.keyHeight && gLineup.keyHeight <= 1024 &&
+            gLineup.touchWidth <= 4096 && gLineup.touchHeight <= 4096 &&
+            (gLineup.touchWidth == 0) == (gLineup.touchHeight == 0), PlanInvalid);
+    const uint32_t physicalWidth = (std::max)(static_cast<uint32_t>(gLineup.columns) * gLineup.keyWidth,
+                                              static_cast<uint32_t>(gLineup.touchWidth));
+    const uint32_t physicalHeight = static_cast<uint32_t>(gLineup.rows) * gLineup.keyHeight + gLineup.touchHeight;
+    require(physicalWidth <= 8192 && physicalHeight <= 8192 &&
+            static_cast<uint64_t>(physicalWidth) * physicalHeight <= 16777216, PlanInvalid);
     for (size_t i = 0; i < 9; ++i)
         require((gLineup.modelId[i] >= 'A' && gLineup.modelId[i] <= 'Z') ||
                 (gLineup.modelId[i] >= '0' && gLineup.modelId[i] <= '9'), PlanInvalid);
@@ -385,9 +392,8 @@ void register_stream_dog_gui_model(const BYTE* plusPair, RegisteredModel& regist
     require(expanded != nullptr, AllocationFailed);
     std::vector<int32_t> points(count * 2);
     for (size_t i = 0; i < count; ++i) {
-        points[i * 2] = 13 + static_cast<int32_t>(i % gLineup.columns) *
-            (gLineup.columns > 1 ? 657 / (gLineup.columns - 1) : 0);
-        points[i * 2 + 1] = 12 + static_cast<int32_t>(i / gLineup.columns) * 160;
+        points[i * 2] = static_cast<int32_t>(i % gLineup.columns) * gLineup.keyWidth;
+        points[i * 2 + 1] = static_cast<int32_t>(i / gLineup.columns) * gLineup.keyHeight;
     }
     std::memcpy(expanded, points.data(), count * 8);
     const uint32_t width = gLineup.columns, height = gLineup.rows;
@@ -397,6 +403,31 @@ void register_stream_dog_gui_model(const BYTE* plusPair, RegisteredModel& regist
     std::memcpy(descriptors + 56, &expanded, sizeof(expanded));
     std::memcpy(descriptors + 64, &end, sizeof(end));
     std::memcpy(descriptors + 72, &end, sizeof(end));
+    const uint32_t keyWidth = gLineup.keyWidth, keyHeight = gLineup.keyHeight;
+    const uint32_t stripHeight = gLineup.encoders ? (gLineup.touchHeight ? gLineup.touchHeight : 100) : gLineup.touchHeight;
+    const uint32_t canvasWidth = (std::max)(width * keyWidth, static_cast<uint32_t>(gLineup.touchWidth));
+    const uint32_t canvasHeight = height * keyHeight + stripHeight;
+    std::memcpy(descriptors + 20, &canvasWidth, 4);
+    std::memcpy(descriptors + 24, &canvasHeight, 4);
+    for (size_t offset : {size_t{28}, size_t{36}}) std::memcpy(descriptors + offset, &keyWidth, 4);
+    for (size_t offset : {size_t{32}, size_t{40}}) std::memcpy(descriptors + offset, &keyHeight, 4);
+    if (gLineup.encoders) {
+        const uint32_t encoders = gLineup.encoders;
+        std::memcpy(descriptors + 80 + 4, &encoders, 4);
+        std::memcpy(descriptors + 80 + 20, &canvasWidth, 4);
+        std::memcpy(descriptors + 80 + 24, &stripHeight, 4);
+        auto* strip = static_cast<int32_t*>(HeapAlloc(GetProcessHeap(), 0, 8));
+        require(strip != nullptr, AllocationFailed);
+        strip[0] = 0; strip[1] = static_cast<int32_t>(height * keyHeight);
+        auto* stripEnd = strip + 2;
+        std::memcpy(descriptors + 80 + 56, &strip, sizeof(strip));
+        std::memcpy(descriptors + 80 + 64, &stripEnd, sizeof(stripEnd));
+        std::memcpy(descriptors + 80 + 72, &stripEnd, sizeof(stripEnd));
+    } else {
+        // A key-only model must not inherit the Plus model's four dial controls.
+        auto* controllerEnd = descriptors + 80;
+        std::memcpy(gStreamDogGuiModel + 0x28, &controllerEnd, sizeof(controllerEnd));
+    }
     insert(nullptr, gStreamDogGuiModel, gStreamDogGuiModel + sizeof(gStreamDogGuiModel));
 }
 void register_stream_dog(void* context, const BYTE* begin, const BYTE* end) {

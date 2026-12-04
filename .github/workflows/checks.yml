@@ -3,6 +3,7 @@ name: HGA installed editor acceptance (temporary)
   workflow_dispatch: {}
 permissions:
   contents: read
+  actions: read
 jobs:
   installed-editor:
     if: github.repository == 'restarea92/hellgato' && !github.event.repository.private
@@ -23,7 +24,7 @@ jobs:
       run: ./harness/test/windows/capture-editor.ps1 -OutputDirectory evidence -Label desktop-preflight
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe
+        ref: ${{ github.sha }}
         persist-credentials: false
         path: source
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
@@ -37,7 +38,7 @@ jobs:
         cache: false
     - id: metadata
       env:
-        EXPECTED_SHA: 9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe
+        EXPECTED_SHA: ${{ github.sha }}
       run: '$source=git rev-parse HEAD
 
         if($source -ne $env:EXPECTED_SHA){throw ''Build source changed''}
@@ -135,6 +136,16 @@ jobs:
         $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
 
         '
+    - name: Restore bounded Rust build cache
+      id: rust-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: 'source/apps/stream-dog/rust/target
+
+          source/adapters/mirabox-rust/target
+
+          source/host-integrations/streamdeck/windows/rust/target'
+        key: hga-editor-win2022-rust1981-${{ hashFiles('source/**/Cargo.lock') }}
     - name: Build Node and Rust application
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
@@ -152,10 +163,36 @@ jobs:
         if($LASTEXITCODE){throw 'Runtime staging failed'}\n./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release\
         \ -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION\nif($LASTEXITCODE){throw 'Installer\
         \ build failed'}\n"
+    - name: Check cache remains within free repository allowance
+      id: cache-size
+      if: steps.rust-cache.outputs.cache-hit != 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: '$paths=@(''apps/stream-dog/rust/target'',''adapters/mirabox-rust/target'',''host-integrations/streamdeck/windows/rust/target'')
+
+        $bytes=($paths|ForEach-Object {Get-ChildItem $_ -Recurse -File}|Measure-Object Length -Sum).Sum
+
+        $usage=gh api repos/restarea92/hellgato/actions/cache/usage|ConvertFrom-Json
+
+        if($LASTEXITCODE -eq 0 -and $bytes -lt 2GB -and $usage.active_caches_size_in_bytes -lt 7GB){''save=true'' >> $env:GITHUB_OUTPUT}
+
+        Write-Output "Rust cache bytes=$bytes; existing repository cache bytes=$($usage.active_caches_size_in_bytes)"'
+    - name: Save bounded Rust build cache
+      if: steps.cache-size.outputs.save == 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: 'source/apps/stream-dog/rust/target
+
+          source/adapters/mirabox-rust/target
+
+          source/host-integrations/streamdeck/windows/rust/target'
+        key: hga-editor-win2022-rust1981-${{ hashFiles('source/**/Cargo.lock') }}
     - name: Install official apps and exercise real HGA host preparation
       shell: powershell
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.sha }}
     - name: Publish bounded diagnostic evidence to job logs without artifact storage
       if: always()
       working-directory: .

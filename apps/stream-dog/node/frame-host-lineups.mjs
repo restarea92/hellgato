@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeLineups } from './frame-lineup-config.mjs';
+import { closeHostScript } from './frame-host-close.mjs';
 
 const execute = promisify(execFile);
 
@@ -30,7 +31,7 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
     if (status.running === true) {
       await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        "$ErrorActionPreference='Stop'; $targets=@(Get-Process StreamDeck -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $env:HELLGATO_HOST_EXECUTABLE}); foreach($target in $targets){if(-not $target.CloseMainWindow()){throw 'Stream Deck did not accept a close request'}; if(-not $target.WaitForExit(30000)){throw 'Stream Deck did not finish closing'}}"],
+        closeHostScript],
       { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
     }
     restart = status.running === true;
