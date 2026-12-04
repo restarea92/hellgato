@@ -20,11 +20,27 @@ $button=$null
 for($i=0;$i -lt 40;$i++){$button=Find-EditorControl -Id $buttonId;if($button){break};Start-Sleep -Milliseconds 500}
 if(-not $button){throw 'Editor device selector unavailable'}
 if($button.Current.Name.StartsWith($Name)){return}
-([System.Windows.Automation.InvokePattern]$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
-Start-Sleep -Seconds 1
-& "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label ('menu-'+$Name.Replace(' ','-'))
-$item=Find-EditorControl -Prefix $Name
-if(-not $item){throw "Editor did not list $Name"}
+$expand=$null
+if($button.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand)){
+ ([System.Windows.Automation.ExpandCollapsePattern]$expand).Expand()
+}else{
+ ([System.Windows.Automation.InvokePattern]$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+}
+$item=$null
+for($i=0;$i -lt 20;$i++){
+ $item=Find-EditorControl -Prefix $Name
+ if($item){break}
+ Start-Sleep -Milliseconds 500
+}
+if(-not $item){
+ $label='menu-'+$Name.Replace(' ','-')
+ & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label $label
+ $pids=@(Get-Process StreamDeck -ErrorAction SilentlyContinue|ForEach-Object Id)
+ $nodes=Get-Content "$Evidence/$label-uia.json" -Raw|ConvertFrom-Json
+ $visible=@($nodes|Where-Object {$_.pid -in $pids -and -not $_.offscreen -and $_.name}|Select-Object name,type,id)
+ Write-Host ('Visible Stream Deck controls: '+($visible|ConvertTo-Json -Compress -Depth 4))
+ throw "Editor did not list $Name"
+}
 $pattern=$null
 if($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){([System.Windows.Automation.InvokePattern]$pattern).Invoke()}
 elseif($item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)){([System.Windows.Automation.SelectionItemPattern]$pattern).Select()}

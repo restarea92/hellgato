@@ -132,7 +132,42 @@ function Test-SquareInput($item){
 function Read-Runtime {
  Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"} -TimeoutSec 15
 }
+function Prepare-FiveModels {
+ $runtime=Read-Runtime
+ if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Five-model preparation requires a fresh disconnected runtime'}
+ $packages=@(
+  (Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga'),
+  (Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga'),
+  (Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'),
+  (Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')
+ )
+ foreach($path in $packages){
+  $review=(Command 'inspect-package' @{path=$path}).result
+  if(-not $review.packageHash){throw 'Could not review the model package'}
+  Command 'install-package' @{path=$path;packageHash=$review.packageHash;connect=$false}|Out-Null
+ }
+ $ids=@('mirabox','n4-cn-example','sixteen-key-three-dial','square-sixteen-key','mini-six-key')
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+ foreach($id in $ids){Command 'virtual-device' @{adapterId=$id}|Out-Null}
+ Wait-Until {
+  $runtime=Read-Runtime
+  $connected=@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected}|ForEach-Object {$_.settings.selectedAdapterId}|Sort-Object -Unique)
+  @($ids|Where-Object {$_ -notin $connected}).Count -eq 0
+ } 'The five pre-registered models did not connect together'
+ $hostProcess=@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0)
+ if($hostProcess.Count -ne 1){throw 'Expected one editor after model preparation'}
+ $status.preparedHostPid=$hostProcess[0].Id
+ $status.modelPreparation='five-registered-before-first-connection'
+ $status.reconnection='separate-test-not-run'
+ Save-Status
+}
 function Prepare-TestModel($item){
+ if($status.modelPreparation -eq 'five-registered-before-first-connection'){
+  $runtime=Read-Runtime
+  if(-not (@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -and $_.settings.selectedAdapterId -eq $item.id}).Count)){throw "Prepared model $($item.id) disconnected before capture"}
+  if(-not (Get-Process -Id $status.preparedHostPid -ErrorAction SilentlyContinue)){throw 'Editor restarted during the capture test'}
+  return
+ }
  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
  if($item.path){
   $review=(Command 'inspect-package' @{path=$item.path}).result
@@ -312,6 +347,7 @@ try {
   }
   'touch' {
    if($variant -eq 'three-model-grid'){
+    Prepare-FiveModels
     $currentAdapter='mirabox'
     Test-AllSquareAssignments @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;dials=4;label='grid-n4-pro'}
     $currentAdapter='n4-cn-example'
@@ -372,6 +408,7 @@ try {
     Test-AllKeyInputs $item
    }
    $status.fiveModels='connected-together-and-all-keys-verified'
+   if(-not (Get-Process -Id $status.preparedHostPid -ErrorAction SilentlyContinue)){throw 'Editor restarted during the five-model input test'}
    Snapshot 'five-models'
    Save-Status
   }
