@@ -59,6 +59,17 @@ try {
  if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
  if(-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)){Start-Process $hostExe}
  Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Stream Deck has no visible main window'
+ # Dismiss the observed update dialog while preserving the reviewed app version.
+ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+ for($attempt=0;$attempt -lt 20;$attempt++){
+  try {
+   $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'ESDStreamDeckApplication.EGQTSWUpdateDialog.pb_skip')
+   $button=[System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+   if($button){([System.Windows.Automation.InvokePattern]$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke();break}
+  } catch { Write-Warning $_.Exception.Message }
+  Start-Sleep -Milliseconds 500
+ }
+ Start-Sleep -Seconds 2
  Snapshot 'before'
  $before=Get-Process StreamDeck
  if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}

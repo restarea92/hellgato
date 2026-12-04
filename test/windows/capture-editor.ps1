@@ -23,9 +23,9 @@ $root=[System.Windows.Automation.AutomationElement]::RootElement
 $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
 $nodes=@()
 foreach($window in $windows){
- $pidValue=$window.Current.ProcessId
+ try { $pidValue=$window.Current.ProcessId } catch { continue }
  if(-not ($info.processes.Id -contains $pidValue)){continue}
- $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+ try { $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) } catch { Write-Warning $_.Exception.Message; continue }
  foreach($element in @($window)+@($elements)){
   try {$c=$element.Current;$nodes+=@{pid=$c.ProcessId;name=$c.Name;id=$c.AutomationId;class=$c.ClassName;type=$c.ControlType.ProgrammaticName;bounds=$c.BoundingRectangle.ToString();offscreen=$c.IsOffscreen;patterns=@($element.GetSupportedPatterns()|ForEach-Object ProgrammaticName)}} catch {}
  }
