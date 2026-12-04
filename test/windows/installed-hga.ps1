@@ -77,14 +77,22 @@ function Test-FolderInput($item){
  if($samples[0] -eq $samples[1] -or $samples[0] -ne $samples[2]){throw "First key did not show and clear parent-folder action on $($item.name)"}
 }
 function Test-SquareInput($item){
+  $last=if($item.ContainsKey('last')){[int]$item.last}else{15}
+  $row=if($item.ContainsKey('row')){[int]$item.row}else{3}
+  $col=if($item.ContainsKey('col')){[int]$item.col}else{3}
+  $width=if($item.ContainsKey('width')){[int]$item.width}else{800}
+  $height=if($item.ContainsKey('height')){[int]$item.height}else{800}
+  $sampleX=if($item.ContainsKey('sampleX')){[int]$item.sampleX}else{700}
+  $sampleY=if($item.ContainsKey('sampleY')){[int]$item.sampleY}else{700}
+  $keySuffix="*.ESDKeyIconView_${row}_${col}"
   Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
   Add-Type -AssemblyName System.Drawing
   $label="$($item.id)-before-input"
   $beforeSequence=Save-Composite $label $item
   Snapshot $label
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=15;state='down'}}|Out-Null
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='down'}}|Out-Null
   Start-Sleep -Milliseconds 100
-  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=15;state='up'}}|Out-Null
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='up'}}|Out-Null
   Start-Sleep -Seconds 2
   $label="$($item.id)-after-input"
   $afterSequence=Save-Composite $label $item $beforeSequence
@@ -92,14 +100,14 @@ function Test-SquareInput($item){
   if($beforeSequence -lt 1 -or $afterSequence -le $beforeSequence){throw 'No new composite frame after the square key press'}
   foreach($phase in @('before-input','after-input')){
     $stem="$Evidence/$($item.id)-$phase"
-    $key=Get-Content "$stem-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like '*.ESDKeyIconView_3_3' -and -not $_.offscreen}|Select-Object -First 1
-    if(-not $key){throw "Fourth-row fourth-column key not found in $phase"}
+    $key=Get-Content "$stem-uia.json" -Raw|ConvertFrom-Json|Where-Object {$_.id -like $keySuffix -and -not $_.offscreen}|Select-Object -First 1
+    if(-not $key){throw "Target key was not found in $phase"}
     $r=@($key.bounds.Split(',')|ForEach-Object {[int]$_})
     $official=[Drawing.Bitmap]::FromFile("$stem.png")
     $composite=[Drawing.Bitmap]::FromFile("$stem-composite.jpg")
     try {
-      if($composite.Width -ne 800 -or $composite.Height -ne 800){throw 'Expected an 800 x 800 runtime composite'}
-      $samples=@($official.GetPixel([int]($r[0]+$r[2]*0.50),[int]($r[1]+$r[3]*0.43)),$composite.GetPixel(700,700))
+      if($composite.Width -ne $width -or $composite.Height -ne $height){throw "Expected a $width x $height runtime composite"}
+      $samples=@($official.GetPixel([int]($r[0]+$r[2]*0.50),[int]($r[1]+$r[3]*0.43)),$composite.GetPixel($sampleX,$sampleY))
       foreach($pixel in $samples){
         if($phase -eq 'before-input'){
           if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){throw "Square center was not dark in $phase : $pixel"}
@@ -118,7 +126,7 @@ if(Test-Path "$Evidence/result.json"){
 }
 $modePath=Join-Path $PSScriptRoot 'acceptance-variant.json'
 $variant=if(Test-Path $modePath){(Get-Content $modePath -Raw|ConvertFrom-Json).variant}else{'combined'}
-if($variant -notin @('combined','square-folder','square-plugin')){throw 'Unknown Windows acceptance variant'}
+if($variant -notin @('combined','square-folder','square-plugin','touch-plugin')){throw 'Unknown Windows acceptance variant'}
 $status.phase=$Phase
 $status.variant=$variant
 Save-Status
@@ -190,7 +198,7 @@ try {
    $status.launch='passed';Save-Status
   }
   'touch' {
-   if($variant -ne 'combined'){ $status.touchVariant='skipped-isolated-square'; Save-Status; break }
+   if($variant -notin @('combined','touch-plugin')){ $status.touchVariant='skipped-isolated-square'; Save-Status; break }
   $before=Get-Process StreamDeck
   if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}
   $path=Join-Path $SourceRoot 'docs/adapters/examples/sixteen-key-three-dial.hga'
@@ -207,11 +215,22 @@ try {
   Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Restarted editor has no visible window'
   & "$PSScriptRoot/select-editor-device.ps1" -Name 'Sixteen Key Three Dial' -Evidence $Evidence
   Snapshot 'after'
+  if($variant -eq 'touch-plugin'){
+   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+   Test-SquareInput @{id='sixteen-key-three-dial';last=15;row=1;col=7;width=960;height=340;sampleX=900;sampleY=180}
+   foreach($suffix in @('streamdeck.png','composite.jpg')){
+    $file="$Evidence/sixteen-key-three-dial-after-input-$suffix"
+    if(Test-Path $file){Copy-Item -LiteralPath $file -Destination "$Evidence/after-$suffix" -Force}
+   }
+   $status.touchVariant='square-outline-to-cyan-verified';Save-Status
+  }else{
   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key'
   Test-FolderInput @{id='sixteen-key-three-dial';name='Sixteen Key Three Dial';last=15}
   $status.touchVariant='folder-open-and-return-verified';Save-Status
   }
+  }
   'square' {
+   if($variant -eq 'touch-plugin'){ $status.squareVariant='skipped-isolated-touch'; Save-Status; break }
   $currentAdapter='square-sixteen-key'
   $squarePath=Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'
   $review=(Command 'inspect-package' @{path=$squarePath}).result
