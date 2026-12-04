@@ -10,6 +10,10 @@ on:
         description: Attach the independent N4 CN profile to the published beta
         type: boolean
         default: false
+      verify_beta_keys:
+        description: Test the published N4 CN beta keys on a clean Windows runner
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       source-sha:
@@ -30,7 +34,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: ${{ !inputs.stage_beta_assets && !inputs.stage_cn_sample }}
+    if: ${{ !inputs.stage_beta_assets && !inputs.stage_cn_sample && !inputs.verify_beta_keys }}
     runs-on: windows-2022
     timeout-minutes: 45
     outputs:
@@ -176,7 +180,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   stage-beta-assets:
-    if: github.event_name == 'workflow_dispatch' && inputs.stage_beta_assets && !inputs.stage_cn_sample && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_beta_assets && !inputs.stage_cn_sample && !inputs.verify_beta_keys && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -213,7 +217,7 @@ jobs:
             dist/build-manifest.json \
             docs/adapters/examples/mirabox-n4-cn-example.hga
   stage-cn-sample:
-    if: github.event_name == 'workflow_dispatch' && inputs.stage_cn_sample && !inputs.stage_beta_assets && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_cn_sample && !inputs.stage_beta_assets && !inputs.verify_beta_keys && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -230,3 +234,63 @@ jobs:
           gh release view v0.6.0-beta.0 --json isDraft,isPrerelease,targetCommitish |
             jq -e '.isPrerelease and (.isDraft | not) and .targetCommitish == "4ff1e618806c704511f5dab0f8dae4d0cf7470da"'
           gh release upload v0.6.0-beta.0 docs/adapters/examples/mirabox-n4-cn-independent.hga
+  verify-beta-keys:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_beta_keys && github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/beta/n4-cn-0.6.0-beta.0'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the published beta and install Stream Deck
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\beta-key-evidence"
+          $name = 'Hellgato-0.6.0-beta.0-Setup.exe'
+          $base = 'https://github.com/restarea92/hellgato/releases/download/v0.6.0-beta.0'
+          $expected = 'c396702fb1e040e0d30dc087b6d01dd1109712757e13c5207850b1f23e692cdb'
+          $beta = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $beta
+          Invoke-WebRequest -UseBasicParsing "$base/$name.sha256" -OutFile "$beta.sha256"
+          if ((Get-Content "$beta.sha256" -Raw).Trim() -ne "$expected  $name" -or
+              (Get-FileHash -LiteralPath $beta -Algorithm SHA256).Hash -ne $expected) { throw 'Published beta checksum mismatch' }
+          Copy-Item -LiteralPath "$beta.sha256" -Destination $evidence.FullName
+
+          $msi = Join-Path $env:RUNNER_TEMP 'Stream_Deck_7.6.0.23012.msi'
+          Invoke-WebRequest -UseBasicParsing "https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi" -OutFile $msi
+          if ((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid' -or
+              (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne 'b380e3b43e44674c874262c0453bda6cc9a1e5a6cfad8df6fd67eec56a48cd57') { throw 'Stream Deck MSI verification failed' }
+          $installed = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+          if ($installed.ExitCode -notin 0, 3010) { throw "Stream Deck MSI exited with $($installed.ExitCode)" }
+          $hostApp = Join-Path $env:ProgramFiles 'Elgato\StreamDeck\StreamDeck.exe'
+          if ((Get-FileHash -LiteralPath $hostApp -Algorithm SHA256).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3') { throw 'Unexpected installed Stream Deck executable' }
+      - name: Install the signed USBip driver and the verified beta
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $usbipSetup = Join-Path $env:RUNNER_TEMP 'USBip-setup.exe'
+          ./scripts/stream-dog/get-usbip-installer.ps1 -Destination $usbipSetup
+          $usbip = Start-Process $usbipSetup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /TYPE=compact /TASKS=vcredist' -Wait -PassThru
+          if ($usbip.ExitCode -notin 0, 3010) { throw "USBip setup exited with $($usbip.ExitCode)" }
+          & "$env:ProgramFiles\USBip\usbip.exe" port
+          if ($LASTEXITCODE) { throw 'USBip controller is unavailable' }
+
+          $setup = Join-Path $env:RUNNER_TEMP 'Hellgato-0.6.0-beta.0-Setup.exe'
+          $log = Join-Path $env:RUNNER_TEMP 'beta-key-evidence\hellgato-setup.log'
+          $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+          $beta = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=!autostart /LANG=english /LOG=`"$log`"" -Wait -PassThru
+          if ($beta.ExitCode -ne 0) { throw "Hellgato setup exited with $($beta.ExitCode)" }
+          if (-not (Test-Path -LiteralPath "$env:ProgramFiles\Hellgato\HellgatoStreamDog.exe" -PathType Leaf)) { throw 'Hellgato executable was not installed' }
+      - name: Verify the installed beta keys
+        shell: powershell
+        run: ./test/windows/verify-beta-keys.ps1 -SourceRoot $pwd -Evidence "$env:RUNNER_TEMP\beta-key-evidence"
+      - name: Preserve verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: beta-key-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beta-key-evidence/
+          if-no-files-found: warn
+          retention-days: 14
