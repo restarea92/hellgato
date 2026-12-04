@@ -55,7 +55,42 @@ jobs:
         if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$'){throw 'Invalid stable Windows version'}
         "version=$version" >> $env:GITHUB_OUTPUT
         "artifact-name=windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+        # Only Windows QA harness files are excluded. All other tracked files,
+        # including workflow, lockfiles and packaging, invalidate the installer.
+        $entries = @(git -c core.quotePath=false ls-tree -r --full-tree HEAD)
+        if ($LASTEXITCODE -or $entries.Count -eq 0) { throw 'Cannot fingerprint installer build inputs' }
+        $kept = @($entries | Where-Object { ($_ -split "`t", 2)[1] -notmatch '^test/windows/' })
+        if ($kept.Count -eq 0) { throw 'Empty installer fingerprint input' }
+        $fingerprint = Join-Path $env:RUNNER_TEMP 'hellgato-installer-inputs.txt'
+        [IO.File]::WriteAllText($fingerprint, (($kept -join "`n") + "`nWindows image: $env:ImageVersion`n"))
+        "installer-inputs=$((Get-FileHash -LiteralPath $fingerprint -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+    - name: Restore exact installer
+      id: installer-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: installer-reuse
+        key: hga-acceptance-win2022-installer-v1-${{ steps.metadata.outputs.installer-inputs }}
+    - name: Verify and stage cached installer
+      if: steps.installer-cache.outputs.cache-hit == 'true'
+      env:
+        INSTALLER_INPUTS: ${{ steps.metadata.outputs.installer-inputs }}
+      run: |
+        $cache = Join-Path $env:GITHUB_WORKSPACE 'installer-reuse'
+        $receipt = Get-Content -LiteralPath (Join-Path $cache 'receipt.json') -Raw | ConvertFrom-Json
+        if ($receipt.fingerprint -cne $env:INSTALLER_INPUTS) { throw 'Installer fingerprint mismatch' }
+        if ($receipt.file -notmatch '^Hellgato-[A-Za-z0-9._-]+-Setup[.]exe$' -or $receipt.sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid installer receipt' }
+        $installer = Join-Path $cache $receipt.file
+        if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $receipt.sha256) { throw 'Cached installer SHA-256 mismatch' }
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Copy-Item -LiteralPath $installer -Destination dist
+        Write-Host "Verified and reused the exact installer built from $($receipt.buildSource)"
+    - name: Download pinned official installer for clean VM
+      run: |
+        $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
+        Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid'){throw 'Reference installer signature is invalid'}
     - name: Prepare build tools and reviewed inputs
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       run: |
         $ErrorActionPreference='Stop'
         rustup toolchain install 1.98.1 --profile minimal
@@ -76,6 +111,7 @@ jobs:
         if((Get-FileHash $setup -Algorithm SHA256).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'){throw 'Inno Setup checksum mismatch'}
         Start-Process $setup -ArgumentList '/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="'+$env:RUNNER_TEMP+'/InnoSetup"') -WindowStyle Hidden -Wait
     - name: Build native components and reference layout
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       run: |
         cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
         if($LASTEXITCODE){throw 'Native UI build failed'}
@@ -84,8 +120,6 @@ jobs:
         cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
         if($LASTEXITCODE){throw 'USB lineup startup checks failed'}
         $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
-        Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
-        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid'){throw 'Reference installer signature is invalid'}
         $reference=Join-Path $pwd 'work/streamdeck-reference'
         $extract=Start-Process msiexec.exe -ArgumentList '/a',('"'+$msi+'"'),'/qn',('TARGETDIR="'+$reference+'"') -WindowStyle Hidden -PassThru -Wait
         if($extract.ExitCode -ne 0){throw 'Reference extraction failed'}
@@ -96,6 +130,7 @@ jobs:
         if($LASTEXITCODE){throw 'Reference lineup discovery failed'}
         $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
     - name: Restore bounded Rust build cache
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       id: rust-cache
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
@@ -108,6 +143,7 @@ jobs:
         key: hga-editor-win2022-rust1981-v2-${{ hashFiles('source/apps/stream-dog/rust/Cargo.lock', 'source/adapters/mirabox-rust/Cargo.lock', 'source/host-integrations/streamdeck/windows/rust/Cargo.lock')
           }}
     - name: Build Node SDK
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
       run: |
@@ -118,6 +154,7 @@ jobs:
         node scripts/stage-windows-sdk.mjs
         if($LASTEXITCODE){throw 'SDK staging failed'}
     - name: Build Rust applications
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
       run: |
@@ -126,6 +163,7 @@ jobs:
           if($LASTEXITCODE){throw "Rust build failed: $crate"}
         }
     - name: Stage runtime and build installer
+      if: steps.installer-cache.outputs.cache-hit != 'true'
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
       run: |
@@ -141,6 +179,29 @@ jobs:
         if($LASTEXITCODE){throw 'Runtime staging failed'}
         ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
         if($LASTEXITCODE){throw 'Installer build failed'}
+    - name: Record exact installer checksum
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      env:
+        INSTALLER_INPUTS: ${{ steps.metadata.outputs.installer-inputs }}
+        BUILD_SOURCE: ${{ steps.metadata.outputs.source-sha }}
+      run: |
+        $installer = @(Get-ChildItem -LiteralPath dist -File -Filter 'Hellgato-*-Setup.exe')
+        if ($installer.Count -ne 1) { throw 'Expected exactly one installer to cache' }
+        $cache = Join-Path $env:GITHUB_WORKSPACE 'installer-reuse'
+        New-Item -ItemType Directory -Force $cache | Out-Null
+        Copy-Item -LiteralPath $installer[0].FullName -Destination $cache
+        @{
+          fingerprint = $env:INSTALLER_INPUTS
+          buildSource = $env:BUILD_SOURCE
+          file = $installer[0].Name
+          sha256 = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $cache 'receipt.json')
+    - name: Save installer for test-only revisions
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: installer-reuse
+        key: hga-acceptance-win2022-installer-v1-${{ steps.metadata.outputs.installer-inputs }}
     - name: Install official apps and exercise real HGA host preparation
       shell: powershell
       working-directory: .
