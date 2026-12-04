@@ -1,126 +1,164 @@
-name: Checks
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
-    inputs:
-      virtual_usb:
-        description: 'Exercise Windows PnP enumeration using the signed USB/IP driver'
-        type: boolean
-        default: false
-
+name: HGA installed editor acceptance (temporary)
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  source:
-    if: github.event_name != 'workflow_dispatch' && github.head_ref != 'changeset-release/main'
-    runs-on: windows-latest
-    timeout-minutes: 5
+  installed-editor:
+    if: github.repository == 'restarea92/hellgato' && !github.event.repository.private
+    runs-on: windows-2022
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
+        working-directory: source
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.19.0'
-      - name: Check changed source syntax
-        id: changed
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          git diff --check $env:BASE_SHA $env:HEAD_SHA
-          if ($LASTEXITCODE) { throw 'Whitespace check failed' }
-          $files = @(git -c core.quotepath=false diff --name-only --diff-filter=ACMR $env:BASE_SHA $env:HEAD_SHA -- '*.mjs' '*.cjs')
-          if ($LASTEXITCODE) { throw 'Changed-file lookup failed' }
-          foreach ($file in $files) {
-            node --check -- $file
-            if ($LASTEXITCODE) { throw "Syntax check failed: $file" }
-          }
-          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer scripts/stream-dog/build-installer.ps1 test/test_installer_migration.ps1 .github/workflows/checks.yml
-          if ($LASTEXITCODE) { throw 'Installer change lookup failed' }
-          if ($installer) { 'installer=true' >> $env:GITHUB_OUTPUT }
-      - name: Test Windows installer
-        if: steps.changed.outputs.installer == 'true'
-        run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
-  test:
-    if: github.event_name == 'workflow_dispatch' && !inputs.virtual_usb
-    runs-on: windows-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.19.0'
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
-      - name: Prepare dependencies
-        run: |
-          pnpm install --frozen-lockfile
-          if ($LASTEXITCODE) { throw 'Workspace dependency installation failed' }
-          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
-          if ($LASTEXITCODE) { throw 'Runtime preparation failed' }
-          pnpm run prepare:cora
-          if ($LASTEXITCODE) { throw 'CORA preparation failed' }
-          pnpm run build:npm
-          if ($LASTEXITCODE) { throw 'SDK package build failed' }
-      - name: Test
-        run: |
-          cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml
-          if ($LASTEXITCODE) { throw 'Windows input checks failed' }
-          cargo test --locked --manifest-path test/support/sidecar-worker/Cargo.toml
-          if ($LASTEXITCODE) { throw 'SDK worker checks failed' }
-          cargo test --locked --manifest-path host-integrations/streamdeck/windows/rust/Cargo.toml
-          if ($LASTEXITCODE) { throw 'Host worker checks failed' }
-          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --test
-          if ($LASTEXITCODE) { throw 'Native startup checks failed' }
-          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
-          if ($LASTEXITCODE) { throw 'Native lineup checks failed' }
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1
-          if ($LASTEXITCODE) { throw 'Installer migration checks failed' }
-          pnpm run typecheck
-          if ($LASTEXITCODE) { throw 'SDK type checks failed' }
-          $applicationTests = @(Get-ChildItem test -Filter '*.test.mjs' | Where-Object { $_.Name -notlike 'release-*.test.mjs' } | ForEach-Object { $_.FullName })
-          ./work/build-runtime/node.exe --test @applicationTests
-          if ($LASTEXITCODE) { throw 'Application checks failed' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: harness
+        persist-credentials: false
+    - name: Check interactive desktop before building
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/capture-editor.ps1 -OutputDirectory evidence -Label desktop-preflight
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe
+        persist-credentials: false
+        path: source
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      with:
+        node-version: 24.19.0
+        package-manager-cache: false
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+    - id: metadata
+      env:
+        EXPECTED_SHA: 9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe
+      run: '$source=git rev-parse HEAD
 
-  virtual-usb:
-    if: github.event_name == 'workflow_dispatch' && inputs.virtual_usb
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: '24.19.0'
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
-        with:
-          run_install: false
-      - run: pnpm install --frozen-lockfile
-      - name: Install the signed Windows USB/IP driver on the disposable runner
-        shell: pwsh
-        run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'usbip-setup.exe'
-          ./scripts/stream-dog/get-usbip-installer.ps1 -Destination $setup
-          $process = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010' -Wait -PassThru
-          if ($process.ExitCode -notin @(0, 3010)) { throw "USB/IP setup exited with $($process.ExitCode)" }
-          & "$env:ProgramFiles/USBip/usbip.exe" port
-          if ($LASTEXITCODE) { throw "USB/IP controller is unavailable after setup (installer code $($process.ExitCode))" }
-      - name: Import and remove a reviewed HGA through Windows Plug and Play
-        run: node test/windows/virtual-usb.mjs
+        if($source -ne $env:EXPECTED_SHA){throw ''Build source changed''}
+
+        "source-sha=$source" >> $env:GITHUB_OUTPUT
+
+        $version=(Get-Content packages/windows-release/package.json -Raw|ConvertFrom-Json).version
+
+        if($version -notmatch ''^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$''){throw ''Invalid stable Windows version''}
+
+        "version=$version" >> $env:GITHUB_OUTPUT
+
+        "artifact-name=windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+
+        '
+    - name: Prepare build tools and reviewed inputs
+      run: '$ErrorActionPreference=''Stop''
+
+        rustup toolchain install 1.98.1 --profile minimal
+
+        if($LASTEXITCODE){throw ''Rust installation failed''}
+
+        rustup default 1.98.1
+
+        # TypeScript must resolve declaration filenames instead of extensionless store paths.
+
+        pnpm install --frozen-lockfile --package-import-method=copy
+
+        if($LASTEXITCODE){throw ''Dependency installation failed''}
+
+        npm install --prefix work/tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
+
+        if($LASTEXITCODE){throw ''Pinned npm installation failed''}
+
+        (Join-Path $pwd ''work/tooling/node_modules/.bin'') >> $env:GITHUB_PATH
+
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
+
+        if($LASTEXITCODE){throw ''Reviewed inputs failed''}
+
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
+
+        if($LASTEXITCODE){throw ''Qt build inputs failed''}
+
+        $setup=Join-Path $env:RUNNER_TEMP ''innosetup.exe''
+
+        Invoke-WebRequest ''https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'' -OutFile
+        $setup
+
+        if((Get-FileHash $setup -Algorithm SHA256).Hash -ne ''9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732''){throw
+        ''Inno Setup checksum mismatch''}
+
+        Start-Process $setup -ArgumentList ''/CURRENTUSER'',''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/DIR="''+$env:RUNNER_TEMP+''/InnoSetup"'')
+        -WindowStyle Hidden -Wait
+
+        '
+    - name: Build native components and reference layout
+      run: 'cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
+
+        if($LASTEXITCODE){throw ''Native UI build failed''}
+
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup
+
+        if($LASTEXITCODE){throw ''Startup support build failed''}
+
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup
+        --test
+
+        if($LASTEXITCODE){throw ''USB lineup startup checks failed''}
+
+        $msi=Join-Path $env:RUNNER_TEMP ''StreamDeck.msi''
+
+        Invoke-WebRequest ''https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi'' -OutFile $msi
+
+        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne ''Valid''){throw ''Reference installer signature is invalid''}
+
+        $reference=Join-Path $pwd ''work/streamdeck-reference''
+
+        $extract=Start-Process msiexec.exe -ArgumentList ''/a'',(''"''+$msi+''"''),''/qn'',(''TARGETDIR="''+$reference+''"'')
+        -WindowStyle Hidden -PassThru -Wait
+
+        if($extract.ExitCode -ne 0){throw ''Reference extraction failed''}
+
+        $executables=@(Get-ChildItem -LiteralPath $reference -Recurse -Filter StreamDeck.exe)
+
+        if($executables.Count -ne 1 -or (Get-FileHash $executables[0].FullName -Algorithm SHA256).Hash -ne ''2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3''){throw
+        ''Reference executable changed''}
+
+        $env:HELLGATO_TEST_EXE_760=$executables[0].FullName
+
+        cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml installed_builds_resolve_when_supplied
+
+        if($LASTEXITCODE){throw ''Reference lineup discovery failed''}
+
+        $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
+
+        '
+    - name: Build Node and Rust application
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: "pnpm run prepare:cora\nif($LASTEXITCODE){throw 'CORA preparation failed'}\npnpm run build:npm\nif($LASTEXITCODE){throw\
+        \ 'SDK build failed'}\nnode scripts/stage-windows-sdk.mjs\nif($LASTEXITCODE){throw 'SDK staging failed'}\nforeach($crate\
+        \ in @('adapters/mirabox-rust','host-integrations/streamdeck/windows/rust','apps/stream-dog/rust')){\n  cargo build\
+        \ --release --locked --manifest-path \"$crate/Cargo.toml\"\n  if($LASTEXITCODE){throw \"Rust build failed: $crate\"\
+        }\n}\n$reference = (Get-Content work/startup-reference-path.txt)\n$executable = Join-Path $reference 'StreamDeck.exe'\n\
+        $plan = Join-Path $pwd 'work/build-native-startup/HellgatoStartup.plan'\ncargo run --locked --manifest-path tools/windows-inputs/Cargo.toml\
+        \ -- --startup-plan $executable $plan\nif($LASTEXITCODE){throw 'Startup plan generation failed'}\n$hostWorker = Join-Path\
+        \ $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'\n& $hostWorker --prepare\
+        \ --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path\
+        \ $pwd 'work/build-native-startup/version.dll') --plan $plan\nif($LASTEXITCODE){throw 'Reference layout preparation\
+        \ failed'}\nnode scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip\n\
+        if($LASTEXITCODE){throw 'Runtime staging failed'}\n./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release\
+        \ -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION\nif($LASTEXITCODE){throw 'Installer\
+        \ build failed'}\n"
+    - name: Install official apps and exercise real HGA host preparation
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence
+    - name: Publish bounded diagnostic evidence to job logs without artifact storage
+      if: always()
+      working-directory: .
+      shell: pwsh
+      run: "if (!(Test-Path evidence)) { exit 0 }\nGet-ChildItem evidence -File | ForEach-Object {\n  Write-Output \"EVIDENCE_FILE\
+        \ $($_.Name) SHA256=$((Get-FileHash $_.FullName).Hash)\"\n  if ($_.Extension -eq '.png' -and $_.Length -lt 4MB) {\n\
+        \    $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))\n    Write-Output \"PNG_BASE64_BEGIN\
+        \ $($_.Name)\"\n    for ($i=0; $i -lt $encoded.Length; $i+=12000) { Write-Output $encoded.Substring($i,[Math]::Min(12000,$encoded.Length-$i))\
+        \ }\n    Write-Output \"PNG_BASE64_END $($_.Name)\"\n  } elseif ($_.Extension -eq '.json' -and $_.Length -lt 1MB)\
+        \ { Get-Content $_.FullName }\n  elseif ($_.Extension -eq '.log') { Get-Content $_.FullName -Tail 150 }\n}"

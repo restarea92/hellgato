@@ -1,0 +1,78 @@
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence)
+$ErrorActionPreference='Stop'
+$SourceRoot=(Resolve-Path $SourceRoot).Path
+New-Item -ItemType Directory -Force $Evidence | Out-Null
+$Evidence=(Resolve-Path $Evidence).Path
+$expected='9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe'
+if((git -C $SourceRoot rev-parse HEAD) -ne $expected){throw 'Wrong product source SHA'}
+$status=@{source=$expected;officialInstall='not-run';hellgatoInstall='not-run';runtimePreparation='not-run';restart='not-run';editor='not-run';assignment='not-run';physical='not-tested'}
+function Save-Status {$status|ConvertTo-Json -Depth 6|Set-Content "$Evidence/result.json"}
+function Wait-Until([scriptblock]$Check,[string]$Failure){
+ $deadline=(Get-Date).AddSeconds(60)
+ do {if(& $Check){return};Start-Sleep -Milliseconds 500}while((Get-Date) -lt $deadline)
+ throw $Failure
+}
+function Command([string]$Action,$Parameters){
+ Invoke-RestMethod "$($control.endpoint)/api/command" -Method Post -Headers @{Authorization="Bearer $($control.token)"} -ContentType 'application/json' -Body (@{action=$Action;params=$Parameters}|ConvertTo-Json -Depth 20) -TimeoutSec 120
+}
+function Snapshot([string]$Label){
+ Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"}|ConvertTo-Json -Depth 40|Set-Content "$Evidence/$Label-state.json"
+ # Runtime tokens stay on the VM; never publish control.json/native-ui.json.
+ $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
+ $cfg|ConvertTo-Json -Depth 20|Set-Content "$Evidence/$Label-config.json"
+ Get-ChildItem "$env:ProgramFiles/Elgato/StreamDeck" -File | Where-Object Name -Match '^(StreamDeck.exe|version.dll|Hellgato.*)$' | Get-FileHash | ConvertTo-Json | Set-Content "$Evidence/$Label-host-files.json"
+ & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label $Label
+}
+try {
+ Save-Status
+ & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'desktop-preflight'
+ $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
+ Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+ $signature=Get-AuthenticodeSignature $msi
+ if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Official MSI signature invalid'}
+ $signature|Select-Object Status,@{n='signer';e={$_.SignerCertificate.Subject}}|ConvertTo-Json|Set-Content "$Evidence/msi-signature.json"
+ $p=Start-Process msiexec.exe -ArgumentList @('/i',('"'+$msi+'"'),'/qn','/norestart','/L*v',('"'+$Evidence+'/official-install.log"')) -PassThru -Wait
+ if($p.ExitCode -notin @(0,3010)){throw "Official install failed: $($p.ExitCode)"}
+ $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
+ if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
+ $status.officialInstall='passed';Save-Status
+ $installers=@(Get-ChildItem "$SourceRoot/dist/Hellgato-*-Setup.exe")
+ if($installers.Count -ne 1){throw 'Expected exactly one locally built installer'}
+ $p=Start-Process $installers[0].FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$Evidence+'/hellgato-install.log"')) -Wait -PassThru
+ if($p.ExitCode -notin @(0,3010)){throw "Hellgato installation failed: $($p.ExitCode)"}
+ $app="$env:ProgramFiles/Hellgato/HellgatoStreamDog.exe"
+ $installedHash=(Get-FileHash $app).Hash
+ $status.hellgatoInstall='passed';Save-Status
+ $state="$env:USERPROFILE/AppData/Local/Hellgato/stream-dog-rust"
+ Start-Process $app
+ Wait-Until {Test-Path "$state/control.json"} 'Installed Hellgato did not expose runtime API'
+ $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
+ $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
+ if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
+ if(-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)){Start-Process $hostExe}
+ Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Stream Deck has no visible main window'
+ Snapshot 'before'
+ $before=Get-Process StreamDeck
+ if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}
+ $path=Join-Path $SourceRoot 'docs/adapters/examples/nine-key.hga'
+ $review=(Command 'inspect-package' @{path=$path}).result
+ Command 'install-package' @{path=$path;packageHash=$review.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/install-hga-response.json"
+ $probe=& $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256
+ $probe|Set-Content "$Evidence/after-host-probe.json"
+ if($LASTEXITCODE -ne 0 -or -not ($probe|ConvertFrom-Json).ready){throw 'Actual host worker does not report ready'}
+ $status.runtimePreparation='passed';Save-Status
+ $after=Get-Process StreamDeck
+ if(@($after).Count -ne 1 -or ($after.Id -eq $before.Id -and $after.StartTime -eq $before.StartTime)){throw 'Stream Deck restart not observed'}
+ $status.restart='passed'
+ if((Get-FileHash $app).Hash -ne $installedHash){throw 'Installed Hellgato executable changed'}
+ Snapshot 'after'
+ $status.editor='evidence-captured-awaiting-visual-review'
+ $status.assignment='blocked-until-observed-editor-controls-are-available'
+ Save-Status
+ # Do not infer editor geometry or an assigned action from PnP, state JSON, or host readiness.
+ throw 'EDITOR_PENDING: inspect after.png and after-uia.json; implement grounded action assignment and verify its persisted effect before acceptance'
+} catch {
+ $status.error=$_.Exception.Message;Save-Status
+ try { & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'failure' } catch { Write-Warning $_.Exception.Message }
+ throw
+}
