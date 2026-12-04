@@ -107,3 +107,18 @@ node --input-type=module -e "import {inspectAdapterPackage} from './apps/stream-
 실물 장치로 옮길 때는 워커의 `discover`에서 지원 장치만 반환하고, `open`에서 선택된 장치의 실제 펌웨어를 읽는다. `frame`은 완성된 JPEG 한 장을 전달받고, 입력 이벤트는 현재 세션과 장치 ID를 포함해야 한다. 배포 전에는 키 순서, 다이얼 방향, 화면 회전, USB 재연결, 워커 종료 후 재검색을 실제 장치로 확인한다. 공유할 때는 검증한 모델·펌웨어·기능과 시뮬레이션만 거친 항목을 구분해 적는다.
 
 [워커 프로토콜과 패키지 규격](frame-adapter-guide.md) · [하드웨어 검증 절차](../compatibility/hardware-testing.md)
+
+### 다섯 모델 동시 검증 예제
+
+공식 N4 Pro 어댑터와 다음 네 사용자 어댑터를 같은 설치 환경에 추가한다.
+
+| 모델 | 예제 | 키 배열 | 노브 |
+| --- | --- | --- | --- |
+| 일반 N4 (N4 CN) | `examples/mirabox-n4-cn-independent.hga` | 5×2 | 4 |
+| 8×2 커스텀 | `examples/sixteen-key-three-dial.hga` | 8×2 | 3 |
+| 버튼 전용 4×4 | `examples/square-sixteen-key.hga` | 4×4 | 0 |
+| 버튼 전용 3×2 | `examples/mini-six-key.hga` | 3×2 | 0 |
+
+Windows 설치 검사는 각 모델의 모든 키에 액션을 저장한 다음, 다섯 모델이 서로 다른 모델 ID로 함께 연결된 상태에서 각 모델의 모든 번호 키를 한 번씩 눌러 모든 네모의 배경이 채워졌는지 확인한다. 초기 상태와 전체 입력 후 상태마다 Stream Deck 앱 창과 실제 합성 화면을 함께 저장한다. 이 검사는 가상 장치 입력을 사용하며 실제 USB 하드웨어 검증을 대신하지 않는다.
+
+각 키에는 행 우선 1번부터 번호가 표시된다. 다섯 모델의 58개 키를 모두 한 번씩 누른 뒤, 각 키의 네모 안쪽 색을 검사한다. CI의 `five-model-numbered-keys-<실행 ID>` 아티팩트에는 모델별 초기·전체 입력 후 앱 화면/합성 화면 4장과 입력 인덱스 기록을 저장한다.

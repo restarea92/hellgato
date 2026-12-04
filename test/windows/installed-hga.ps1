@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square')][string]$Phase,[switch]$KeyOnly)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models')][string]$Phase,[switch]$KeyOnly)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -40,6 +40,7 @@ function Save-Composite([string]$Label,$Item,[long]$After=0){
   }while((Get-Date) -lt $deadline)
   if(-not $frame.jpeg){Write-Warning "No runtime composite for $Label";return 0}
   [IO.File]::WriteAllBytes("$Evidence/$Label-composite.jpg",[Convert]::FromBase64String($frame.jpeg))
+  $frame.layout|ConvertTo-Json -Depth 20|Set-Content "$Evidence/$Label-layout.json"
   Write-Host "Composite $Label sequence=$($frame.sequence) previous=$After rotation=$($frame.rotation)"
   return [long]$frame.sequence
  } catch {Write-Warning "Runtime composite unavailable for $Label";return 0}
@@ -141,20 +142,56 @@ function Test-AllSquareAssignments($item){
  Prepare-TestModel $item
  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
  & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label
- $before="$($item.label)-before-input"
- $after="$($item.label)-after-input"
+ $status[$item.label]="all $($item.rows*$item.columns) numbered key actions assigned"
+ Save-Status
+}
+function Assert-KeyColors([string]$Label,[bool]$Filled,[int]$Count){
+ Add-Type -AssemblyName System.Drawing
+ $layout=Get-Content "$Evidence/$Label-layout.json" -Raw|ConvertFrom-Json
+ if(@($layout.keys).Count -ne $Count){throw "$Label has the wrong composite key count"}
+ $image=[Drawing.Bitmap]::FromFile("$Evidence/$Label-composite.jpg")
+ try {
+  foreach($key in $layout.keys){
+   $x,$y,$w,$h=$key.rect
+   $pixel=$image.GetPixel([int]($x+$w*0.25),[int]($y+$h*0.25))
+   if($Filled){
+    if($pixel.R -gt 100 -or $pixel.G -lt 150 -or $pixel.B -lt 150){throw "$Label key $($key.id) background is not filled"}
+   }else{
+    if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){throw "$Label key $($key.id) was not initially empty"}
+    $border=$image.GetPixel([int]($x+$w*0.115),[int]($y+$h*0.25))
+    if($border.R -gt 100 -or $border.G -lt 150 -or $border.B -lt 150){throw "$Label key $($key.id) has no initial outline"}
+   }
+  }
+ }finally{$image.Dispose()}
+}
+function Test-AllKeyInputs($item){
+ $before="$($item.label)-initial"
+ $after="$($item.label)-all-pressed"
+ $count=$item.rows*$item.columns
+ Start-Sleep -Seconds 2
  $seq=Save-Composite $before $item
  Snapshot $before
- $last=$item.rows*$item.columns-1
- Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='down'}}|Out-Null
- Start-Sleep -Milliseconds 100
- Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='up'}}|Out-Null
+ Assert-KeyColors $before $false $count
+ $pressed=@()
+ for($index=0;$index -lt $count;$index++){
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$index;state='down'}}|Out-Null
+  Start-Sleep -Milliseconds 100
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$index;state='up'}}|Out-Null
+  $pressed+=$index
+  Start-Sleep -Milliseconds 150
+ }
  Start-Sleep -Seconds 2
  $updated=Save-Composite $after $item $seq
  Snapshot $after
- if($seq -lt 1 -or $updated -le $seq){throw "$($item.name) did not return a new runtime frame for the representative key"}
- if((Get-FileHash -LiteralPath "$Evidence/$before-composite.jpg").Hash -eq (Get-FileHash -LiteralPath "$Evidence/$after-composite.jpg").Hash){throw "$($item.name) representative key did not change the runtime image"}
- $status[$item.label]="verified $($item.rows*$item.columns) saved key bindings and representative frame change"
+ Assert-KeyColors $after $true $count
+ if($seq -lt 1 -or $updated -le $seq){throw "$($item.name) did not return a new runtime frame after all key presses"}
+ foreach($label in @($before,$after)){
+  foreach($suffix in @('streamdeck.png','composite.jpg')){
+   if(-not (Test-Path "$Evidence/$label-$suffix")){throw "Missing paired capture: $label-$suffix"}
+  }
+ }
+ @{adapter=$item.id;keys=$count;pressed=$pressed;initial=$before;filled=$after}|ConvertTo-Json -Depth 5|Set-Content "$Evidence/$($item.label)-key-presses.json"
+ $status[$item.label]="all $count numbered keys pressed and backgrounds verified; paired captures saved"
  Save-Status
 }
 
@@ -181,7 +218,7 @@ $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
 Save-Status
 try {
- if($Phase -in @('touch','square')){
+ if($Phase -in @('touch','square','all-models')){
   $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
   $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
   if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
@@ -298,7 +335,41 @@ try {
   $status.touchVariant='folder-open-and-return-verified';Save-Status
   }
   }
+  'all-models' {
+   $currentAdapter='mini-six-key'
+   Test-AllSquareAssignments @{id=$currentAdapter;name='Mini Six Key';rows=2;columns=3;dials=0;label='grid-mini';path=(Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')}
+   $models=@(
+    @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;label='coexist-n4-pro'},
+    @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;label='coexist-n4-cn'},
+    @{id='sixteen-key-three-dial';name='Sixteen Key Three Dial';rows=2;columns=8;label='coexist-three-dial'},
+    @{id='square-sixteen-key';name='Square Sixteen Key';rows=4;columns=4;label='coexist-square'},
+    @{id='mini-six-key';name='Mini Six Key';rows=2;columns=3;label='coexist-mini'}
+   )
+   Wait-Until {
+    $runtime=Read-Runtime
+    $connected=@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected}|ForEach-Object {$_.settings.selectedAdapterId}|Sort-Object -Unique)
+    @($models|Where-Object {$_.id -notin $connected}).Count -eq 0
+   } 'The five virtual devices were not connected together'
+   $lineups=@((Read-Runtime).lineups|Where-Object {$_.adapterId -in $models.id})
+   if(@($lineups.adapterId|Sort-Object -Unique).Count -ne 5 -or @($lineups.modelId|Sort-Object -Unique).Count -ne 5){throw 'The five adapters did not retain distinct model IDs'}
+   foreach($item in $models){
+    $currentAdapter=$item.id
+    & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+    Test-AllKeyInputs $item
+   }
+   $status.fiveModels='connected-together-and-all-keys-verified'
+   Snapshot 'five-models'
+   Save-Status
+  }
   'square' {
+   if($KeyOnly){
+    $currentAdapter='square-sixteen-key'
+    $status.squareVariant='running'
+    Test-AllSquareAssignments @{id=$currentAdapter;name='Square Sixteen Key';rows=4;columns=4;dials=0;label='grid-square';path=(Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga')}
+    $status.squareVariant='key-only-assignments-verified'
+    Save-Status
+    break
+   }
    if($variant -eq 'three-model-grid'){
     $currentAdapter='sixteen-key-three-dial'
     Test-AllSquareAssignments @{id=$currentAdapter;name='Sixteen Key Three Dial';rows=2;columns=8;dials=3;label='grid-three-dial';path=(Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga')}

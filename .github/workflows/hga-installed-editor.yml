@@ -1,4 +1,4 @@
-name: HGA three-model installed-editor validation
+name: HGA five-model installed-editor validation
 'on':
   pull_request:
     types:
@@ -245,7 +245,7 @@ jobs:
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
-    - name: Verify button-only 4×4 model and key input
+    - name: Prepare button-only 4×4 model and numbered key actions
       if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
       timeout-minutes: 9
       shell: powershell
@@ -253,7 +253,17 @@ jobs:
       run: |
         ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square -KeyOnly
         $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
-        if ($result.squareVariant -ne 'key-only-input-verified') { throw '4x4 key-only verification did not run to completion' }
+        if ($result.squareVariant -ne 'key-only-assignments-verified') { throw '4x4 key-only verification did not run to completion' }
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify button-only 3×2 model and all five devices together
+      timeout-minutes: 12
+      shell: powershell
+      working-directory: .
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase all-models
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.fiveModels -ne 'connected-together-and-all-keys-verified') { throw 'Five-model coexistence verification did not complete' }
       env:
         EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: Report acceptance status
@@ -262,7 +272,7 @@ jobs:
       working-directory: .
       run: |
         if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
-        foreach ($label in @('before','after','sixteen-key-assigned','sixteen-key-three-dial-before-input','sixteen-key-three-dial-folder-opened','sixteen-key-three-dial-folder-returned','square-editor','square-assigned','square-sixteen-key-before-input','square-sixteen-key-after-input','grid-n4-pro-before-input','grid-n4-pro-after-input','grid-n4-cn-before-input','grid-n4-cn-after-input','grid-three-dial-before-input','grid-three-dial-after-input','failure')) {
+        foreach ($label in @('failure','five-models','coexist-n4-pro-initial','coexist-n4-pro-all-pressed','coexist-n4-cn-initial','coexist-n4-cn-all-pressed','coexist-three-dial-initial','coexist-three-dial-all-pressed','coexist-square-initial','coexist-square-all-pressed','coexist-mini-initial','coexist-mini-all-pressed')) {
           foreach ($suffix in @('streamdeck.png','composite.jpg')) {
           $file = "$label-$suffix"
           $path = Join-Path evidence $file
@@ -277,3 +287,17 @@ jobs:
           Write-Output "EVIDENCE_BASE64_END $file"
           }
         }
+    - name: Save paired app and composite captures
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: five-model-numbered-keys-${{ github.run_id }}
+        retention-days: 14
+        if-no-files-found: warn
+        path: |
+          evidence/coexist-*-streamdeck.png
+          evidence/coexist-*-composite.jpg
+          evidence/coexist-*-key-presses.json
+          evidence/coexist-*-layout.json
+          evidence/*-assignments.json
+          evidence/result.json
