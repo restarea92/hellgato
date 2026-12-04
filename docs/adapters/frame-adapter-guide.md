@@ -11,6 +11,12 @@ supported. A manufacturer SDK is optional; a documented USB protocol can be
 implemented directly. Bundled DLLs need redistribution permission and all runtime
 dependencies. Do not depend on a developer's absolute paths.
 
+## Custom layouts in the Windows beta
+
+In 0.6.0-beta.1 an adapter can register a device name and layout in the Stream Deck editor. Its geometry declares the key rows and columns, key image size, encoder count, and touch strip dimensions. A button-only profile sets the encoder count and both touch dimensions to zero. The worker or compatible driver handles the device’s USB input and display mapping.
+
+The Korean author guide includes example profiles. The capture gallery compares the editor with the composed frame for five virtual devices before and after pressing every key. [Beta author guide](https://github.com/restarea92/hellgato/blob/b079c9d4cad101bc4454995bbdb2abc9582b8bda/docs/adapters/author-guide.ko.md) · [Five-model gallery](five-model-validation.ko.md)
+
 ## Protocol
 
 Emit one UTF-8 JSONL `ready` event at startup. Read requests from stdin and write
