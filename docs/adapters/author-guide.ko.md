@@ -27,6 +27,8 @@ Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 
 
 공개 베타 0.6.0-beta.0의 Stream Deck 모델 등록은 논리 키 이미지 120×120, 노브 4개, 터치 800×100 조합을 지원한다. [공식 10키 모델을 공유하는 가상 HGA](examples/ten-key.hga)는 이 구성을 사용한다. [3×3 가상 HGA](examples/nine-key.hga)는 레이아웃 선언 형식의 예제다.
 
+[16키·3노브 검증용 HGA](examples/sixteen-key-three-dial.hga)는 8열·2행과 터치 없음(두 크기 모두 0)을 선언한다. 헬가토에서 **어댑터 추가 → 추가하고 연결**을 선택하면 공식 앱용 가상 모델을 준비한다. 실행 중인 공식 앱은 바뀐 모델을 반영하기 위해 다시 시작한다. 이 예제는 공개 베타가 아닌 별도 Windows 실설치 검증 대상이다. 물리 장치 없이 새 모델이 표시되고 마지막 키에 배정한 동작이 실행되는지를 검사한다.
+
 ![N4 Pro, N4 CN, Mini, XL의 Hellgato 합성 화면](images/four-composited-layouts.png)
 
 Mini 2×3과 XL 4×8은 제조사 규격으로 만든 Hellgato 합성 예시다. 키 간격과 여백은 테스트용이며, 물리 스위치는 생략했다. 편집기 등록과 실기기 동작은 확인하지 않았다. [Mini SDK](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/CPP-SDK/src/HotspotDevice/StreamDockMini/streamdockMini.cpp#L45) · [XL SDK](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/CPP-SDK/src/HotspotDevice/StreamDockXL/streamdockXL.cpp#L47)
