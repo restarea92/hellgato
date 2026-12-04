@@ -93,6 +93,7 @@ export class FrameRuntimeManager {
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
+  #lineups = [];
   #fastInputReport;
   #backups = { serial: null, entries: [], busy: false, error: null, lastPath: null };
   #backupTask;
@@ -141,7 +142,7 @@ export class FrameRuntimeManager {
       if (installed && installed.source !== 'official' && installed.manifestPath !== entry.manifestPath) continue;
       this.#registry.register(path, { source: 'official' });
     }
-    this.#adapters = this.#registry.list();
+    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
     if (adapterRegistry && !this.#adapters.some(adapter => adapter.id === settings.selectedAdapterId)) {
       settings.connectionDesired = false;
     }
@@ -187,10 +188,10 @@ export class FrameRuntimeManager {
     writeRuntimeJson(this.#config.settingsPath, settings);
   }
   #saveAdapterRegistry() {
-    this.#adapters = this.#registry.list();
+    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
     this.#save();
     for (const child of this.#children.values()) {
-      child.#adapters = this.#adapters;
+      child.#adapters = this.#adapters; child.#lineups = this.#lineups;
       child.#save();
     }
   }
@@ -219,7 +220,7 @@ export class FrameRuntimeManager {
       ? report.status : 'unavailable';
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
       hostTransport: this.#config.hostTransport ?? 'network',
-      adapters: structuredClone(this.#adapters), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
+      adapters: structuredClone(this.#adapters), lineups: structuredClone(this.#lineups), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
       fastInput: { status, intervalMs: status === 'active' || status === 'inactive' ? report.intervalMs : null },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
       warnings: [...(this.#sessionState?.warnings ?? []), ...this.#hostWarnings].filter((warning, index, all) => all.findIndex(item => item.code === warning.code) === index),
@@ -600,7 +601,7 @@ export class FrameRuntimeManager {
           removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
         return { adapterId: adapter.id };
       }
-      case 'check-adapters': this.#adapters = this.#registry.list(); return this.getState();
+      case 'check-adapters': this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups(); return this.getState();
       case 'register': {
         if (this.#adapters.some(adapter => adapter.source === 'official' && adapter.manifestPath === params.path)) throw new Error('Bundled adapters are managed by the app');
         const adapter = this.#registry.register(params.path);

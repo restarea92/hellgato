@@ -12,7 +12,7 @@ export function inspectVirtualProfile(value: unknown) {
       typeof value.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.id) ||
       typeof value.name !== 'string' || !value.name.trim() || /[\u0000-\u001f]/u.test(value.name) || value.name.length > 63 ||
       typeof value.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(value.version) ||
-      (value.hostTargetRef === undefined ? !integer(value.productId, 2, 65535)
+      (value.hostTargetRef === undefined ? value.productId !== undefined && !integer(value.productId, 2, 65535)
         : value.hostTargetRef !== 'hellgato/mirabox-ten-key' || value.productId !== undefined)) throw new TypeError('Invalid virtual USB profile identity');
   const geometry = value.geometry;
   if (!fields(geometry, ['rows', 'columns', 'keyWidth', 'keyHeight', 'encoderCount', 'touchWidth', 'touchHeight']) ||
@@ -33,7 +33,7 @@ export function inspectVirtualProfile(value: unknown) {
   }));
   const strip = { x: 0, y: rows * keyHeight, width: touchWidth, height: touchHeight, logicalWidth: touchWidth, logicalHeight: touchHeight };
   const layout = { width, height, keys, encoderCount, ...(touchWidth ? { strip } : {}) };
-  return { id: value.id, name: value.name, version: value.version, driver: value.driver, layout, ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}),
+  return { id: value.id, name: value.name, version: value.version, driver: value.driver, layout, automaticProductId: value.productId === undefined && value.hostTargetRef === undefined, ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}),
     target: { id: value.id, protocol: 'virtual-usb', geometry: { rows, columns, keyWidth, keyHeight, encoderCount, touchWidth, touchHeight, keyCount: keys.length, productName: value.name },
       displays: [{ id: 'lcd', width, height, format: 'jpeg', partial: false }], config: { productId: value.productId } } };
 }
@@ -47,7 +47,7 @@ function dialList(value: unknown): value is [number, number, number][] {
 }
 
 export function inspectMiraboxProfile(value: unknown) {
-  if (!fields(value, ['schemaVersion', 'kind', 'id', 'name', 'version', 'driver', 'vendorId', 'productId', 'layout']))
+  if (!fields(value, ['schemaVersion', 'kind', 'id', 'name', 'version', 'driver', 'vendorId', 'productId', 'layout', 'hostTargetRef']))
     throw new TypeError('Invalid Mirabox profile fields');
   const { id, name, version, vendorId, productId, driver } = value;
   if (value.schemaVersion !== 3 || driver !== 'mirabox-n4-compatible' || value.kind !== 'hellgato-device-profile' || typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) ||
@@ -56,6 +56,11 @@ export function inspectMiraboxProfile(value: unknown) {
       !integer(vendorId, 1, 65535) || !integer(productId, 1, 65535))
     throw new TypeError('Invalid Mirabox N4 compatible profile');
   const physical = { id, name, vendorId, productId };
+  if (value.hostTargetRef !== undefined) {
+    if (value.hostTargetRef !== 'hellgato/mirabox-ten-key' || value.layout !== undefined)
+      throw new TypeError('A shared Mirabox host target requires the standard N4 layout');
+    return { id, name, version, driver, physical, hostTargetRef: value.hostTargetRef };
+  }
   if (value.layout === undefined) return { id, name, version, driver, physical };
   const layout = value.layout;
   if (!fields(layout, ['hostProductId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'keyInputs', 'keyRegions', 'dialInputs']) ||
@@ -69,7 +74,7 @@ export function inspectMiraboxProfile(value: unknown) {
       keyRegions.length !== keyInputs.length ||
       new Set(codes).size !== codes.length || new Set(keyRegions).size !== keyRegions.length)
     throw new TypeError('Invalid Mirabox region or input mapping');
-  return { id, name, version, driver, target, physical: { ...physical, layout: {
+  return { id, name, version, driver, target, automaticProductId: hostProductId === undefined, physical: { ...physical, layout: {
     rows: target.geometry.rows, columns: target.geometry.columns, keyWidth: target.geometry.keyWidth, keyHeight: target.geometry.keyHeight,
     keyInputs, keyRegions, dialInputs } } };
 }

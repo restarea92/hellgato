@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { inspectProfile } from './frame-adapter-profile.mjs';
-import { lineupFromAdapter } from './frame-lineup-config.mjs';
+import { collectDeviceLineups, lineupFromAdapter, modelIdForProduct, preferredUsbProductId } from './frame-lineup-config.mjs';
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -90,7 +90,7 @@ export class FrameAdapterRegistry {
   #bundledIds = new Set();
   #inspect(path, options) {
     const adapter = inspectFrameAdapter(path, options);
-    if (adapter.driver === 'virtual-usb' && !adapter.hostTargetRef) return adapter;
+    if (adapter.driver === 'virtual-usb' && !adapter.hostTargetRef) return this.#applySavedIdentity(adapter);
     if (!adapter.driver && !adapter.hostTargetRef) return adapter;
     if (!this.#bundledMirabox) throw new Error('Install the bundled Mirabox driver to use this profile');
     const base = inspectFrameAdapter(this.#bundledMirabox.path, { expectedManifestHash: this.#bundledMirabox.hash });
@@ -105,8 +105,33 @@ export class FrameAdapterRegistry {
     }
     if (!adapter.driver) return { ...adapter, target: base.target };
     const preset = adapter.physical ? ['--n4-profile', JSON.stringify(adapter.physical)] : ['--compat-model', adapter.model];
-    return { ...adapter, target: adapter.target ?? base.target, command: base.command, cwd: base.cwd,
-      args: [...base.args, ...preset], fakeArgs: ['--fake', ...preset] };
+    const target = adapter.target ?? structuredClone(base.target);
+    if (adapter.physical && !adapter.target && !adapter.hostTargetRef) {
+      delete target.lineup;
+      target.protocol = 'virtual-usb';
+      target.id = adapter.id;
+      target.geometry.productName = adapter.name;
+      adapter.automaticProductId = true;
+    }
+    return this.#applySavedIdentity({ ...adapter, target, command: base.command, cwd: base.cwd,
+      args: [...base.args, ...preset], fakeArgs: ['--fake', ...preset] });
+  }
+  #applySavedIdentity(adapter) {
+    if (adapter.automaticProductId) {
+      const saved = this.#records.find(record => record.id === adapter.id)?.usbProductId;
+      adapter.target.config.productId = Number.isInteger(saved) && saved >= 2 && saved <= 65535
+        ? saved : preferredUsbProductId(adapter.id);
+    }
+    return adapter;
+  }
+  lineups(excludeId) {
+    const adapters = [];
+    for (const record of this.#records) {
+      if (record.id === excludeId) continue;
+      try { adapters.push(this.resolve(record.id)); }
+      catch { continue; }
+    }
+    return collectDeviceLineups(adapters);
   }
   constructor(records = []) { this.#records = structuredClone(records); }
   records() { return structuredClone(this.#records); }
@@ -124,30 +149,40 @@ export class FrameAdapterRegistry {
     const adapter = this.#inspect(path);
     if (source !== 'official' && this.#bundledIds.has(adapter.id)) throw new TypeError('User packages cannot replace a bundled official adapter');
     const lineup = adapter.driver || adapter.hostTargetRef ? null : lineupFromAdapter(adapter);
-    if (lineup && source !== 'official')
-      throw new TypeError('New USB lineups must be included in the reviewed application installer');
-    if (lineup || adapter.target.protocol === 'virtual-usb') for (const record of this.#records) {
-      if (record.id === adapter.id) continue;
-      let existing;
-      try { existing = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash }); }
-      catch { continue; } // A changed or missing saved package cannot register a live model.
-      if (existing.target.protocol === 'virtual-usb' || adapter.target.protocol === 'virtual-usb') {
-        const vendorId = target => target.protocol === 'virtual-usb' ? 0x1209 : target.lineup?.vendorId;
-        if (vendorId(existing.target) === vendorId(adapter.target) &&
-            existing.target.config.productId === adapter.target.config.productId)
-          throw new TypeError('USB product ID conflicts with adapter ' + record.id);
+    if (lineup || adapter.target.protocol === 'virtual-usb') {
+      const existing = this.lineups(adapter.id);
+      const reserved = this.#records.filter(record => record.id !== adapter.id && record.usbProductId)
+        .map(record => record.usbProductId);
+      if (adapter.automaticProductId) {
+        const occupied = new Set(existing.filter(item => item.vendorId === 0x1209).map(item => item.productId));
+        for (const productId of reserved) occupied.add(productId);
+        const models = new Set(existing.map(item => item.modelId));
+        const first = adapter.target.config.productId;
+        let productId = first;
+        while (occupied.has(productId) || models.has(modelIdForProduct(productId))) {
+          productId = productId === 65535 ? 2 : productId + 1;
+          if (productId === first) throw new Error('All virtual USB product IDs are in use');
+        }
+        adapter.target.config.productId = productId;
       }
-      const other = existing.driver || existing.hostTargetRef ? null : lineupFromAdapter(existing);
-      if (lineup && other && (other.modelId === lineup.modelId ||
-          other.vendorId === lineup.vendorId && other.productId === lineup.productId))
-        throw new TypeError(`Device lineup conflicts with adapter ${record.id}`);
+      const saved = this.#records.find(record => record.id === adapter.id);
+      if (saved?.usbProductId && saved.usbProductId !== adapter.target.config.productId)
+        throw new TypeError('Updates must preserve the paired USB product ID');
+      const [requested] = collectDeviceLineups([adapter]);
+      if (requested.vendorId === 0x1209 && reserved.includes(requested.productId) ||
+          existing.some(item => item.modelId === requested.modelId ||
+          item.vendorId === requested.vendorId && item.productId === requested.productId))
+        throw new TypeError('Device lineup conflicts with a registered adapter');
     }
     if (source === 'official') this.#bundledIds.add(adapter.id);
     if (source === 'official' && adapter.id === 'mirabox' && !adapter.driver) {
       this.#bundledMirabox = { path: adapter.manifestPath, hash: adapter.manifestHash };
     }
-    const record = { id: adapter.id, name: adapter.name, source, manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
-    this.#records = [...this.#records.filter(item => item.id !== adapter.id), record];
+    const record = { id: adapter.id, name: adapter.name, source,
+      ...(adapter.target.protocol === 'virtual-usb' && { usbProductId: adapter.target.config.productId }), manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
+    const index = this.#records.findIndex(item => item.id === adapter.id);
+    if (index === -1) this.#records.push(record);
+    else this.#records[index] = record;
     return adapter;
   }
   unregister(id) { this.#records = this.#records.filter(record => record.id !== id); }

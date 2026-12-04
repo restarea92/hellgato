@@ -182,3 +182,28 @@ test('a virtual N4 uses the exact installed host model and rejects incompatible 
   writeFileSync(path, JSON.stringify(example));
   assert.throws(() => inspectAdapterPackage(path), /exact control geometry/);
 });
+
+test('compatible Mirabox identification alone allocates a stable unoccupied lineup alongside the official model', async t => {
+  const bundle = await adapterFixture(t, 'mirabox');
+  const { preferredUsbProductId } = await import('../apps/stream-dog/node/frame-lineup-config.mjs');
+  const occupied = preferredUsbProductId('new-board');
+  bundle.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  bundle.manifest.hostTarget.config.productId = occupied;
+  await bundle.save();
+  const registry = new FrameAdapterRegistry();
+  registry.register(bundle.path, { source: 'official' });
+  const data = { kind: 'hellgato-device-profile', schemaVersion: 3, driver: 'mirabox-n4-compatible',
+    id: 'new-board', name: 'New Board', version: '1.0.0', vendorId: 0xffff, productId: 0xffff };
+  const path = join(bundle.root, 'board.hga');
+  writeFileSync(path, JSON.stringify(data));
+  const { target } = registry.register(path);
+  assert.notEqual(target.config.productId, occupied);
+  assert.equal(target.geometry.productName, 'New Board');
+  assert.equal(registry.lineups().length, 2);
+  const restored = new FrameAdapterRegistry(registry.records());
+  restored.register(bundle.path, { source: 'official' });
+  assert.deepEqual(restored.lineups(), registry.lineups());
+  writeFileSync(path, JSON.stringify({ ...data, version: '2.0.0', name: 'Board Two' }));
+  assert.equal(restored.register(path).target.config.productId, target.config.productId);
+  assert.equal(restored.lineups().length, 2);
+});
