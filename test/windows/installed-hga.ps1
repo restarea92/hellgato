@@ -1,12 +1,13 @@
 param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence)
 $ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 $Evidence=(Resolve-Path $Evidence).Path
 $expected='9891fadadf4eb1a9e7f8820d25d55acb3c0ec7fe'
 if((git -C $SourceRoot rev-parse HEAD) -ne $expected){throw 'Wrong product source SHA'}
 $status=@{source=$expected;officialInstall='not-run';hellgatoInstall='not-run';runtimePreparation='not-run';restart='not-run';editor='not-run';assignment='not-run';physical='not-tested'}
-function Save-Status {$status|ConvertTo-Json -Depth 6|Set-Content "$Evidence/result.json"}
+function Save-Status {$status|ConvertTo-Json -Depth 6|Set-Content "$Evidence/result.json"; Write-Output ($status|ConvertTo-Json -Compress)}
 function Wait-Until([scriptblock]$Check,[string]$Failure){
  $deadline=(Get-Date).AddSeconds(60)
  do {if(& $Check){return};Start-Sleep -Milliseconds 500}while((Get-Date) -lt $deadline)
@@ -27,7 +28,7 @@ try {
  Save-Status
  & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'desktop-preflight'
  $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
- Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+ Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
  $signature=Get-AuthenticodeSignature $msi
  if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Official MSI signature invalid'}
  $signature|Select-Object Status,@{n='signer';e={$_.SignerCertificate.Subject}}|ConvertTo-Json|Set-Content "$Evidence/msi-signature.json"
@@ -36,6 +37,13 @@ try {
  $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
  if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
  $status.officialInstall='passed';Save-Status
+ Write-Output 'Installing the pinned signed USB/IP prerequisite on the disposable VM'
+ $usbSetup=Join-Path $env:RUNNER_TEMP 'hga-usbip.exe'
+ & "$SourceRoot/scripts/stream-dog/get-usbip-installer.ps1" -Destination $usbSetup
+ $usbProcess=Start-Process $usbSetup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010' -Wait -PassThru
+ if($usbProcess.ExitCode -notin @(0,3010)){throw 'USB/IP prerequisite installation failed'}
+ & "$env:ProgramFiles/USBip/usbip.exe" port
+ if($LASTEXITCODE){throw 'USB/IP prerequisite is not ready'}
  $installers=@(Get-ChildItem "$SourceRoot/dist/Hellgato-*-Setup.exe")
  if($installers.Count -ne 1){throw 'Expected exactly one locally built installer'}
  $p=Start-Process $installers[0].FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$Evidence+'/hellgato-install.log"')) -Wait -PassThru
