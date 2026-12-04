@@ -55,6 +55,9 @@ function stall() { throw new Error('Unsupported USB request'); }
 export class UsbPlusDevice extends EventEmitter {
   vendorId = DEFAULT_VID;
   productId = DEFAULT_PID;
+  #lcd;
+  #dialCount;
+  #keyRows;
   #keyColumns;
   #keys;
   #dialMask = 0;
@@ -72,10 +75,15 @@ export class UsbPlusDevice extends EventEmitter {
       throw new TypeError('A device layout and printable USB serial number are required');
     }
     const { rows, columns, keyCount } = target.geometry;
-    this.#keyColumns = extendedKeys === true && rows === KEY_ROWS && columns === 5 && keyCount === 10 ? 5 : 4;
-    this.#keys = Buffer.alloc(KEY_ROWS * this.#keyColumns);
+    if (!Number.isSafeInteger(rows) || rows < 1 || rows * columns !== keyCount || keyCount > 255)
+      throw new TypeError('USB key matrix must contain between 1 and 255 keys');
+    this.#keyRows = extendedKeys ? rows : KEY_ROWS;
+    this.#keyColumns = extendedKeys ? columns : 4;
+    this.#keys = Buffer.alloc(this.#keyRows * this.#keyColumns);
+    this.#lcd = target.displays?.find(display => display.id === 'lcd') ?? { width: 800, height: 480 };
+    this.#dialCount = target.protocol === 'virtual-usb' ? target.geometry.encoderCount : DIAL_COUNT;
     this.#superSpeed = superSpeed === true;
-    this.vendorId = target.lineup?.vendorId ?? DEFAULT_VID;
+    this.vendorId = target.lineup?.vendorId ?? (target.protocol === 'virtual-usb' ? 0x1209 : DEFAULT_VID);
     this.productId = target.config?.productId ?? DEFAULT_PID;
     if (!Number.isInteger(this.vendorId) || this.vendorId < 1 || this.vendorId > 65535 ||
         !Number.isInteger(this.productId) || this.productId < 1 || this.productId > 65535)
@@ -168,8 +176,8 @@ export class UsbPlusDevice extends EventEmitter {
         report.write(this.serialNumber, 2, 'ascii');
         break;
       case 8:
-        report.set([KEY_ROWS, this.#keyColumns], 1);
-        [120, 120, 800, 480].forEach((size, i) => report.writeUInt16LE(size, 3 + 2*i));
+        report.set([this.#keyRows, this.#keyColumns], 1);
+        [this.target.geometry.keyWidth, this.target.geometry.keyHeight, this.#lcd.width, this.#lcd.height].forEach((size, i) => report.writeUInt16LE(size, 3 + 2*i));
         report[11] = 24;
         break;
       case 10:
@@ -215,18 +223,22 @@ export class UsbPlusDevice extends EventEmitter {
   output(data) {
     if (!Buffer.isBuffer(data) || data.length < 8 || data.length > OUTPUT_BYTES || data[0] !== 2) return stall();
     const cmd = data[1], partial = cmd === 0x0c;
-    let surfaceId = 'touch', width = TOUCH_WIDTH, height = TOUCH_HEIGHT, region;
+    const geometry = this.target.geometry;
+    let surfaceId = 'touch', width = geometry.touchWidth ?? TOUCH_WIDTH, height = geometry.touchHeight ?? TOUCH_HEIGHT, region;
     if (cmd === 7) {
       if (data[2] >= this.#keys.length) return stall();
       const key = this.#physicalKey(data[2]);
       if (key < 0) return;
       surfaceId = `key:${key}`; width = this.target.geometry.keyWidth; height = this.target.geometry.keyHeight;
-    } else if (cmd === 8) { surfaceId = 'lcd'; height = 480; }
+    } else if (cmd === 8) {
+      surfaceId = 'lcd'; width = this.#lcd.width; height = this.#lcd.height;
+    }
     else if (partial) {
       if (data.length < 16) return stall();
       region = {x:data.readUInt16LE(2), y:data.readUInt16LE(4), width:data.readUInt16LE(6), height:data.readUInt16LE(8)};
       if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height) return stall();
     } else if (cmd !== 0x0b) return stall();
+    if (!width || !height) return stall();
     const stream = region ? [surfaceId,region.x,region.y,region.width,region.height].join('/') : surfaceId;
     const chunkIndex = data.readUInt16LE(partial ? 11 : 6), last = data[partial ? 10 : 3];
     const size = data.readUInt16LE(partial ? 13 : 4), header = partial ? 16 : 8;
@@ -264,7 +276,7 @@ export class UsbPlusDevice extends EventEmitter {
     } else if (input.type === 'dial') {
       if (!Number.isInteger(index) || index < 0 || index >= Math.min(DIAL_COUNT, this.target.geometry.encoderCount ?? 0)) return false;
       if (input.kind === 'rotate' && Number.isInteger(input.delta) && input.delta >= -128 && input.delta <= 127 && input.delta !== 0) {
-        this.emit('input', buildEncoderRotateReport(DIAL_COUNT, index, input.delta));
+        this.emit('input', buildEncoderRotateReport(this.#dialCount, index, input.delta));
       } else if (input.kind === 'pulse') {
         if (!(this.#dialMask & (1 << index))) {
           this.#pressDial(index, true); this.#pressDial(index, false);
@@ -273,8 +285,9 @@ export class UsbPlusDevice extends EventEmitter {
       else return false;
     } else if (input.type === 'touch' && ['tap','hold','swipe'].includes(input.gesture)) {
       const coords = input.gesture === 'swipe' ? [input.x,input.y,input.endX,input.endY] : [input.x,input.y];
-      if (!coords.every(Number.isFinite)) return false;
-      this.emit('input', buildTouchReport({...input, type:input.gesture}, TOUCH_WIDTH, TOUCH_HEIGHT));
+      const width = this.target.geometry.touchWidth ?? TOUCH_WIDTH, height = this.target.geometry.touchHeight ?? TOUCH_HEIGHT;
+      if (!width || !height || !coords.every(Number.isFinite)) return false;
+      this.emit('input', buildTouchReport({...input, type:input.gesture}, width, height));
     } else return false;
     return true;
   }
@@ -282,14 +295,14 @@ export class UsbPlusDevice extends EventEmitter {
   #pressDial(index, down) {
     if (down) this.#dialMask |= 1 << index;
     else this.#dialMask &= ~(1 << index);
-    this.emit('input', buildEncoderPressReport(DIAL_COUNT, this.#dialMask));
+    this.emit('input', buildEncoderPressReport(this.#dialCount, this.#dialMask));
   }
 
   releaseInputs() {
     const keysHeld = this.#keys.some(Boolean), dialsHeld = this.#dialMask !== 0;
     this.#keys.fill(0); this.#dialMask = 0;
     if (keysHeld) this.emit('input', this.#keyReport());
-    if (dialsHeld) this.emit('input', buildEncoderPressReport(DIAL_COUNT, 0));
+    if (dialsHeld) this.emit('input', buildEncoderPressReport(this.#dialCount, 0));
   }
 
   reset() {

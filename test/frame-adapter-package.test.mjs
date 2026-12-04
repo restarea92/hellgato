@@ -86,3 +86,99 @@ test('an external worker may reuse the bundled host target without registering a
   assert.equal(adapter.command, join(external.root, 'worker.bin'));
   assert.equal(registry.list().find(item => item.id === adapter.id).source, 'user');
 });
+
+test('a reviewed virtual profile connects, retains identity across updates and removes its device', async t => {
+  const fixture = await adapterFixture(t);
+  const example = new URL('../docs/adapters/examples/nine-key.hga', import.meta.url);
+  const profile = JSON.parse(readFileSync(example));
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
+    fake: true, hostTransport: 'usb' });
+  t.after(() => manager.close());
+  async function install(value) {
+    writeFileSync(fixture.path, JSON.stringify(value));
+    const review = inspectAdapterPackage(fixture.path);
+    assert.equal(review.safety, 'data-only');
+    return manager.command('install-package', { path: fixture.path, packageHash: review.packageHash, connect: true });
+  }
+  await install(profile);
+  const connected = manager.getState();
+  assert.equal(connected.runtime.state, 'running');
+  assert.equal(connected.layout.keys.length, 9);
+  assert.equal(connected.layout.encoderCount, 4);
+  assert.equal(connected.deviceConnected, false);
+  await install({ ...profile, version: '1.1.0', name: 'Updated Nine' });
+  const second = { ...profile, id: 'ten-key', productId: 2306,
+    geometry: { ...profile.geometry, rows: 2, columns: 5, touchWidth: 800, touchHeight: 100 } };
+  await install(second);
+  await assert.rejects(install({ ...second, id: 'conflict' }), /conflicts/);
+  assert.equal(manager.getState().sessions[0].layout.keys.length, 10);
+  assert.equal(manager.getState().settings.identity.childSerial, connected.settings.identity.childSerial);
+  await manager.command('unregister', { adapterId: second.id });
+  assert.equal(manager.getState().sessions.length, 0);
+  assert.equal(manager.getState().runtime.state, 'running');
+  await assert.rejects(install({ ...profile, geometry: { ...profile.geometry, rows: 0 } }), /geometry/);
+  await assert.rejects(install({ ...profile, entry: 'worker.exe' }), /identity/);
+});
+
+test('the bundled Mirabox worker receives validated USB IDs and region maps from a data-only HGA', async t => {
+  const bundle = await adapterFixture(t, 'mirabox');
+  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/mirabox-grid.hga', import.meta.url)));
+  const path = join(bundle.root, 'grid.hga');
+  writeFileSync(path, JSON.stringify(example));
+  const registry = new FrameAdapterRegistry();
+  const driver = registry.register(bundle.path, { source: 'official' });
+  const profile = registry.register(path);
+  assert.equal(profile.command, driver.command);
+  assert.equal(profile.args.at(-2), '--n4-profile');
+  const physical = JSON.parse(profile.args.at(-1));
+  assert.deepEqual(physical.layout.keyRegions, example.layout.keyRegions);
+  assert.equal(profile.target.geometry.keyCount, 9);
+  assert.equal(profile.target.config.productId, example.layout.hostProductId);
+  example.layout.keyInputs[0] = example.layout.dialInputs[0][0];
+  writeFileSync(path, JSON.stringify(example));
+  assert.throws(() => inspectAdapterPackage(path), /mapping/);
+});
+
+test('a failed replacement reconnects the reviewed version under its original pairing', async t => {
+  const fixture = await adapterFixture(t);
+  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const manager = new FrameRuntimeManager({ fake: true, hostTransport: 'usb', stateDir: fixture.root,
+    settingsPath: join(fixture.root, 'settings.json') }, { createSession: async ({ adapter }) => {
+    if (adapter.version === '2.0.0') throw new Error('USB import failed');
+    let stop;
+    const completion = new Promise(resolve => { stop = resolve; });
+    return { stop, completion };
+  } });
+  t.after(() => manager.close());
+  async function install(version) {
+    writeFileSync(fixture.path, JSON.stringify({ ...example, version }));
+    const { packageHash } = inspectAdapterPackage(fixture.path);
+    return manager.command('install-package', { path: fixture.path, packageHash, connect: true });
+  }
+  await install('1.0.0');
+  const before = manager.getState();
+  await assert.rejects(install('2.0.0'), /USB import failed/);
+  const after = manager.getState();
+  assert.equal(after.adapters[0].version, '1.0.0');
+  assert.equal(after.settings.identity.childSerial, before.settings.identity.childSerial);
+  assert.equal(after.runtime.state, 'running');
+});
+
+test('a virtual N4 uses the exact installed host model and rejects incompatible geometry', async t => {
+  const bundle = await adapterFixture(t, 'mirabox');
+  bundle.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
+  bundle.manifest.hostTarget.config.productId = 1;
+  await bundle.save();
+  const registry = new FrameAdapterRegistry();
+  registry.register(bundle.path, { source: 'official' });
+  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/ten-key.hga', import.meta.url)));
+  const path = join(bundle.root, 'virtual.hga');
+  writeFileSync(path, JSON.stringify(example));
+  const profile = registry.register(path);
+  assert.equal(profile.target.lineup.modelId, 'SDOG00001');
+  assert.equal(profile.layout.height, 480);
+  assert.equal(profile.layout.encoderCount, 4);
+  example.geometry.rows = 3;
+  writeFileSync(path, JSON.stringify(example));
+  assert.throws(() => inspectAdapterPackage(path), /exact control geometry/);
+});

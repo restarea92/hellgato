@@ -30,6 +30,10 @@ function validateTarget(id, target) {
   requireValue(geometry.keyCount <= 256 && geometry.rows * geometry.columns === geometry.keyCount &&
     Number.isSafeInteger(geometry.encoderCount) && geometry.encoderCount >= 0 && geometry.encoderCount <= 4, 'Invalid host control geometry');
   requireValue(Number.isSafeInteger(target.config.productId) && target.config.productId > 0 && target.config.productId <= 65535, 'Invalid host product ID');
+  if (target.protocol === 'virtual-usb') {
+    requireValue(target.lineup === undefined && target.config.productId >= 2 && geometry.keyCount <= 255,
+      'Custom USB targets require an independent product ID and at most 255 keys');
+  }
   lineupFromAdapter({ id, target });
 }
 
@@ -83,12 +87,22 @@ export class FrameAdapterRegistry {
   #bundledIds = new Set();
   #inspect(path, options) {
     const adapter = inspectFrameAdapter(path, options);
+    if (adapter.driver === 'virtual-usb' && !adapter.hostTargetRef) return adapter;
     if (!adapter.driver && !adapter.hostTargetRef) return adapter;
     if (!this.#bundledMirabox) throw new Error('Install the bundled Mirabox driver to use this profile');
     const base = inspectFrameAdapter(this.#bundledMirabox.path, { expectedManifestHash: this.#bundledMirabox.hash });
+    if (adapter.driver === 'virtual-usb') {
+      if (!base.target.lineup || !Object.entries(adapter.target.geometry).every(([key, value]) =>
+        key === 'productName' || base.target.geometry[key] === value))
+        throw new Error('Install the compatible bundled ten-key USB target');
+      const lcd = base.target.displays.find(display => display.id === 'lcd');
+      if (!lcd || lcd.width < adapter.layout.width || lcd.height < adapter.layout.height)
+        throw new Error('Bundled display cannot contain the declared controls');
+      return { ...adapter, layout: { ...adapter.layout, width: lcd.width, height: lcd.height }, target: base.target };
+    }
     if (!adapter.driver) return { ...adapter, target: base.target };
-    const preset = ['--compat-model', adapter.model];
-    return { ...adapter, target: base.target, command: base.command, cwd: base.cwd,
+    const preset = adapter.physical ? ['--n4-profile', JSON.stringify(adapter.physical)] : ['--compat-model', adapter.model];
+    return { ...adapter, target: adapter.target ?? base.target, command: base.command, cwd: base.cwd,
       args: [...base.args, ...preset], fakeArgs: ['--fake', ...preset] };
   }
   constructor(records = []) { this.#records = structuredClone(records); }
@@ -97,7 +111,8 @@ export class FrameAdapterRegistry {
     return this.#records.map(record => {
       try {
         const adapter = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash });
-        return { id: adapter.id, name: adapter.name, version: adapter.version, source: this.#bundledIds.has(adapter.id) ? 'official' : 'user', available: true, manifestPath: adapter.manifestPath };
+        return { id: adapter.id, name: adapter.name, version: adapter.version, source: this.#bundledIds.has(adapter.id) ? 'official' : 'user', available: true,
+          manifestPath: adapter.manifestPath };
       } catch (error) { return { id: record.id, name: record.name ?? record.id, source: record.source ?? 'user', available: false, error: error.message, manifestPath: record.manifestPath }; }
     });
   }
@@ -107,13 +122,19 @@ export class FrameAdapterRegistry {
     const lineup = adapter.driver || adapter.hostTargetRef ? null : lineupFromAdapter(adapter);
     if (lineup && source !== 'official')
       throw new TypeError('New USB lineups must be included in the reviewed application installer');
-    if (lineup) for (const record of this.#records) {
+    if (lineup || adapter.target.protocol === 'virtual-usb') for (const record of this.#records) {
       if (record.id === adapter.id) continue;
       let existing;
       try { existing = this.#inspect(record.manifestPath, { expectedManifestHash: record.manifestHash }); }
       catch { continue; } // A changed or missing saved package cannot register a live model.
+      if (existing.target.protocol === 'virtual-usb' || adapter.target.protocol === 'virtual-usb') {
+        const vendorId = target => target.protocol === 'virtual-usb' ? 0x1209 : target.lineup?.vendorId;
+        if (vendorId(existing.target) === vendorId(adapter.target) &&
+            existing.target.config.productId === adapter.target.config.productId)
+          throw new TypeError('USB product ID conflicts with adapter ' + record.id);
+      }
       const other = existing.driver || existing.hostTargetRef ? null : lineupFromAdapter(existing);
-      if (other && (other.modelId === lineup.modelId ||
+      if (lineup && other && (other.modelId === lineup.modelId ||
           other.vendorId === lineup.vendorId && other.productId === lineup.productId))
         throw new TypeError(`Device lineup conflicts with adapter ${record.id}`);
     }

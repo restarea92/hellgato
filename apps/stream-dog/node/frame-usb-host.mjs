@@ -9,7 +9,7 @@ import { UsbPlusDevice } from './frame-usb-plus-device.mjs';
 
 const execute = promisify(execFile);
 const options = { windowsHide: true, timeout: 10000, maxBuffer: 65536 };
-const plusTarget = target => target?.lineup?.template === 'streamdeck-plus' || target?.config?.productId === 0x84;
+const plusTarget = target => target?.protocol === 'virtual-usb' || target?.lineup?.template === 'streamdeck-plus' || target?.config?.productId === 0x84;
 
 export async function checkUsbClient(target) {
   if (!plusTarget(target)) throw new Error('USB/IP supports Stream Deck + protocol targets only');

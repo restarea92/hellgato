@@ -46,6 +46,7 @@ pub struct View {
     backup_serial: String,
     rename_backup: Option<(String, String)>,
     delete_backup: Option<(String, String)>,
+    remove_adapter: Option<String>,
     pub hitboxes: BTreeMap<String, Rect>,
     pub layout: Option<chrome::Layout>,
 }
@@ -187,6 +188,7 @@ impl View {
             backup_serial: String::new(),
             rename_backup: None,
             delete_backup: None,
+            remove_adapter: None,
             hitboxes: BTreeMap::new(),
             layout: None,
         }
@@ -227,6 +229,7 @@ impl View {
     fn select(&mut self, value: &Value, device: &Value) {
         self.rename_backup = None;
         self.delete_backup = None;
+        self.remove_adapter = None;
         self.selected = device_key(device);
         self.max_fps = owner(value, &device["adapterId"], &device["id"])
             .and_then(|state| state["settings"]["maxFps"].as_u64())
@@ -575,6 +578,19 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
                             if let Some(error)=adapter["error"].as_str(){ui.colored_label(ERROR,error);}
                             if self.button(ui,&format!("discover:{}",string(adapter,"id")),"기기 검색",available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
+                            if adapter["source"] == "user" {
+                                let id = string(adapter, "id");
+                                if self.remove_adapter.as_deref() == Some(id) {
+                                    ui.label("이 어댑터를 사용하는 기기의 연결을 해제하고 설치된 어댑터를 제거합니다.");
+                                    if self.button(ui, &format!("confirm-remove:{id}"), "제거 확인", available) {
+                                        actions.push(Action::Api("unregister", json!({"adapterId": id})));
+                                        self.remove_adapter = None;
+                                    }
+                                    if ui.button("취소").clicked() { self.remove_adapter = None; }
+                                } else if self.button(ui, &format!("remove:{id}"), "어댑터 제거", available) {
+                                    self.remove_adapter = Some(id.to_owned());
+                                }
+                            }
                             if show_virtual && self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
                                 let params = selected.filter(|device| device["adapterId"] == adapter["id"])
                                     .map(|device| device_params(device, json!({})))
@@ -798,6 +814,10 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                 ui.heading(if profile { "기기 프로필 추가" } else { "외부 어댑터 설치" });
                 ui.label(format!("{} · v{}", string(&state.review, "name"), string(&state.review, "version")));
                 ui.add_space(10.0);
+                let connect_profile = state.review["driver"] == "virtual-usb" || state.review["driver"] == "mirabox-n4-compatible";
+                if let Some(geometry) = state.review["geometry"].as_object() {
+                    ui.label(format!("{} × {} 키 · 노브 {}개", geometry["rows"], geometry["columns"], geometry["encoderCount"]));
+                }
                 if profile { ui.label(string(&state.review, "driver")); }
                 ui.colored_label(if profile { SUCCESS } else { ERROR }, string(&state.review, "warning"));
                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
@@ -823,10 +843,10 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     if self.button(ui, "cancel-package", "취소", true) {
                         actions.push(Action::DismissPackage);
                     }
-                    if self.button(ui, "trust-package", if profile { "프로필 추가" } else { "출처를 신뢰하며 설치" }, state.review["supportsPlatform"] == true) {
+                    if self.button(ui, "trust-package", if connect_profile { "추가하고 연결" } else if profile { "프로필 추가" } else { "출처를 신뢰하며 설치" }, state.review["supportsPlatform"] == true) {
                         actions.push(Action::Api("install-package", json!({
                             "path": state.review["path"], "packageHash": state.review["packageHash"],
-                            "acknowledgeExternalCode": !profile
+                            "acknowledgeExternalCode": !profile, "connect": connect_profile
                         })));
                     }
                 });

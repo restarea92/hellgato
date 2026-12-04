@@ -595,7 +595,7 @@ mod tests {
             actions,
             vec![Action::Api(
                 "install-package",
-                json!({"path":"C:/example.hga","packageHash":"reviewed-hash","acknowledgeExternalCode":true})
+                json!({"path":"C:/example.hga","packageHash":"reviewed-hash","acknowledgeExternalCode":true,"connect":false})
             )]
         );
         state.review["supportsPlatform"] = json!(false);

@@ -4,6 +4,7 @@
     "noEmit": true
   },
   "include": [
+    "apps/stream-dog/node/frame-profile-schema.mts",
     "test/architecture-core-types.mts",
     "test/architecture-session-types.mts",
     "packages/core/types/**/*.d.ts"

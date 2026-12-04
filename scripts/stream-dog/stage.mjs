@@ -60,7 +60,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   cpSync(resolve(sdk, 'node_modules'), resolve(destination, 'runtime/node_modules'), { recursive: true, dereference: true });
   copyPackage('sharp', createRequire(resolve(root, 'package.json')), resolve(destination, 'runtime/node_modules'), new Set());
   for (const entry of readdirSync(resolve(root, 'apps/stream-dog/node'))) {
-    if (/^(full-frame-|frame-).*\.mjs$/.test(entry) || entry === 'trace-log.mjs') cpSync(resolve(root, 'apps/stream-dog/node', entry), resolve(destination, 'runtime', entry));
+    if (/^(full-frame-|frame-).*\.mjs$/.test(entry) || entry === 'frame-profile-schema.mts' || entry === 'trace-log.mjs') cpSync(resolve(root, 'apps/stream-dog/node', entry), resolve(destination, 'runtime', entry));
   }
   const adapterRoot = resolve(destination, 'adapters/mirabox');
   cpSync(resolve(root, 'adapters/mirabox-rust/target/release/HellgatoMiraboxRustWorker.exe'), resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'));
@@ -92,7 +92,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   cpSync(resolve(root, 'installer/THIRD-PARTY-NOTICES.txt'), resolve(destination, 'THIRD-PARTY-NOTICES.txt'));
   mkdirSync(resolve(destination,'tools'),{recursive:true});
   for(const name of ['setup-user.ps1','setup-rust-user.ps1']) cpSync(resolve(root,'installer',name),resolve(destination,'tools',name));
-  for (const name of ['docs/guide.md', 'docs/adapters/frame-adapter-guide.md', 'docs/adapters/author-guide.ko.md', 'docs/compatibility/hardware-testing.md']) {
+  for (const name of ['docs/guide.md', 'docs/adapters/frame-adapter-guide.md', 'docs/adapters/author-guide.ko.md', 'docs/adapters/examples/nine-key.hga', 'docs/adapters/examples/ten-key.hga', 'docs/adapters/examples/mirabox-grid.hga', 'docs/compatibility/hardware-testing.md']) {
     const output = resolve(destination, name);
     mkdirSync(dirname(output), { recursive: true });
     cpSync(resolve(root, name), output);

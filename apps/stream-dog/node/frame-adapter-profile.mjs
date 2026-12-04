@@ -1,11 +1,14 @@
-// Profile packages select an application-owned driver preset. No package value
-// is interpreted as a path, command, executable argument, or host patch.
+import { inspectVirtualProfile, inspectMiraboxProfile } from './frame-profile-schema.mts';
+
+// Version 2 profile IDs retain their existing device pairings.
 const presets = new Map([
   ['mirabox-n4', { id: 'mirabox-n4-beta', model: 'n4' }],
   ['mirabox-n4-cn', { id: 'mirabox-n4-cn', model: 'n4-cn' }],
 ]);
 
 export function inspectProfile(value) {
+  if (value?.schemaVersion === 3 && value.driver === 'mirabox-n4-compatible') return inspectMiraboxProfile(value);
+  if (value?.schemaVersion === 3) return inspectVirtualProfile(value);
   const preset = presets.get(value?.driver);
   if (!preset || value.kind !== 'hellgato-device-profile' || value.schemaVersion !== 2 ||
       typeof value.name !== 'string' || !value.name.trim() || value.name.length > 120 ||

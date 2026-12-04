@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { connect } from 'node:net';
 import test from 'node:test';
+import sharp from 'sharp';
+import { FullFrameCompositor } from '../apps/stream-dog/node/full-frame-compositor.mjs';
 import { UsbIpServer } from '../apps/stream-dog/node/frame-usb-ip-server.mjs';
 
 function request(op, id) {
@@ -107,4 +109,39 @@ test('USB/IP discovery, exclusive import, control, both interrupt endpoints, unl
   const tooLarge = urb(8, { length: 100000 });
   c.socket.write(tooLarge);
   await once(server, 'detach');
+});
+
+test('a data-only HGA imports over loopback and exchanges a ninth key image and fourth dial report', { timeout: 5000 }, async t => {
+  const { fileURLToPath } = await import('node:url');
+  const { FrameAdapterRegistry } = await import('../apps/stream-dog/node/frame-adapter-registry.mjs');
+  const { UsbPlusDevice } = await import('../apps/stream-dog/node/frame-usb-plus-device.mjs');
+  const adapter = new FrameAdapterRegistry().register(fileURLToPath(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const device = new UsbPlusDevice({ target: adapter.target, serialNumber: 'HGTEST', extendedKeys: true });
+  const server = new UsbIpServer({ busId: 'nine-key', device });
+  t.after(() => server.stop());
+  const host = await client(t, await server.start());
+  host.socket.write(request(3, 'nine-key'));
+  const imported = await host.read(320);
+  assert.equal(imported.readUInt32BE(4), 0);
+  assert.equal(imported.readUInt16BE(310), adapter.target.config.productId);
+  const jpeg = await sharp({ create: { width: 120, height: 120, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
+  const header = Buffer.from([2, 7, 8, 1, 0, 0, 0, 0]);
+  header.writeUInt16LE(jpeg.length, 4);
+  const image = Buffer.concat([header, jpeg]);
+  const rendered = once(device, 'output');
+  host.socket.write(urb(1, { dir: 0, ep: 2, length: image.length, data: image }));
+  assert.equal((await host.read(48)).readInt32BE(20), 0);
+  const [frame] = await rendered;
+  const compositor = new FullFrameCompositor({ layout: adapter.layout, decodeImage: async bytes => {
+    const { info, data } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+    return { ...info, data };
+  } });
+  await compositor.applyKey(frame.surfaceId, Buffer.from(frame.data, 'base64'));
+  const canvas = compositor.snapshot();
+  assert.deepEqual([...canvas.data.subarray(0, 3)], [0, 0, 0]);
+  const ninth = 3 * (240 * canvas.width + 240);
+  assert.ok(canvas.data[ninth] > 245 && canvas.data[ninth + 1] < 5 && canvas.data[ninth + 2] < 5);
+  host.socket.write(urb(2));
+  assert.ok(device.submitInput({ type: 'dial', kind: 'rotate', index: 3, delta: -2 }));
+  assert.equal((await host.read(560)).readInt8(56), -2);
 });

@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { removeInstalledPackage } from './frame-adapter-package.mjs';
 import { FrameAdapterRegistry } from './frame-adapter-registry.mjs';
 import { FrameSessionSupervisor } from './frame-session-supervisor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
@@ -291,7 +292,7 @@ export class FrameRuntimeManager {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
       usbClient = await check(adapter.target);
     }
-    await this.#attachHost();
+    if (adapter.target.protocol !== 'virtual-usb') await this.#attachHost();
     if (signal.aborted) throw new Error('Connection cancelled');
     const target = structuredClone(adapter.target);
     Object.assign(target.config, { serialNumber: this.#settings.identity.dockSerial,
@@ -332,6 +333,7 @@ export class FrameRuntimeManager {
     return this.#discoverFresh(adapter);
   }
   async #discoverFresh(adapter) {
+    if (adapter.driver === 'virtual-usb') return [virtualFrameDevice(adapter.id, adapter.target)];
     if (this.#discover) return this.#discover(adapter);
     const process = new FrameAdapterProcess({ command: adapter.command,
       args: this.#config.fake ? adapter.fakeArgs ?? adapter.args : adapter.args, cwd: adapter.cwd });
@@ -373,6 +375,42 @@ export class FrameRuntimeManager {
       return child;
     } catch (error) {
       await child.close(); this.#children.delete(record.id); throw error;
+    }
+  }
+  async #connectInstalledProfile(adapter, previous) {
+    const device = virtualFrameDevice(adapter.id, adapter.target);
+    const devicesBefore = this.#devices;
+    if (this.#config.hostTransport !== 'usb') {
+      if (previous) this.#registry.register(previous.manifestPath); else this.#registry.unregister(adapter.id);
+      throw new Error('Virtual USB profiles require the USB/IP runtime');
+    }
+    const linkedBefore = [...(this.#settings.linkedSessions ?? [])];
+    const ownerBefore = this.#deviceOwner({ adapterId: adapter.id, deviceId: device.id });
+    const wasConnected = ownerBefore?.#supervisor.status().desired;
+    this.#devices = [...this.#devices.filter(item => item.adapterId !== adapter.id || item.id !== device.id), device];
+    let owner;
+    try {
+      owner = await this.#pair({ adapterId: adapter.id, deviceId: device.id });
+      if (previous?.manifestHash !== adapter.manifestHash) await owner.#supervisor.disconnect();
+      await owner.#supervisor.connectAndWait();
+      owner.#settings.connectionDesired = true;
+      owner.#save();
+    } catch (error) {
+      await owner?.#supervisor.disconnect();
+      if (previous) this.#registry.register(previous.manifestPath);
+      else this.#registry.unregister(adapter.id);
+      this.#devices = devicesBefore;
+      if (owner && !ownerBefore) {
+        owner.#settings.selectedAdapterId = null; owner.#settings.selectedDeviceId = null;
+        owner.#settings.connectionDesired = false;
+        if (owner !== this) {
+          await owner.close();
+          for (const [id, child] of this.#children) if (child === owner) this.#children.delete(id);
+          this.#settings.linkedSessions = linkedBefore;
+        }
+      } else if (wasConnected) ownerBefore.#supervisor.connect();
+      this.#saveAdapterRegistry();
+      throw error;
     }
   }
   async #command(action, params) {
@@ -501,8 +539,20 @@ export class FrameRuntimeManager {
           packageHash: params.packageHash,
           reserved: this.#adapters.filter(adapter => adapter.source === 'official').map(adapter => adapter.id),
         });
+        const previous = this.#registry.records().find(record => record.id === installed.id);
         const adapter = this.#registry.register(installed.manifestPath);
-        this.#saveAdapterRegistry(); return { adapterId: adapter.id };
+        if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
+          try { await this.#connectInstalledProfile(adapter, previous); }
+          catch (error) {
+            if (previous?.manifestPath !== adapter.manifestPath)
+              removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), adapter);
+            throw error;
+          }
+        }
+        this.#saveAdapterRegistry();
+        if (adapter.driver === 'virtual-usb' && params.connect === true && previous?.manifestPath !== adapter.manifestPath)
+          removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
+        return { adapterId: adapter.id };
       }
       case 'check-adapters': this.#adapters = this.#registry.list(); return this.getState();
       case 'register': {
@@ -518,11 +568,20 @@ export class FrameRuntimeManager {
           if (owner.#settings.selectedAdapterId !== registered.id) continue;
           await owner.#supervisor.disconnect();
           owner.#settings.connectionDesired = false;
+          owner.#settings.selectedAdapterId = null; owner.#settings.selectedDeviceId = null;
+          owner.#devices = owner.#devices.filter(device => device.adapterId !== registered.id);
         }
-        if (registered.id === this.#settings.selectedAdapterId) {
-          this.#settings.selectedAdapterId = null; this.#settings.selectedDeviceId = null;
+        this.#devices = this.#devices.filter(device => device.adapterId !== registered.id);
+        for (const [id, child] of this.#children) {
+          if (child.#settings.selectedAdapterId) continue;
+          await child.close();
+          this.#children.delete(id);
+          this.#settings.linkedSessions = this.#settings.linkedSessions.filter(record => record.id !== id);
         }
-        this.#registry.unregister(registered.id); this.#saveAdapterRegistry(); break;
+        const previous = this.#registry.records().find(record => record.id === registered.id);
+        this.#registry.unregister(registered.id); this.#saveAdapterRegistry();
+        removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
+        break;
       }
       case 'discover':
         {
