@@ -1,3 +1,5 @@
+import { prepareHostLineups } from './frame-host-lineups.mjs';
+import { encodeLineups } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -90,6 +92,7 @@ function validateSettings(value) {
 export class FrameRuntimeManager {
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
   #checkUsbClient;
+  #prepareHost;
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
@@ -100,10 +103,11 @@ export class FrameRuntimeManager {
   #frame = null;
   #frameSequence = 0;
   #streamOwner;
-  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient } = {}, savedSettings) {
+  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient, prepareHost = prepareHostLineups } = {}, savedSettings) {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     this.#checkUsbClient = checkUsbClient;
+    this.#prepareHost = prepareHost;
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
@@ -194,6 +198,32 @@ export class FrameRuntimeManager {
     for (const child of this.#children.values()) {
       child.#adapters = this.#adapters; child.#lineups = this.#lineups;
       child.#save();
+    }
+  }
+  #resolvedAdapters() {
+    return this.#registry.records().map(record => this.#registry.resolve(record.id));
+  }
+  async #registerAdapter(path) {
+    const records = this.#registry.records();
+    const before = this.#resolvedAdapters();
+    const adapter = this.#registry.register(path);
+    const connected = [this, ...this.#children.values()].filter(owner =>
+      owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
+    try {
+      for (const owner of connected) await owner.#supervisor.disconnect();
+      const after = this.#resolvedAdapters();
+      if (!encodeLineups(before).equals(encodeLineups(after))) await this.#prepareHost(this.#config, after);
+      for (const owner of connected) await owner.#supervisor.connectAndWait();
+      return adapter;
+    } catch (error) {
+      for (const owner of connected) await owner.#supervisor.disconnect();
+      this.#registry.restore(records);
+      try {
+        await this.#prepareHost(this.#config, before);
+        for (const owner of connected) await owner.#supervisor.connectAndWait();
+      }
+      catch (rollback) { throw new AggregateError([error, rollback], 'Host registration and recovery failed'); }
+      throw error;
     }
   }
   #publish() {
@@ -590,10 +620,17 @@ export class FrameRuntimeManager {
           reserved: this.#adapters.filter(adapter => adapter.source === 'official').map(adapter => adapter.id),
         });
         const previous = this.#registry.records().find(record => record.id === installed.id);
-        const adapter = this.#registry.register(installed.manifestPath);
+        let adapter;
+        try { adapter = await this.#registerAdapter(installed.manifestPath); }
+        catch (error) {
+          if (previous?.manifestPath !== installed.manifestPath)
+            removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), installed);
+          throw error;
+        }
         if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
           try { await this.#connectInstalledProfile(adapter, previous); }
           catch (error) {
+            await this.#prepareHost(this.#config, this.#resolvedAdapters());
             if (previous?.manifestPath !== adapter.manifestPath)
               removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), adapter);
             throw error;
@@ -607,13 +644,26 @@ export class FrameRuntimeManager {
       case 'check-adapters': this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups(); return this.getState();
       case 'register': {
         if (this.#adapters.some(adapter => adapter.source === 'official' && adapter.manifestPath === params.path)) throw new Error('Bundled adapters are managed by the app');
-        const adapter = this.#registry.register(params.path);
+        const adapter = await this.#registerAdapter(params.path);
         this.#saveAdapterRegistry(); return { adapterId: adapter.id };
       }
       case 'unregister': {
         const registered = this.#adapters.find(adapter => adapter.id === params.adapterId);
         if (!registered) break;
         if (registered.source === 'official') throw new Error('Bundled adapters are managed by the app');
+        const recordsBefore = this.#registry.records();
+        const adaptersBefore = this.#resolvedAdapters();
+        this.#registry.unregister(registered.id);
+        try {
+          const after = this.#resolvedAdapters();
+          if (!encodeLineups(adaptersBefore).equals(encodeLineups(after))) await this.#prepareHost(this.#config, after);
+        } catch (error) {
+          this.#registry.restore(recordsBefore);
+          try { await this.#prepareHost(this.#config, adaptersBefore); }
+          catch (rollback) { throw new AggregateError([error, rollback], 'Host removal and recovery failed'); }
+          throw error;
+        }
+
         for (const owner of [this, ...this.#children.values()]) {
           if (owner.#settings.selectedAdapterId !== registered.id) continue;
           await owner.#supervisor.disconnect();
@@ -628,7 +678,7 @@ export class FrameRuntimeManager {
           this.#children.delete(id);
           this.#settings.linkedSessions = this.#settings.linkedSessions.filter(record => record.id !== id);
         }
-        const previous = this.#registry.records().find(record => record.id === registered.id);
+        const previous = recordsBefore.find(record => record.id === registered.id);
         this.#registry.unregister(registered.id); this.#saveAdapterRegistry();
         removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
         break;

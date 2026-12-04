@@ -14,6 +14,18 @@ const DLL: &str = "version.dll";
 const PLAN: &str = "HellgatoStartup.plan";
 const LINEUP: &str = "HellgatoLineup.bin";
 const MANIFEST: &str = "HellgatoStartup.json";
+fn lineup_end(bytes: &[u8], trailer: usize) -> Result<usize> {
+    let invalid = || HostError::new("HOST_PLAN", "Invalid device lineup configuration");
+    if bytes.len() < 12 || &bytes[..8] != b"HGLINE1\0" {
+        return Err(invalid());
+    }
+    let count = u32::from_le_bytes(bytes[8..12].try_into().map_err(|_| invalid())?) as usize;
+    if count > 65534 || bytes.len() != 12 + count * 128 + trailer {
+        return Err(invalid());
+    }
+    Ok(12 + count * 128)
+}
+
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -132,9 +144,7 @@ pub fn prepare_bundled_layout(
     let lineup_bytes = lineup
         .map(|path| {
             let mut bytes = read(path)?;
-            if bytes.len() != 140 || &bytes[..8] != b"HGLINE1\0" {
-                return Err(HostError::new("HOST_PLAN", "Invalid bundled device lineup"));
-            }
+            lineup_end(&bytes, 0)?;
             let fields = crate::startup_plan::discover_lineup(&image)
                 .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?;
             bytes.extend_from_slice(b"HGLAYT1\0");
@@ -187,11 +197,9 @@ fn prepare_bytes(
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        if bytes.len() != 236
-            || &bytes[..8] != b"HGLINE1\0"
-            || bytes[8..12] != [1, 0, 0, 0]
-            || &bytes[140..148] != b"HGLAYT1\0"
-            || bytes[148..180] != Sha256::digest(&read(executable)?)[..]
+        let end = lineup_end(bytes, 96)?;
+        if &bytes[end..end + 8] != b"HGLAYT1\0"
+            || bytes[end + 8..end + 40] != Sha256::digest(&read(executable)?)[..]
         {
             return Err(HostError::new(
                 "HOST_PLAN",
@@ -372,6 +380,35 @@ pub fn remove(executable: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn lineup_records_allow_empty_single_and_multiple_models() {
+        for count in [0_u32, 1, 2, 65534] {
+            for trailer in [0, 96] {
+                let end = 12 + count as usize * 128;
+                let mut bytes = vec![0; end + trailer];
+                bytes[..8].copy_from_slice(b"HGLINE1\0");
+                bytes[8..12].copy_from_slice(&count.to_le_bytes());
+                assert_eq!(lineup_end(&bytes, trailer).unwrap(), end);
+                bytes.pop();
+                assert!(lineup_end(&bytes, trailer).is_err());
+                bytes.extend_from_slice(&[0, 0]);
+                assert!(lineup_end(&bytes, trailer).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_lineup_headers_are_rejected() {
+        for size in 0..12 {
+            assert!(lineup_end(&vec![0; size], 0).is_err());
+        }
+        let mut bytes = vec![0; 12];
+        assert!(lineup_end(&bytes, 0).is_err());
+        bytes[..8].copy_from_slice(b"HGLINE1\0");
+        bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(lineup_end(&bytes, 0).is_err());
+    }
 
     #[test]
     fn owned_lineup_is_removed_only_when_its_digest_matches() {

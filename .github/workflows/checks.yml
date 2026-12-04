@@ -88,6 +88,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Host worker checks failed' }
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --test
           if ($LASTEXITCODE) { throw 'Native startup checks failed' }
+          cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
+          if ($LASTEXITCODE) { throw 'Native lineup checks failed' }
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1
           if ($LASTEXITCODE) { throw 'Installer migration checks failed' }
           pnpm run typecheck

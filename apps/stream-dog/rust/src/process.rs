@@ -96,6 +96,13 @@ impl CoreProcess {
             .collect::<Vec<_>>());
         if !fake {
             config["hostProbe"] = serde_json::json!({"command":bundle.join(template["hostWorker"].as_str().ok_or("Missing host integration worker")?)});
+            if config["hostTransport"] == "usb" {
+                config["hostPreparation"] = serde_json::json!({
+                    "command": bundle.join(template["hostWorker"].as_str().ok_or("Missing host worker")?),
+                    "proxy": bundle.join(template["startupProxy"].as_str().ok_or("Missing startup proxy")?),
+                    "plan": bundle.join(template["startupPlan"].as_str().ok_or("Missing startup plan")?)
+                });
+            }
             config["nativeUi"] = serde_json::json!({"dllPath":bundle.join(template["nativeUi"].as_str().ok_or("Missing native extension")?),"configPath":state_dir.join("native-ui.json")});
         } else if fake {
             config["apiPort"] = serde_json::json!(0);

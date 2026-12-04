@@ -135,6 +135,7 @@ export class FrameAdapterRegistry {
   }
   constructor(records = []) { this.#records = structuredClone(records); }
   records() { return structuredClone(this.#records); }
+  restore(records) { this.#records = structuredClone(records); }
   list() {
     return this.#records.map(record => {
       try {

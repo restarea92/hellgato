@@ -663,3 +663,40 @@ test('a future bundle with the same ID preserves the existing personal adapter',
   assert.equal(adapter.manifestPath, user.path);
   assert.equal(adapter.source, 'user');
 });
+
+test('model registration prepares all lineups and restores the registry when preparation fails', async t => {
+  const first = await adapterFixture(t, 'first-lineup');
+  const second = await adapterFixture(t, 'second-lineup');
+  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
+  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
+  second.manifest.hostTarget.config.productId++;
+  await first.save(); await second.save();
+  const preparations = [];
+  let fail = true, rejectRemoval = false;
+  const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
+    builtInAdapters: [first.path], hostTransport: 'usb', fake: true }, {
+    prepareHost: async (_config, adapters) => {
+      preparations.push(adapters.map(adapter => adapter.id));
+      if (fail && adapters.length === 2) throw new Error('Host rejected new model');
+      if (rejectRemoval && adapters.length === 1) throw new Error('Host rejected removal');
+    },
+  });
+  t.after(() => manager.close());
+  await assert.rejects(manager.command('register', { path: second.path }), /Host rejected/);
+  assert.deepEqual(preparations, [['first-lineup', 'second-lineup'], ['first-lineup']]);
+  assert.equal(manager.getState().adapters.length, 1);
+  fail = false;
+  await manager.command('register', { path: second.path });
+  assert.equal(manager.getState().adapters.length, 2);
+  const count = preparations.length;
+  await manager.command('register', { path: second.path });
+  assert.equal(preparations.length, count);
+  rejectRemoval = true;
+  await assert.rejects(manager.command('unregister', { adapterId: 'second-lineup' }), /Host rejected removal/);
+  assert.equal(manager.getState().adapters.length, 2);
+  assert.deepEqual(preparations.at(-1), ['first-lineup', 'second-lineup']);
+  rejectRemoval = false;
+  await manager.command('unregister', { adapterId: 'second-lineup' });
+  assert.deepEqual(preparations.at(-1), ['first-lineup']);
+  assert.equal(manager.getState().adapters.length, 1);
+});

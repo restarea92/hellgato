@@ -91,8 +91,6 @@ volatile LONG gLineupFailure;
 volatile LONG gGuiHandled;
 volatile LONG gUsbRegistered;
 volatile LONG gGuiRegistered;
-alignas(8) BYTE gStreamDogModel[0x58]{};
-alignas(8) BYTE gStreamDogGuiModel[0x80]{};
 #pragma pack(push, 1)
 struct LineupConfig {
     char modelId[16];
@@ -104,7 +102,13 @@ struct LineupConfig {
 };
 #pragma pack(pop)
 static_assert(sizeof(LineupConfig) == 128, "Lineup config layout changed");
-LineupConfig gLineup{};
+struct RegisteredModel {
+    LineupConfig config{};
+    alignas(8) BYTE model[0x58]{};
+    alignas(8) BYTE gui[0x80]{};
+    BYTE* factory = nullptr;
+};
+std::vector<RegisteredModel> gModels;
 struct LineupLayout {
     DWORD lineupGateRva, guiGateRva, guiRegistryConstructorRva, guiRegistryInsertRva;
     DWORD guiPairConstructorRva, viewFactoryRva, plusViewConstructorRva, hostAllocateRva;
@@ -124,10 +128,16 @@ void read_lineup_config() {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     require(file != INVALID_HANDLE_VALUE, PlanMissing);
-    BYTE bytes[12 + sizeof(LineupConfig) + 8 + 32 + sizeof(LineupLayout)]{};
+    const DWORD lengthBytes = GetFileSize(file, nullptr);
+    if (lengthBytes < 108 || lengthBytes > 12 + 65534 * sizeof(LineupConfig) + 96) {
+        CloseHandle(file);
+        throw Failure{PlanInvalid};
+    }
+    std::vector<BYTE> storage(lengthBytes);
+    BYTE* bytes = storage.data();
     DWORD received = 0;
-    const bool complete = ReadFile(file, bytes, sizeof(bytes), &received, nullptr) &&
-                          received == sizeof(bytes);
+    const bool complete = ReadFile(file, bytes, lengthBytes, &received, nullptr) &&
+                          received == lengthBytes;
     BYTE extra = 0;
     DWORD trailing = 0;
     const bool noTrailing = ReadFile(file, &extra, 1, &trailing, nullptr) && trailing == 0;
@@ -136,9 +146,11 @@ void read_lineup_config() {
     uint32_t count = 0;
     std::memcpy(&count, bytes + 8, sizeof(count));
     require(complete && noTrailing && std::memcmp(bytes, magic, sizeof(magic)) == 0 &&
-            count == 1, PlanInvalid);
-    std::memcpy(&gLineup, bytes + 12, sizeof(gLineup));
-    constexpr size_t layoutOffset = 12 + sizeof(LineupConfig);
+            count <= 65534 && lengthBytes == 12 + count * sizeof(LineupConfig) + 96, PlanInvalid);
+    gModels.resize(count);
+    for (size_t i = 0; i < count; ++i)
+        std::memcpy(&gModels[i].config, bytes + 12 + i * sizeof(LineupConfig), sizeof(LineupConfig));
+    const size_t layoutOffset = 12 + count * sizeof(LineupConfig);
     const BYTE layoutMagic[]{'H','G','L','A','Y','T','1',0};
     require(std::memcmp(bytes + layoutOffset, layoutMagic, sizeof(layoutMagic)) == 0 &&
             std::memcmp(bytes + layoutOffset + 8, gRuntime->plan.hash.data(), 32) == 0,
@@ -153,15 +165,23 @@ void read_lineup_config() {
     for (DWORD rva : fields) require(rva && rva < gImageSize, PlanInvalid);
     require(gLayout.plusPairStackOffset >= 0x100 &&
             gLayout.plusPairStackOffset < 0x8000, PlanInvalid);
+    for (size_t index = 0; index < gModels.size(); ++index) {
+        const auto& gLineup = gModels[index].config;
     require(gLineup.modelId[9] == 0 && gLineup.productName[0] &&
             std::memchr(gLineup.productName, 0, sizeof(gLineup.productName)) &&
             gLineup.vendorId && gLineup.vendorId != 0x0fd9 && gLineup.productId &&
-            gLineup.rows == 2 && (gLineup.columns == 4 || gLineup.columns == 5) &&
+            gLineup.rows && gLineup.columns && gLineup.rows * gLineup.columns <= 255 &&
             gLineup.encoders == 4 && gLineup.keyWidth == 120 && gLineup.keyHeight == 120 &&
             gLineup.touchWidth == 800 && gLineup.touchHeight == 100, PlanInvalid);
     for (size_t i = 0; i < 9; ++i)
         require((gLineup.modelId[i] >= 'A' && gLineup.modelId[i] <= 'Z') ||
                 (gLineup.modelId[i] >= '0' && gLineup.modelId[i] <= '9'), PlanInvalid);
+        for (size_t previous = 0; previous < index; ++previous) {
+            const auto& other = gModels[previous].config;
+            require(std::memcmp(other.modelId, gLineup.modelId, 10) != 0 &&
+                    (other.vendorId != gLineup.vendorId || other.productId != gLineup.productId), PlanInvalid);
+        }
+    }
 }
 
 void* stream_dog_view_factory(const BYTE* model) {
@@ -170,7 +190,8 @@ void* stream_dog_view_factory(const BYTE* model) {
     std::memcpy(&capacity, model + 0x18, sizeof(capacity));
     const char* value = capacity <= 15 ? reinterpret_cast<const char*>(model)
                                        : *reinterpret_cast<const char* const*>(model);
-    if (length == 9 && value && std::memcmp(value, gLineup.modelId, length) == 0) {
+    if (length == 9 && value && std::any_of(gModels.begin(), gModels.end(),
+        [value](const RegisteredModel& model) { return std::memcmp(value, model.config.modelId, 9) == 0; })) {
         using Allocate = void* (*)(size_t);
         using Construct = void* (*)(void*);
         auto allocate = reinterpret_cast<Allocate>(gImage + gLayout.hostAllocateRva);
@@ -208,18 +229,18 @@ void install_view_factory_hook(Runtime& runtime) {
     require(write_code(target, jump, sizeof(jump)), WriteFailed);
 }
 
-void* stream_dog_factory(void* descriptor) {
+void* stream_dog_factory(void* descriptor, const LineupConfig* config) {
     using Factory = void* (*)(void*);
     auto factory = reinterpret_cast<Factory>(gImage + gLayout.plusFactoryRva);
     auto* device = static_cast<BYTE*>(factory(descriptor));
     if (device) {
-        const DWORD columns = gLineup.columns;
-        std::memcpy(device + 0x94, &columns, sizeof(columns));
+        const DWORD grid[]{config->columns, config->rows};
+        std::memcpy(device + 0x94, grid, sizeof(grid));
     }
     return device;
 }
 
-void check_lineup_collision(const BYTE* begin, const BYTE* end) {
+void check_lineup_collision(const BYTE* begin, const BYTE* end, const LineupConfig& gLineup) {
     require(begin && end && end > begin && (end - begin) % 0x58 == 0 &&
             end - begin <= 128 * 0x58, ModelMismatch);
     const uint64_t requestedUsb = static_cast<uint64_t>(gLineup.productId) << 16 | gLineup.vendorId;
@@ -248,8 +269,11 @@ void check_lineup_collision(const BYTE* begin, const BYTE* end) {
     }
 }
 
-void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* originalEnd) {
-    check_lineup_collision(originalBegin, originalEnd);
+void register_stream_dog_model(void* context, const BYTE* originalBegin, const BYTE* originalEnd,
+                               RegisteredModel& registered) {
+    const auto& gLineup = registered.config;
+    auto& gStreamDogModel = registered.model;
+    check_lineup_collision(originalBegin, originalEnd, gLineup);
     using Insert = void (*)(void*, BYTE*, BYTE*);
     auto insert = reinterpret_cast<Insert>(gImage + gLayout.modelRegistryInsertRva);
 
@@ -305,7 +329,20 @@ void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* o
     require(seen == 15 && node == sentinel, ModelMismatch);
 
     const uint64_t name = reinterpret_cast<uint64_t>(gLineup.modelId);
-    const uint64_t constructor = reinterpret_cast<uint64_t>(&stream_dog_factory);
+    // The host factory ABI has one argument. Bind this model as the second x64 argument.
+    BYTE thunk[]{0x48, 0xba, 0,0,0,0,0,0,0,0, 0x48, 0xb8, 0,0,0,0,0,0,0,0, 0xff, 0xe0};
+    const auto config = reinterpret_cast<uint64_t>(&registered.config);
+    const auto factoryAddress = reinterpret_cast<uint64_t>(&stream_dog_factory);
+    std::memcpy(thunk + 2, &config, 8);
+    std::memcpy(thunk + 12, &factoryAddress, 8);
+    registered.factory = static_cast<BYTE*>(VirtualAlloc(nullptr, sizeof(thunk),
+        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    require(registered.factory != nullptr, AllocationFailed);
+    std::memcpy(registered.factory, thunk, sizeof(thunk));
+    DWORD previousProtection = 0;
+    require(VirtualProtect(registered.factory, sizeof(thunk), PAGE_EXECUTE_READ, &previousProtection) &&
+            FlushInstructionCache(GetCurrentProcess(), registered.factory, sizeof(thunk)), WriteFailed);
+    const uint64_t constructor = reinterpret_cast<uint64_t>(registered.factory);
     const uint64_t enabled = 1;
     std::memcpy(gStreamDogModel, &name, sizeof(name));
     std::memcpy(gStreamDogModel + 8, &constructor, sizeof(constructor));
@@ -319,7 +356,9 @@ void register_stream_dog(void* context, const BYTE* originalBegin, const BYTE* o
     insert(context, gStreamDogModel, gStreamDogModel + sizeof(gStreamDogModel));
 }
 
-void register_stream_dog_gui(const BYTE* plusPair) {
+void register_stream_dog_gui_model(const BYTE* plusPair, RegisteredModel& registered) {
+    const auto& gLineup = registered.config;
+    auto& gStreamDogGuiModel = registered.gui;
     using ConstructPair = void* (*)(void*, const void*, const void*);
     using Insert = void (*)(void*, BYTE*, BYTE*);
     auto construct = reinterpret_cast<ConstructPair>(gImage + gLayout.guiPairConstructorRva);
@@ -344,21 +383,30 @@ void register_stream_dog_gui(const BYTE* plusPair) {
     const size_t count = static_cast<size_t>(gLineup.columns) * gLineup.rows;
     auto* expanded = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, count * 8));
     require(expanded != nullptr, AllocationFailed);
-    int32_t points[20]{};
+    std::vector<int32_t> points(count * 2);
     for (size_t i = 0; i < count; ++i) {
         points[i * 2] = 13 + static_cast<int32_t>(i % gLineup.columns) *
-            (gLineup.columns == 5 ? 164 : 219);
+            (gLineup.columns > 1 ? 657 / (gLineup.columns - 1) : 0);
         points[i * 2 + 1] = 12 + static_cast<int32_t>(i / gLineup.columns) * 160;
     }
-    std::memcpy(expanded, points, sizeof(points));
-    const uint32_t width = gLineup.columns;
+    std::memcpy(expanded, points.data(), count * 8);
+    const uint32_t width = gLineup.columns, height = gLineup.rows;
     BYTE* end = expanded + count * 8;
     std::memcpy(descriptors + 4, &width, sizeof(width));
+    std::memcpy(descriptors + 8, &height, sizeof(height));
     std::memcpy(descriptors + 56, &expanded, sizeof(expanded));
     std::memcpy(descriptors + 64, &end, sizeof(end));
     std::memcpy(descriptors + 72, &end, sizeof(end));
     insert(nullptr, gStreamDogGuiModel, gStreamDogGuiModel + sizeof(gStreamDogGuiModel));
 }
+void register_stream_dog(void* context, const BYTE* begin, const BYTE* end) {
+    for (auto& model : gModels) register_stream_dog_model(context, begin, end, model);
+}
+
+void register_stream_dog_gui(const BYTE* plusPair) {
+    for (auto& model : gModels) register_stream_dog_gui_model(plusPair, model);
+}
+
 #endif
 INIT_ONCE gVersionOnce = INIT_ONCE_STATIC_INIT;
 HMODULE gSystemVersion;
@@ -803,7 +851,7 @@ void prepare_model() {
     require(HeapValidate(GetProcessHeap(), 0, candidate.coordinates) != FALSE, ModelMismatch);
     runtime.replacement = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, 80));
     require(runtime.replacement != nullptr, AllocationFailed);
-    int32_t points[20]{};
+    std::vector<int32_t> points(count * 2);
     for (size_t i = 0; i < 10; ++i) {
         points[i * 2] = 13 + static_cast<int32_t>(i % 5) * 164;
         points[i * 2 + 1] = 12 + static_cast<int32_t>(i / 5) * 160;
