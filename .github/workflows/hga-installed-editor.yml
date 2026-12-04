@@ -258,6 +258,13 @@ jobs:
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase register-models
       env:
         EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+    - name: Wait for the prepared editor window
+      timeout-minutes: 2
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase wait-editor
+      env:
+        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
     - name: Connect N4 Pro
       timeout-minutes: 2
       shell: powershell

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models','register-models','connect-model','select-models','assign-model','input-model','verify-five')][string]$Phase,[switch]$KeyOnly,[string]$Model,[switch]$TwoModels)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models','register-models','wait-editor','connect-model','select-models','assign-model','input-model','verify-five')][string]$Phase,[switch]$KeyOnly,[string]$Model,[switch]$TwoModels)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -155,18 +155,21 @@ function Get-TestModels {
 }
 function Register-FiveModels {
  $runtime=Read-Runtime
- if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Model registration requires a fresh disconnected runtime'}
+ if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.runtime.desired}).Count){throw 'Model registration requires a fresh disconnected runtime'}
  foreach($item in (Get-TestModels|Where-Object {$_.path})){
   $review=(Command 'inspect-package' @{path=$item.path}).result
   if(-not $review.packageHash){throw "Could not review $($item.id)"}
   Command 'install-package' @{path=$item.path;packageHash=$review.packageHash;connect=$false}|Out-Null
   Write-Host "Registered without connecting: $($item.id)"
  }
- $hostProcess=@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0)
- if($hostProcess.Count -ne 1){throw 'Expected one editor after registration'}
- $status.preparedHostPid=$hostProcess[0].Id
  $status.modelPreparation='five-registered-before-first-connection'
  $status.reconnection='separate-test-not-run'
+ Save-Status
+}
+function Wait-PreparedEditor {
+ if(-not @(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count){Start-Process $hostExe}
+ Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Prepared editor window did not appear'
+ $status.preparedHostPid=(Get-Process StreamDeck|Where-Object MainWindowHandle -NE 0|Select-Object -First 1).Id
  Save-Status
 }
 function Connect-TestModel([string]$Id){
@@ -201,6 +204,7 @@ function Select-TestModels([switch]$PairOnly){
 }
 function Prepare-FiveModels {
  Register-FiveModels
+ Wait-PreparedEditor
  foreach($item in (Get-TestModels)){Connect-TestModel $item.id}
  Select-TestModels
 }
@@ -314,7 +318,7 @@ try {
  if($Phase -in @('square','all-models') -and $options.variant -eq 'three-model-grid' -and $status.deviceSelection -ne 'all-five-and-return-verified'){
   throw 'Device selection preflight did not complete; capture phases require it'
  }
- if($Phase -in @('touch','square','all-models','register-models','connect-model','select-models','assign-model','input-model','verify-five')){
+ if($Phase -in @('touch','square','all-models','register-models','wait-editor','connect-model','select-models','assign-model','input-model','verify-five')){
   $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
   $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
   if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
@@ -322,6 +326,7 @@ try {
  }
  switch($Phase){
   'register-models' {Register-FiveModels}
+  'wait-editor' {Wait-PreparedEditor}
   'connect-model' {
    if($Model -notin @((Get-TestModels).id)){throw 'Unknown test model'}
    Connect-TestModel $Model
@@ -546,7 +551,7 @@ try {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
  if($control){try {
   $runtime=Read-Runtime
-  $connections=@(@($runtime)+@($runtime.sessions)|Select-Object @{n='adapter';e={$_.settings.selectedAdapterId}},hostConnected,manager,errors)
+  $connections=@(@($runtime)+@($runtime.sessions)|Select-Object @{n='adapter';e={$_.settings.selectedAdapterId}},hostConnected,runtime,errors)
   Write-Host ('Connection diagnostics: '+($connections|ConvertTo-Json -Depth 6 -Compress))
  }catch{Write-Warning 'Connection diagnostics unavailable'}}
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
