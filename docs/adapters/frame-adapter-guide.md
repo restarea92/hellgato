@@ -15,7 +15,13 @@ dependencies. Do not depend on a developer's absolute paths.
 
 In 0.6.0-beta.1 an adapter can register a device name and layout in the Stream Deck editor. Its geometry declares the key rows and columns, key image size, encoder count, and touch strip dimensions. A button-only profile sets the encoder count and both touch dimensions to zero. The worker or compatible driver handles the device’s USB input and display mapping.
 
-The Korean author guide includes example profiles. The capture gallery compares the editor with the composed frame for five virtual devices before and after pressing every key. [Beta author guide](https://github.com/restarea92/hellgato/blob/b079c9d4cad101bc4454995bbdb2abc9582b8bda/docs/adapters/author-guide.ko.md) · [Five-model gallery](five-model-validation.ko.md)
+The 4×4 example below uses a numbered test action. Pressing a key fills its background in the composed frame.
+
+| Before input | After all 16 keys |
+| --- | --- |
+| ![Numbered outlines on the 4×4 keypad](images/five-models/coexist-square-initial-composite.jpg) | ![The same 16 keys with filled backgrounds](images/five-models/coexist-square-all-pressed-composite.jpg) |
+
+[Beta author guide and profiles](https://github.com/restarea92/hellgato/blob/3131521661ffd671a2a1bc822873c7ff7ce58c17/docs/adapters/author-guide.ko.md) · [Windows verification](https://github.com/restarea92/hellgato/actions/runs/47388410883)
 
 ## Protocol
 
