@@ -118,6 +118,46 @@ function Test-SquareInput($item){
     }finally{$composite.Dispose()}
   }
 }
+function Read-Runtime {
+ Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"} -TimeoutSec 15
+}
+function Prepare-TestModel($item){
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+ if($item.path){
+  $review=(Command 'inspect-package' @{path=$item.path}).result
+  if(-not $review.packageHash){throw "Could not review $($item.name) profile"}
+  Command 'install-package' @{path=$item.path;packageHash=$review.packageHash;connect=$true}|Out-Null
+ }else{
+  Command 'virtual-device' @{adapterId=$item.id}|Out-Null
+ }
+ Wait-Until {
+  $runtime=Read-Runtime
+  $sessions=@($runtime.sessions|Where-Object {$_.settings.selectedAdapterId -eq $item.id -and $_.hostConnected})
+  $sessions.Count -gt 0 -or ($runtime.settings.selectedAdapterId -eq $item.id -and $runtime.hostConnected)
+ } "$($item.name) did not connect over the existing virtual device interface"
+ Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} "$($item.name) editor window unavailable"
+}
+function Test-AllSquareAssignments($item){
+ Prepare-TestModel $item
+ & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+ & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label
+ $before="$($item.label)-before-input"
+ $after="$($item.label)-after-input"
+ $seq=Save-Composite $before $item
+ Snapshot $before
+ $last=$item.rows*$item.columns-1
+ Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='down'}}|Out-Null
+ Start-Sleep -Milliseconds 100
+ Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='up'}}|Out-Null
+ Start-Sleep -Seconds 2
+ $updated=Save-Composite $after $item $seq
+ Snapshot $after
+ if($seq -lt 1 -or $updated -le $seq){throw "$($item.name) did not return a new runtime frame for the representative key"}
+ if((Get-FileHash -LiteralPath "$Evidence/$before-composite.jpg").Hash -eq (Get-FileHash -LiteralPath "$Evidence/$after-composite.jpg").Hash){throw "$($item.name) representative key did not change the runtime image"}
+ $status[$item.label]="verified $($item.rows*$item.columns) saved key bindings and representative frame change"
+ Save-Status
+}
+
 $state="$env:USERPROFILE/AppData/Local/Hellgato/stream-dog-rust"
 $app="$env:ProgramFiles/Hellgato/HellgatoStreamDog.exe"
 $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
@@ -131,7 +171,7 @@ $options=if(Test-Path $modePath){Get-Content $modePath -Raw|ConvertFrom-Json}els
 $variant=if($options){$options.variant}else{'combined'}
 $hostVersion=if($options -and $options.hostVersion){$options.hostVersion}else{'7.6.0'}
 if($hostVersion -notin @('7.6.0','7.6.1')){throw 'Unknown official Stream Deck version'}
-if($variant -notin @('combined','square-folder','square-plugin','touch-plugin')){throw 'Unknown Windows acceptance variant'}
+if($variant -notin @('combined','square-folder','square-plugin','touch-plugin','three-model-grid')){throw 'Unknown Windows acceptance variant'}
 $status.phase=$Phase
 $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
@@ -216,6 +256,13 @@ try {
    $status.launch='passed';Save-Status
   }
   'touch' {
+   if($variant -eq 'three-model-grid'){
+    $currentAdapter='mirabox'
+    Test-AllSquareAssignments @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;dials=4;label='grid-n4-pro'}
+    $currentAdapter='n4-cn-example'
+    Test-AllSquareAssignments @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;dials=4;label='grid-n4-cn';path=(Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga')}
+    break
+   }
    if($variant -notin @('combined','touch-plugin')){ $status.touchVariant='skipped-isolated-square'; Save-Status; break }
   $before=Get-Process StreamDeck
   if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}
@@ -248,6 +295,16 @@ try {
   }
   }
   'square' {
+   if($variant -eq 'three-model-grid'){
+    $currentAdapter='sixteen-key-six-dial'
+    Test-AllSquareAssignments @{id=$currentAdapter;name='Sixteen Key Six Dial';rows=2;columns=8;dials=6;label='grid-six-dial';path=(Join-Path $PSScriptRoot 'fixtures/sixteen-key-six-dial.hga')}
+    $required=@('mirabox','n4-cn-example','sixteen-key-six-dial')
+    $lineups=@((Read-Runtime).lineups|Where-Object {$_.adapterId -in $required})
+    if(@($lineups.adapterId|Sort-Object -Unique).Count -ne 3 -or @($lineups.modelId|Sort-Object -Unique).Count -ne 3){throw 'The three adapters did not keep distinct virtual model IDs'}
+    $status.distinctModels='three'
+    Save-Status
+    break
+   }
    if($variant -eq 'touch-plugin'){ $status.squareVariant='skipped-isolated-touch'; Save-Status; break }
   $currentAdapter='square-sixteen-key'
   $squarePath=Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'

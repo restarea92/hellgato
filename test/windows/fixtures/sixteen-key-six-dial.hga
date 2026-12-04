@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 3,
+  "kind": "hellgato-device-profile",
+  "driver": "virtual-usb",
+  "id": "sixteen-key-six-dial",
+  "name": "Sixteen Key Six Dial",
+  "version": "1.0.0",
+  "geometry": {
+    "rows": 2,
+    "columns": 8,
+    "keyWidth": 120,
+    "keyHeight": 120,
+    "encoderCount": 6,
+    "touchWidth": 960,
+    "touchHeight": 100
+  },
+  "layout": {
+    "width": 960,
+    "height": 340
+  }
+}
