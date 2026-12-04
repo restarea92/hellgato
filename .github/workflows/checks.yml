@@ -117,6 +117,8 @@ jobs:
           $setup = Join-Path $env:RUNNER_TEMP 'usbip-setup.exe'
           ./scripts/stream-dog/get-usbip-installer.ps1 -Destination $setup
           $process = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010' -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "USB/IP setup exited with $($process.ExitCode)" }
+          if ($process.ExitCode -notin @(0, 3010)) { throw "USB/IP setup exited with $($process.ExitCode)" }
+          & "$env:ProgramFiles/USBip/usbip.exe" port
+          if ($LASTEXITCODE) { throw "USB/IP controller is unavailable after setup (installer code $($process.ExitCode))" }
       - name: Import and remove a reviewed HGA through Windows Plug and Play
         run: node test/windows/virtual-usb.mjs
