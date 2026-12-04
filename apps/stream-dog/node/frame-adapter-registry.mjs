@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { inspectProfile } from './frame-adapter-profile.mjs';
-import { collectDeviceLineups, lineupFromAdapter, modelIdForProduct, preferredUsbProductId } from './frame-lineup-config.mjs';
+import { inspectProfile, inspectReplacementIds } from './frame-adapter-profile.mjs';
+import { collectDeviceLineups, lineupFromAdapter, miraboxModelKey, modelIdForProduct, preferredUsbProductId } from './frame-lineup-config.mjs';
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -69,9 +69,7 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
       return files.get(name);
     });
   };
-  const replacesAdapters = value.replacesAdapters ?? [];
-  requireValue(Array.isArray(replacesAdapters) && replacesAdapters.length <= 64 &&
-    replacesAdapters.every(id => typeof id === 'string' && ID.test(id) && id !== value.id), 'Invalid adapter replacement list');
+  const replacesAdapters = inspectReplacementIds(value.replacesAdapters, value.id);
   const target = value.hostTarget;
   if (value.hostTargetRef !== undefined) {
     requireValue(value.hostTargetRef === 'hellgato/mirabox-ten-key' && target === undefined, 'Invalid host target reference');
@@ -118,7 +116,9 @@ export class FrameAdapterRegistry {
   }
   #applySavedIdentity(adapter) {
     if (adapter.automaticProductId) {
-      const saved = this.#records.find(record => record.id === adapter.id)?.usbProductId;
+      const physicalModel = miraboxModelKey(adapter);
+      const saved = this.#records.find(record => record.id === adapter.id)?.usbProductId ??
+        (physicalModel && this.#records.find(record => record.physicalModel === physicalModel)?.usbProductId);
       adapter.target.config.productId = Number.isInteger(saved) && saved >= 2 && saved <= 65535
         ? saved : preferredUsbProductId(adapter.id);
     }
@@ -150,8 +150,11 @@ export class FrameAdapterRegistry {
     if (source !== 'official' && this.#bundledIds.has(adapter.id)) throw new TypeError('User packages cannot replace a bundled official adapter');
     const lineup = adapter.driver || adapter.hostTargetRef ? null : lineupFromAdapter(adapter);
     if (lineup || adapter.target.protocol === 'virtual-usb') {
-      const existing = this.lineups(adapter.id);
-      const reserved = this.#records.filter(record => record.id !== adapter.id && record.usbProductId)
+      const physicalModel = miraboxModelKey(adapter);
+      const otherModels = this.lineups(adapter.id);
+      const shared = physicalModel && otherModels.find(item => item.physicalModel === physicalModel);
+      const existing = otherModels.filter(item => item !== shared);
+      const reserved = this.#records.filter(record => record.id !== adapter.id && record.usbProductId && (!physicalModel || record.physicalModel !== physicalModel))
         .map(record => record.usbProductId);
       if (adapter.automaticProductId) {
         const occupied = new Set(existing.filter(item => item.vendorId === 0x1209).map(item => item.productId));
@@ -169,6 +172,10 @@ export class FrameAdapterRegistry {
       if (saved?.usbProductId && saved.usbProductId !== adapter.target.config.productId)
         throw new TypeError('Updates must preserve the paired USB product ID');
       const [requested] = collectDeviceLineups([adapter]);
+      if (shared) {
+        const original = this.resolve(shared.adapterId);
+        collectDeviceLineups([original, adapter]);
+      }
       if (requested.vendorId === 0x1209 && reserved.includes(requested.productId) ||
           existing.some(item => item.modelId === requested.modelId ||
           item.vendorId === requested.vendorId && item.productId === requested.productId))
@@ -179,7 +186,8 @@ export class FrameAdapterRegistry {
       this.#bundledMirabox = { path: adapter.manifestPath, hash: adapter.manifestHash };
     }
     const record = { id: adapter.id, name: adapter.name, source,
-      ...(adapter.target.protocol === 'virtual-usb' && { usbProductId: adapter.target.config.productId }), manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
+      ...(adapter.target.protocol === 'virtual-usb' && { usbProductId: adapter.target.config.productId }),
+      ...(miraboxModelKey(adapter) && { physicalModel: miraboxModelKey(adapter) }), manifestPath: adapter.manifestPath, manifestHash: adapter.manifestHash };
     const index = this.#records.findIndex(item => item.id === adapter.id);
     if (index === -1) this.#records.push(record);
     else this.#records[index] = record;

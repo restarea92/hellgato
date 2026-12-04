@@ -206,4 +206,12 @@ test('compatible Mirabox identification alone allocates a stable unoccupied line
   writeFileSync(path, JSON.stringify({ ...data, version: '2.0.0', name: 'Board Two' }));
   assert.equal(restored.register(path).target.config.productId, target.config.productId);
   assert.equal(restored.lineups().length, 2);
+  const alias = join(bundle.root, 'alternate.hga');
+  writeFileSync(alias, JSON.stringify({ ...data, id: 'alternate-board' }));
+  assert.equal(restored.register(alias).target.config.productId, target.config.productId);
+  const shared = restored.lineups().find(lineup => lineup.adapterId === data.id);
+  assert.deepEqual(shared.adapterIds, [data.id, 'alternate-board']);
+  restored.unregister(data.id);
+  assert.equal(restored.resolve('alternate-board').target.config.productId, target.config.productId);
+
 });

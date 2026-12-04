@@ -6,7 +6,20 @@ const presets = new Map([
   ['mirabox-n4-cn', { id: 'mirabox-n4-cn', model: 'n4-cn' }],
 ]);
 
+export function inspectReplacementIds(ids, id) {
+  if (ids === undefined) return [];
+  if (!Array.isArray(ids) || ids.length > 64 ||
+      !ids.every(item => typeof item === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(item) && item !== id))
+    throw new TypeError('Invalid adapter replacement list');
+  return ids;
+}
+
 export function inspectProfile(value) {
+  if (Object.hasOwn(value ?? {}, 'replacesAdapters')) {
+    const { replacesAdapters, ...definition } = value;
+    const profile = inspectProfile(definition);
+    return { ...profile, replacesAdapters: inspectReplacementIds(replacesAdapters, profile.id) };
+  }
   if (value?.schemaVersion === 3 && value.driver === 'mirabox-n4-compatible') return inspectMiraboxProfile(value);
   if (value?.schemaVersion === 3) return inspectVirtualProfile(value);
   const preset = presets.get(value?.driver);

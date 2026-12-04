@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { removeInstalledPackage } from './frame-adapter-package.mjs';
-import { FrameAdapterRegistry } from './frame-adapter-registry.mjs';
+import { FrameAdapterRegistry, inspectFrameAdapter } from './frame-adapter-registry.mjs';
 import { FrameSessionSupervisor } from './frame-session-supervisor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 import { Worker } from 'node:worker_threads';
@@ -134,9 +134,10 @@ export class FrameRuntimeManager {
     }
     this.#registry = adapterRegistry ?? new FrameAdapterRegistry(settings.adapters);
     this.#devices = structuredClone(settings.knownDevices ?? []);
-    for (const path of adapterRegistry ? [] : config.builtInAdapters ?? []) {
-      const inspected = new FrameAdapterRegistry();
-      const entry = inspected.register(path, { source: 'official' });
+    const bundled = (adapterRegistry ? [] : config.builtInAdapters ?? []).map(path => inspectFrameAdapter(path));
+    bundled.sort((a, b) => Number(b.id === 'mirabox') - Number(a.id === 'mirabox'));
+    for (const entry of bundled) {
+      const path = entry.manifestPath;
       if (entry.id === 'hellgato-simulator' && !config.fake) continue;
       const installed = this.#registry.records().find(record => record.id === entry.id);
       if (installed && installed.source !== 'official' && installed.manifestPath !== entry.manifestPath) continue;
@@ -524,22 +525,24 @@ export class FrameRuntimeManager {
         const current = this.#registry.resolve(params.adapterId);
         if (next.target.config.productId !== current.target.config.productId ||
             next.target.lineup?.vendorId !== current.target.lineup?.vendorId ||
-            next.target.id !== current.target.id)
+            (next.target.protocol !== 'virtual-usb' || current.target.protocol !== 'virtual-usb') &&
+              next.target.id !== current.target.id)
           throw new Error('Official adapter uses a different host model');
+        const physicalId = owner.#sessionState?.physicalDeviceId ?? params.deviceId;
         const wasConnected = owner.#supervisor.status().desired;
         await owner.#supervisor.disconnect();
         const previousDevices = owner.#devices;
         try {
           const found = (await this.#discoverFresh(next)).filter(device =>
-            device.id === params.deviceId && device.adapterId === official.id);
-          if (found.length !== 1 || this.#deviceOwner({ adapterId: official.id, deviceId: params.deviceId }))
+            device.id === physicalId && device.adapterId === official.id);
+          if (found.length !== 1 || this.#deviceOwner({ adapterId: official.id, deviceId: physicalId }))
             throw new Error('Could not match a unique device with the official driver');
           owner.#devices = [...previousDevices.filter(device => device.id !== params.deviceId ||
             ![official.id, params.adapterId].includes(device.adapterId)), found[0]];
-          owner.#settings.selectedAdapterId = official.id;
+          owner.#settings.selectedAdapterId = official.id; owner.#settings.selectedDeviceId = physicalId;
           owner.#sessionState = null;
           await owner.#supervisor.connectAndWait();
-          if (!owner.#sessionState?.deviceConnected || owner.#sessionState.physicalDeviceId !== params.deviceId)
+          if (!owner.#sessionState?.deviceConnected || owner.#sessionState.physicalDeviceId !== physicalId)
             throw new Error('Official adapter could not open the selected device');
           if (!wasConnected) await owner.#supervisor.disconnect();
           owner.#save();
@@ -551,7 +554,7 @@ export class FrameRuntimeManager {
         } catch (error) {
           await owner.#supervisor.disconnect();
           owner.#devices = previousDevices;
-          owner.#settings.selectedAdapterId = current.id;
+          owner.#settings.selectedAdapterId = current.id; owner.#settings.selectedDeviceId = params.deviceId;
           owner.#save();
           if (wasConnected) owner.#supervisor.connect();
           throw error;

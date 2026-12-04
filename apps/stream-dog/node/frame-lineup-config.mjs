@@ -37,13 +37,18 @@ export function preferredUsbProductId(id) {
   return 2 + createHash('sha256').update(id).digest().readUInt16LE() % 65534;
 }
 
+export function miraboxModelKey(adapter) {
+  return adapter.physical ? `mirabox:${adapter.physical.vendorId}:${adapter.physical.productId}` : undefined;
+}
+
 export function collectDeviceLineups(adapters) {
   const records = [];
   for (const adapter of adapters) {
     const { target } = adapter;
     if (target.protocol === 'virtual-usb') {
       const geometry = target.geometry;
-      records.push({ adapterId: adapter.id, modelId: modelIdForProduct(target.config.productId), name: geometry.productName,
+      const physicalModel = miraboxModelKey(adapter);
+      records.push({ adapterId: adapter.id, ...(physicalModel && { physicalModel }), modelId: modelIdForProduct(target.config.productId), name: geometry.productName,
         vendorId: 0x1209, productId: target.config.productId, rows: geometry.rows, columns: geometry.columns,
         keyWidth: geometry.keyWidth, keyHeight: geometry.keyHeight, encoders: geometry.encoderCount,
         touchWidth: geometry.touchWidth, touchHeight: geometry.touchHeight });
@@ -52,14 +57,24 @@ export function collectDeviceLineups(adapters) {
       if (lineup) records.push(lineup);
     }
   }
-  const models = new Set(), usbIds = new Set();
+  const models = new Set(), usbIds = new Set(), physicalModels = new Map();
+  const unique = [];
   for (const item of records) {
+    const shared = item.physicalModel && physicalModels.get(item.physicalModel);
+    if (shared) {
+      const fields = ['modelId', 'vendorId', 'productId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'encoders', 'touchWidth', 'touchHeight'];
+      if (!fields.every(key => shared[key] === item[key])) throw new TypeError('Conflicting host geometry for the same Mirabox USB model');
+      shared.adapterIds.push(item.adapterId);
+      continue;
+    }
+    item.adapterIds = [item.adapterId];
+    if (item.physicalModel) physicalModels.set(item.physicalModel, item);
     const usb = `${item.vendorId}:${item.productId}`;
     if (models.has(item.modelId) || usbIds.has(usb) || item.vendorId === 0x0fd9)
       throw new TypeError(`Conflicting device lineup: ${item.adapterId}`);
-    models.add(item.modelId); usbIds.add(usb);
+    models.add(item.modelId); usbIds.add(usb); unique.push(item);
   }
-  return records;
+  return unique;
 }
 
 export function encodeLineups(adapters) {

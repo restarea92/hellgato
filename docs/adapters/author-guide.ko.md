@@ -12,7 +12,7 @@
 
 ## 미라박스 공용 통신 DLL 사용하기
 
-N4 호환 기기는 `driver`에 `mirabox-n4-compatible`을 쓰고 실제 USB의 `vendorId`와 `productId`를 정수로 지정한다. `layout`을 생략하면 공용 N4 키·노브·터치 매핑으로 새 가상 USB 모델을 등록한다. 설치된 10키 호스트 모델을 그대로 쓰려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 어댑터는 Hellgato가 제공하는 워커와 제조사 통신 DLL을 사용한다.
+N4 호환 기기는 `driver`에 `mirabox-n4-compatible`을 쓰고 실제 USB의 `vendorId`와 `productId`를 정수로 지정한다. `layout`을 생략하면 공용 N4 키·노브·터치 매핑으로 새 가상 USB 모델을 등록한다. 설치된 10키 호스트 모델을 그대로 쓰려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 동일한 물리 USB 식별자와 같은 컨트롤 배치를 선언한 프로필은 같은 가상 모델을 공유한다. 각 기기의 연결 시리얼은 별도로 유지된다. 어댑터는 Hellgato가 제공하는 워커와 제조사 통신 DLL을 사용한다.
 
 [미라박스 3×3 매핑 예제](examples/mirabox-grid.hga)는 N4 방식으로 키별 JPEG를 받는 기기에 사용할 수 있는 양식이다. 예제의 물리 USB ID와 매핑은 시험값이다. 기기 사양에서 두 ID와 입출력 코드를 확인하고 교체한다. `keyInputs`와 `keyRegions`는 각 키의 입력 코드와 화면 전송 번호다. `dialInputs`의 각 배열은 노브 하나의 반시계 회전·시계 회전·클릭 코드다. 직접 정의하는 배열은 최대 800×480의 키 화면과 노브 4개를 지원한다. N4 표준 터치 스트립은 기본 N4 매핑에서 쓸 수 있다. 통신 방식이 다른 기기는 아래의 외부 워커 경로를 사용한다.
 

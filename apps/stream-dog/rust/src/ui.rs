@@ -576,7 +576,7 @@ impl View {
 if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Register);}});ui.add_space(12.0);
                         for adapter in value["adapters"].as_array().into_iter().flatten().filter(|adapter|value["fake"]==true || string(adapter,"id")!="hellgato-simulator"){card(ui,string(adapter,"name"),|ui|{
                             ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
-                            if let Some(model) = value["lineups"].as_array().into_iter().flatten().find(|model| model["adapterId"] == adapter["id"]) {
+                            if let Some(model) = value["lineups"].as_array().into_iter().flatten().find(|model| model["adapterIds"].as_array().is_some_and(|ids| ids.contains(&adapter["id"]))) {
                                 ui.weak(format!("가상 USB 모델 {} · {:04X}:{:04X}", string(model, "modelId"),
                                     model["vendorId"].as_u64().unwrap_or_default(), model["productId"].as_u64().unwrap_or_default()));
                             }
