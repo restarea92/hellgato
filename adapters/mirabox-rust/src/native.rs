@@ -285,7 +285,8 @@ mod windows_backend {
             let name: Vec<u16> = (if model::current() == Model::Pro {
                 "Local\\Hellgato.N4Pro.Bridge".to_owned()
             } else {
-                format!("Local\\Hellgato.Compat.{}", model::current().id())
+                let (vendor, product) = model::current().usb();
+                format!("Local\\Hellgato.Compat.{vendor:04x}.{product:04x}")
             } + "\0")
                 .encode_utf16()
                 .collect();

@@ -262,6 +262,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--describe" => {
                 describe = true;
             }
+            "--n4-profile" => hellgato_mirabox_rust::model::select_profile(
+                &args.next().ok_or("Missing N4 profile")?,
+            )?,
             "--compat-model" => {
                 hellgato_mirabox_rust::model::select(&args.next().ok_or("Missing model")?)?
             }
