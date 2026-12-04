@@ -247,21 +247,24 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
           $evidence = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\beta-key-evidence"
           $name = 'Hellgato-0.6.0-beta.0-Setup.exe'
           $base = 'https://github.com/restarea92/hellgato/releases/download/v0.6.0-beta.0'
           $expected = 'c396702fb1e040e0d30dc087b6d01dd1109712757e13c5207850b1f23e692cdb'
           $beta = Join-Path $env:RUNNER_TEMP $name
-          Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $beta
-          Invoke-WebRequest -UseBasicParsing "$base/$name.sha256" -OutFile "$beta.sha256"
+          Invoke-WebRequest -UseBasicParsing "$base/$name" -TimeoutSec 90 -OutFile $beta
+          Invoke-WebRequest -UseBasicParsing "$base/$name.sha256" -TimeoutSec 30 -OutFile "$beta.sha256"
           if ((Get-Content "$beta.sha256" -Raw).Trim() -ne "$expected  $name" -or
               (Get-FileHash -LiteralPath $beta -Algorithm SHA256).Hash -ne $expected) { throw 'Published beta checksum mismatch' }
           Copy-Item -LiteralPath "$beta.sha256" -Destination $evidence.FullName
+          Write-Output 'Verified the released beta installer'
 
           $msi = Join-Path $env:RUNNER_TEMP 'Stream_Deck_7.6.0.23012.msi'
-          Invoke-WebRequest -UseBasicParsing "https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi" -OutFile $msi
+          Invoke-WebRequest -UseBasicParsing "https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi" -TimeoutSec 120 -OutFile $msi
           if ((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid' -or
               (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne 'b380e3b43e44674c874262c0453bda6cc9a1e5a6cfad8df6fd67eec56a48cd57') { throw 'Stream Deck MSI verification failed' }
+          Write-Output 'Verified the signed Stream Deck installer'
           $installed = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
           if ($installed.ExitCode -notin 0, 3010) { throw "Stream Deck MSI exited with $($installed.ExitCode)" }
           $hostApp = Join-Path $env:ProgramFiles 'Elgato\StreamDeck\StreamDeck.exe'
@@ -270,6 +273,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
           $usbipSetup = Join-Path $env:RUNNER_TEMP 'USBip-setup.exe'
           ./scripts/stream-dog/get-usbip-installer.ps1 -Destination $usbipSetup
           $usbip = Start-Process $usbipSetup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /TYPE=compact /TASKS=vcredist' -Wait -PassThru
