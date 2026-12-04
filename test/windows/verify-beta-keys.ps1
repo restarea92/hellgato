@@ -40,20 +40,30 @@ function Wait-Editor {
 }
 
 function Snapshot-FirstKey([string]$label) {
-    & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label $label
-    $key = (Get-Content "$Evidence/$label-uia.json" -Raw | ConvertFrom-Json) |
-        Where-Object {$_.id -like '*.ESDKeyIconView_0_0' -and -not $_.offscreen} | Select-Object -First 1
+    $process = Get-Process StreamDeck | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    $firstKeyId = 'ESDStreamDeckApplication.MainWindow.centralWidget.leftFrame.mainStack.CanvasView.ESDCanvasSplitter.QStackedWidget.ESDDeviceView.ESDDeviceSDPlus.ESDKeyIconView_0_0'
+    $condition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty,$firstKeyId)
+    $key = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
     if (!$key) { throw "First key is unavailable for $label" }
-    $bounds = @($key.bounds.Split(',') | ForEach-Object {[int]$_})
-    $image = [Drawing.Bitmap]::FromFile("$Evidence/$label.png")
+    $bounds = $key.Current.BoundingRectangle
+    $width = [int]$bounds.Width - 12
+    $height = [int]$bounds.Height - 12
+    if ($width -le 0 -or $height -le 0) { throw "Invalid first-key bounds for $label" }
+    $image = New-Object Drawing.Bitmap($width,$height)
+    $graphics = [Drawing.Graphics]::FromImage($image)
     try {
-        $colors = foreach ($y in 6..($bounds[3]-7)) {
-            foreach ($x in 6..($bounds[2]-7)) {
-                $image.GetPixel($bounds[0]+$x,$bounds[1]+$y).ToArgb()
+        $graphics.CopyFromScreen(([int]$bounds.X+6),([int]$bounds.Y+6),0,0,$image.Size)
+        $image.Save("$Evidence/$label.png")
+        $colors = foreach ($y in 0..($height-1)) {
+            foreach ($x in 0..($width-1)) {
+                $image.GetPixel($x,$y).ToArgb()
             }
         }
         $colors -join ','
     } finally {
+        $graphics.Dispose()
         $image.Dispose()
     }
 }
@@ -80,7 +90,7 @@ function Verify-Folder([int]$index, [int]$row, [string]$label) {
 }
 
 try {
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
     if (!(Get-Process HellgatoStreamDog -ErrorAction SilentlyContinue)) { Start-Process $app }
     Wait-Until { Test-Path "$state/control.json" } 'Installed Hellgato did not expose its local runtime'
     $control = Get-Content "$state/control.json" -Raw | ConvertFrom-Json
@@ -94,6 +104,11 @@ try {
         $s.settings.selectedAdapterId -eq 'mirabox' -and $s.hostConnected
     } 'The bundled N4 Pro did not connect as a virtual USB device'
     Wait-Editor
+    Write-Output 'The factory USB session connected'
+    try {
+        & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
+        & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'official-before-cn'
+    } catch { Write-Warning $_.Exception.Message }
 
     $path = Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga'
     $review = (Command 'inspect-package' @{path=$path}).result
@@ -107,18 +122,20 @@ try {
     $lineups = @($s.lineups | Where-Object adapterId -in @('mirabox',$case))
     if (@($lineups.modelId | Sort-Object -Unique).Count -ne 2) { throw 'Expected two model IDs' }
     $lineups | ConvertTo-Json -Depth 6 | Set-Content "$Evidence/lineups.json"
+    Write-Output 'Two separate USB sessions connected'
     Wait-Editor
-    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
-    & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'official-n4-pro'
-    $officialKeys = @((Get-Content "$Evidence/official-n4-pro-uia.json" -Raw | ConvertFrom-Json) |
-        Where-Object {$_.id -match 'ESDKeyIconView_\d+_\d+$' -and -not $_.offscreen})
-    if ($officialKeys.Count -ne 10) { throw 'Official N4 Pro did not display ten keys' }
     & "$PSScriptRoot/select-editor-device.ps1" -Name 'Mirabox N4 CN' -Evidence $Evidence
     Verify-Folder -index 4 -row 0 -label 'cn-top-right'
     $before = Snapshot-FirstKey 'cn-bottom-right-unassigned-before'
     Tap-Key 9
     if ($before -ne (Snapshot-FirstKey 'cn-bottom-right-unassigned-after')) { throw 'Empty bottom-right key unexpectedly opened a folder' }
     Verify-Folder -index 9 -row 1 -label 'cn-bottom-right'
+    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
+    & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'official-n4-pro'
+    $officialKeys = @((Get-Content "$Evidence/official-n4-pro-uia.json" -Raw | ConvertFrom-Json) |
+        Where-Object {$_.id -match 'ESDKeyIconView_\d+_\d+$' -and -not $_.offscreen})
+    if ($officialKeys.Count -ne 10) { throw 'Official N4 Pro did not display ten keys' }
+    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Mirabox N4 CN' -Evidence $Evidence
     'Passed: two editor models, both CN rightmost assignments and independent input'
 } catch {
     try {
