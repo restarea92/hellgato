@@ -700,3 +700,25 @@ test('model registration prepares all lineups and restores the registry when pre
   assert.deepEqual(preparations.at(-1), ['first-lineup']);
   assert.equal(manager.getState().adapters.length, 1);
 });
+
+test('USB pairings can exceed the network session limit and retain separate serials', async t => {
+  const fixture = await adapterFixture(t);
+  const adapterId = fixture.manifest.id;
+  const devices = Array.from({ length: 18 }, (_, index) => ({ adapterId, id: `usb-${index}` }));
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
+    builtInAdapters: [fixture.path], hostTransport: 'usb', fake: true };
+  const dependencies = { discover: async () => devices, createSession: async () => {
+    const done = deferred();
+    return { completion: done.promise, stop: done.resolve };
+  } };
+  const manager = new FrameRuntimeManager(config, dependencies);
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId });
+  for (const { id: deviceId } of devices) await manager.command('connect-device', { adapterId, deviceId });
+  const state = manager.getState();
+  assert.equal(new Set([state, ...state.sessions].map(({ settings }) => settings.identity.childSerial)).size, 18);
+  await manager.close();
+  const restored = new FrameRuntimeManager(config, dependencies);
+  t.after(() => restored.close());
+  assert.equal(restored.getState().sessions.length, 17);
+});

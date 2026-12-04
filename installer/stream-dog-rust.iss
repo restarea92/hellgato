@@ -291,10 +291,8 @@ begin
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
-var Code: Integer;
 begin
   if Step = ssPostInstall then begin
-    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\tools\setup-rust-user.ps1') + '" -Mode PrepareHost -InstallDir "' + ExpandConstant('{app}') + '"',ExpandConstant('{app}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then SuppressibleMsgBox('Stream Deck 시작 지원 준비에 실패했습니다. 앱의 설정에서 Stream Deck 준비를 실행해 주세요.',mbError,MB_OK,IDOK);
     if not UserSetup('MigrateProfiles') then SuppressibleMsgBox('기존 네트워크 프로필을 새 USB 모델로 복사하지 못했습니다. 기존 프로필은 보존됩니다.',mbError,MB_OK,IDOK);
     if not UserSetup('Configure') then SuppressibleMsgBox('자동 실행 바로가기 설정에 실패했습니다. 앱은 설치되었습니다.',mbError,MB_OK,IDOK);
   end;

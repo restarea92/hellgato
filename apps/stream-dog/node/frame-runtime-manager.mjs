@@ -1,4 +1,4 @@
-import { prepareHostLineups } from './frame-host-lineups.mjs';
+import { hasPreparedHostLineups, prepareHostLineups } from './frame-host-lineups.mjs';
 import { encodeLineups } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -74,7 +74,7 @@ function retiredBundledAdapter(record) {
 }
 
 function validateSettings(value) {
-  if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) || value.adapters.length > 64 ||
+  if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
       !validFastInputInterval(value.fastInputIntervalMs) ||
       ![0.25, 0.5, 0.75, 1, 1.25, 1.5].includes(value.virtualDeviceScale) ||
@@ -92,7 +92,7 @@ function validateSettings(value) {
 export class FrameRuntimeManager {
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
   #checkUsbClient;
-  #prepareHost;
+  #syncHost;
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
@@ -103,11 +103,23 @@ export class FrameRuntimeManager {
   #frame = null;
   #frameSequence = 0;
   #streamOwner;
-  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient, prepareHost = prepareHostLineups } = {}, savedSettings) {
+  constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient,
+    prepareHost = prepareHostLineups, syncHost } = {}, savedSettings) {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     this.#checkUsbClient = checkUsbClient;
-    this.#prepareHost = prepareHost;
+    let hostOperation = Promise.resolve();
+    this.#syncHost = syncHost ?? ((adapters, before) => {
+      const operation = hostOperation.then(async () => {
+        const desired = encodeLineups(adapters);
+        if (config.hostPreparation ? await hasPreparedHostLineups(config, desired)
+          : before && desired.equals(encodeLineups(before))) return false;
+        await prepareHost(config, adapters);
+        return Boolean(config.hostPreparation);
+      });
+      hostOperation = operation.catch(() => {});
+      return operation;
+    });
     const settings = savedSettings ?? (existsSync(config.settingsPath) ? readJson(config.settingsPath) : initialSettings(config));
     settings.keepConnected ??= true;
     settings.virtualDeviceEnabled ??= false;
@@ -159,7 +171,9 @@ export class FrameRuntimeManager {
     this.#save();
   }
   #link(record) {
-    if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isInteger(record.slot) || record.slot < 0 || record.slot > 15) throw new Error('Invalid saved device session');
+    const usb = this.#config.hostTransport === 'usb';
+    if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isSafeInteger(record.slot) ||
+        record.slot < 0 || !usb && record.slot > 15) throw new Error('Invalid saved device session');
     const stateDir = resolve(this.#config.stateDir, 'devices', record.id);
     const settingsPath = resolve(stateDir, 'settings.json');
     const saved = existsSync(settingsPath) ? readJson(settingsPath) : undefined;
@@ -167,8 +181,9 @@ export class FrameRuntimeManager {
     if (saved?.adapters?.some(adapter => retiredBundledAdapter(adapter) && adapter.id === saved.selectedAdapterId)) return;
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
-      port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }, {
+      ...(usb ? {} : { port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }) }, {
       createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry, checkUsbClient: this.#checkUsbClient,
+      syncHost: this.#syncHost,
     }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
@@ -200,26 +215,25 @@ export class FrameRuntimeManager {
       child.#save();
     }
   }
-  #resolvedAdapters() {
-    return this.#registry.records().map(record => this.#registry.resolve(record.id));
-  }
   async #registerAdapter(path) {
     const records = this.#registry.records();
-    const before = this.#resolvedAdapters();
+    const before = this.#registry.availableAdapters();
     const adapter = this.#registry.register(path);
+    const unchanged = records.some(record => record.id === adapter.id &&
+      record.manifestHash === adapter.manifestHash && record.manifestPath === adapter.manifestPath);
     const connected = [this, ...this.#children.values()].filter(owner =>
-      owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
+      !unchanged && owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
     try {
       for (const owner of connected) await owner.#supervisor.disconnect();
-      const after = this.#resolvedAdapters();
-      if (!encodeLineups(before).equals(encodeLineups(after))) await this.#prepareHost(this.#config, after);
+      const after = this.#registry.availableAdapters();
+      await this.#syncHost(after, before);
       for (const owner of connected) await owner.#supervisor.connectAndWait();
       return adapter;
     } catch (error) {
       for (const owner of connected) await owner.#supervisor.disconnect();
       this.#registry.restore(records);
       try {
-        await this.#prepareHost(this.#config, before);
+        await this.#syncHost(before);
         for (const owner of connected) await owner.#supervisor.connectAndWait();
       }
       catch (rollback) { throw new AggregateError([error, rollback], 'Host registration and recovery failed'); }
@@ -326,6 +340,10 @@ export class FrameRuntimeManager {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
       usbClient = await check(adapter.target);
     }
+    if (usb && this.#config.hostPreparation && (adapter.target.lineup || adapter.target.protocol === 'virtual-usb')) {
+      if (signal.aborted) throw new Error('Connection cancelled');
+      await this.#syncHost(this.#registry.availableAdapters());
+    }
     if (adapter.target.protocol !== 'virtual-usb') await this.#attachHost();
     if (signal.aborted) throw new Error('Connection cancelled');
     const target = structuredClone(adapter.target);
@@ -396,9 +414,11 @@ export class FrameRuntimeManager {
       await this.#command('select', params);
       return this;
     }
-    if (this.#config.fleetChild || this.#children.size >= 16) throw new Error('Device session limit reached');
+    if (this.#config.fleetChild || this.#config.hostTransport !== 'usb' && this.#children.size >= 16)
+      throw new Error('Device session limit reached');
     const used = new Set((this.#settings.linkedSessions ?? []).map(record => record.slot));
-    const slot = Array.from({ length: 16 }, (_, index) => index).find(index => !used.has(index));
+    let slot = 0;
+    while (used.has(slot)) slot++;
     const record = { id: randomBytes(8).toString('hex'), slot }, child = this.#link(record);
     try {
       child.#devices = [structuredClone(device)];
@@ -450,6 +470,9 @@ export class FrameRuntimeManager {
   async #command(action, params) {
     if (this.#closing) throw new Error('Runtime is closing');
     switch (action) {
+      case 'prepare-host':
+        if (!this.#config.hostPreparation) throw new Error('Stream Deck preparation is unavailable');
+        return { changed: await this.#syncHost(this.#registry.availableAdapters()) };
       case 'virtual-frame': {
         if (!this.#settings.virtualDeviceEnabled) return { unchanged: true };
         const frame = this.frame(params);
@@ -630,7 +653,7 @@ export class FrameRuntimeManager {
         if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
           try { await this.#connectInstalledProfile(adapter, previous); }
           catch (error) {
-            await this.#prepareHost(this.#config, this.#resolvedAdapters());
+            await this.#syncHost(this.#registry.availableAdapters());
             if (previous?.manifestPath !== adapter.manifestPath)
               removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), adapter);
             throw error;
@@ -652,14 +675,14 @@ export class FrameRuntimeManager {
         if (!registered) break;
         if (registered.source === 'official') throw new Error('Bundled adapters are managed by the app');
         const recordsBefore = this.#registry.records();
-        const adaptersBefore = this.#resolvedAdapters();
+        const adaptersBefore = this.#registry.availableAdapters();
         this.#registry.unregister(registered.id);
         try {
-          const after = this.#resolvedAdapters();
-          if (!encodeLineups(adaptersBefore).equals(encodeLineups(after))) await this.#prepareHost(this.#config, after);
+          const after = this.#registry.availableAdapters();
+          await this.#syncHost(after, adaptersBefore);
         } catch (error) {
           this.#registry.restore(recordsBefore);
-          try { await this.#prepareHost(this.#config, adaptersBefore); }
+          try { await this.#syncHost(adaptersBefore); }
           catch (rollback) { throw new AggregateError([error, rollback], 'Host removal and recovery failed'); }
           throw error;
         }

@@ -32,6 +32,7 @@ pub fn request(
     )
     .map_err(|error| error.to_string())?;
     let response_timeout = match action {
+        Some(("prepare-host", _)) => Duration::from_secs(120),
         // The package worker allows 30 seconds, then installation refreshes the registry.
         Some(("inspect-package" | "install-package", _)) => Duration::from_secs(60),
         _ => Duration::from_secs(3),

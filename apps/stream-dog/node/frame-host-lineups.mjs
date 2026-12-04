@@ -1,11 +1,37 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeLineups } from './frame-lineup-config.mjs';
+import { closeHostScript } from './frame-host-close.mjs';
 
 const execute = promisify(execFile);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export async function hasPreparedHostLineups(config, lineups) {
+  const directory = dirname(config.host.executable);
+  const file = 'HellgatoLineup.bin';
+  try {
+    const manifest = JSON.parse(await readFile(join(directory, 'HellgatoStartup.json'), 'utf8'));
+    if (manifest.owner !== 'Hellgato.Startup.VERSION/1' ||
+        manifest.executableSha256 !== config.host.executableSha256.toLowerCase()) return false;
+    const installed = await readFile(join(directory, file));
+    if (!installed.subarray(0, lineups.length).equals(lineups) || manifest.files?.[file] !== digest(installed))
+      return false;
+    const { proxy, plan } = config.hostPreparation;
+    return (await Promise.all([['version.dll', proxy], ['HellgatoStartup.plan', plan]]
+      .filter(([, bundled]) => bundled)
+      .map(async ([name, bundled]) => {
+        const [expected, actual] = await Promise.all([readFile(bundled), readFile(join(directory, name))]);
+        return expected.equals(actual) && manifest.files[name] === digest(actual);
+      }))).every(Boolean);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
 
 async function launchHost(executable) {
   const child = spawn(executable, [], { detached: true, stdio: 'ignore' });
@@ -29,8 +55,7 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     const status = await probe();
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
     if (status.running === true) {
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        "$ErrorActionPreference='Stop'; $targets=@(Get-Process StreamDeck -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $env:HELLGATO_HOST_EXECUTABLE}); foreach($target in $targets){if(-not $target.CloseMainWindow()){throw 'Stream Deck did not accept a close request'}; if(-not $target.WaitForExit(30000)){throw 'Stream Deck did not finish closing'}}"],
+      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
       { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
     }
     restart = status.running === true;

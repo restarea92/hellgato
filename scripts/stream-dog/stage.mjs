@@ -5,7 +5,6 @@ import { dirname, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
-import { encodeLineups } from '../../apps/stream-dog/node/frame-lineup-config.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -115,10 +114,6 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   cpSync(resolve(root, 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'), resolve(destination, runtime.hostWorker));
   runtime.nativeUi = 'native/HellgatoNativeUiV2.dll';
   cpSync(nativeUi, resolve(destination, runtime.nativeUi));
-  if (usbip) {
-    writeFileSync(resolve(destination, 'native/startup/HellgatoLineup.bin'), encodeLineups([{ id: 'mirabox', target }]));
-    runtime.startupLineup = 'native/startup/HellgatoLineup.bin';
-  }
   if (usbip) {
     runtime.service = { hostTransport: 'usb', apiPort: 5345, previewEnabled: false, host: {
       executable: 'C:/Program Files/Elgato/StreamDeck/StreamDeck.exe', executableSha256: startup.executableSha256 } };

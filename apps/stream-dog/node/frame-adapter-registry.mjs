@@ -124,14 +124,17 @@ export class FrameAdapterRegistry {
     }
     return adapter;
   }
-  lineups(excludeId) {
+  availableAdapters(excludeId) {
     const adapters = [];
     for (const record of this.#records) {
       if (record.id === excludeId) continue;
       try { adapters.push(this.resolve(record.id)); }
       catch { continue; }
     }
-    return collectDeviceLineups(adapters);
+    return adapters;
+  }
+  lineups(excludeId) {
+    return collectDeviceLineups(this.availableAdapters(excludeId));
   }
   constructor(records = []) { this.#records = structuredClone(records); }
   records() { return structuredClone(this.#records); }
