@@ -26,6 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Stream Deck, USB/IP and the published network version
+        shell: powershell
         run: ./test/windows/install-upgrade-qa.ps1 -Phase Old -FromVersion $env:FROM_VERSION
       - name: Save representative user settings, pairings and profiles
         run: |
@@ -37,6 +38,7 @@ jobs:
           exit $LASTEXITCODE
       - id: install
         name: Upgrade in place using the published beta installer
+        shell: powershell
         run: ./test/windows/install-upgrade-qa.ps1 -Phase New -FromVersion $env:FROM_VERSION
       - name: Check 0.4.3 user files and USB profile copies after setup
         if: matrix.version == '0.4.3'

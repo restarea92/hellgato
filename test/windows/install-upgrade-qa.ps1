@@ -24,7 +24,12 @@ function Get-VerifiedDownload([string]$Url, [string]$Name, [string]$Sha256) {
 
 function Invoke-Setup([string]$Program, [string[]]$Arguments) {
     $process = Start-Process -FilePath $Program -ArgumentList $Arguments -Wait -PassThru
-    if ($process.ExitCode -notin @(0,3010)) { throw "$Program exited with $($process.ExitCode)" }
+    if ($process.ExitCode -notin @(0,3010)) {
+        foreach ($log in @((Join-Path $Artifacts "$Phase-install.log"), (Join-Path $env:LOCALAPPDATA 'Hellgato/setup.log'))) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 65 | Write-Host }
+        }
+        throw "$Program exited with $($process.ExitCode)"
+    }
 }
 
 function Get-InstalledVersion {
