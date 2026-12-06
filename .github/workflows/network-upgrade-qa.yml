@@ -1,0 +1,58 @@
+name: Check saved state after a network-to-USB upgrade
+
+on:
+  push:
+    branches: [qa/network-upgrade-beta1]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: Upgrade ${{ matrix.version }} to 0.6.0-beta.1
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['0.4.3', '0.1.8']
+    env:
+      FROM_VERSION: ${{ matrix.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Stream Deck, USB/IP and the published network version
+        run: ./test/windows/install-upgrade-qa.ps1 -Phase Old -FromVersion $env:FROM_VERSION
+      - name: Save representative user settings, pairings and profiles
+        run: |
+          if ($env:FROM_VERSION -eq '0.4.3') {
+            & "$env:ProgramFiles/Hellgato/node/node.exe" test/windows/network-upgrade-data.mjs seed
+          } else {
+            node test/windows/pre-rust-upgrade-qa.mjs seed "$env:LOCALAPPDATA/Hellgato" "$env:APPDATA/Elgato/StreamDeck/ProfilesV3" "$env:RUNNER_TEMP/legacy-fixture.json"
+          }
+          exit $LASTEXITCODE
+      - id: install
+        name: Upgrade in place using the published beta installer
+        run: ./test/windows/install-upgrade-qa.ps1 -Phase New -FromVersion $env:FROM_VERSION
+      - name: Check 0.4.3 user files and USB profile copies after setup
+        if: matrix.version == '0.4.3'
+        run: |
+          & "$env:ProgramFiles/Hellgato/node/node.exe" test/windows/network-upgrade-data.mjs verify
+          exit $LASTEXITCODE
+      - id: launch
+        name: Start the installed beta and wait for its local API
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        run: ./test/windows/start-upgrade-qa.ps1
+      - name: Verify state after first launch
+        if: "!cancelled() && steps.launch.outcome == 'success'"
+        run: |
+          if ($env:FROM_VERSION -eq '0.4.3') {
+            & "$env:ProgramFiles/Hellgato/node/node.exe" test/windows/network-upgrade-data.mjs verify-live
+          } else {
+            node test/windows/pre-rust-upgrade-qa.mjs verify "$env:LOCALAPPDATA/Hellgato" "$env:APPDATA/Elgato/StreamDeck/ProfilesV3" "$env:RUNNER_TEMP/legacy-fixture.json"
+          }
+          exit $LASTEXITCODE
