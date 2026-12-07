@@ -12,7 +12,9 @@
 
 ![Stream Deck 편집기의 독립 N4 CN](images/stream-deck-n4-cn.png)
 
-Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 오른쪽 위·아래 키에 지정한 폴더가 가상 입력으로 각각 열리고 이전 화면으로 돌아오는 것을 확인했다. 실제 기기의 입력·출력과 재연결은 별도 검증이 필요하다. [Windows 검증](https://github.com/restarea92/hellgato/actions/runs/47329314317)
+Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 오른쪽 위·아래 키에 지정한 폴더가 가상 입력으로 각각 열리고 이전 화면으로 돌아오는 것을 확인했다. [Windows 검증](https://github.com/restarea92/hellgato/actions/runs/47329314317)
+
+내장 미라박스 워커는 기기마다 한 프레임을 전체 화면 JPEG 한 장으로 보낸다. N4 CN은 SDK에서 이 전송 방식을 지원하지 않으며, 실기기 테스트에서는 검은 화면이 표시됐다. 키와 터치바에 이미지를 나눠 보내는 대체 경로는 없다. N4 CN 실기기의 입력과 재연결은 별도 검증이 필요하다. [N4 CN 실기기 테스트](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
 ### SDK에서 확인할 항목
 
