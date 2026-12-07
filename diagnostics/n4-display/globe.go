@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"math"
 )
 
 // NASA Apollo 17 photograph AS17-148-22727, resized from the public-domain Blue Marble image.
@@ -27,16 +26,7 @@ func newEarthScene(w, h int) (*earthScene, error) {
 	if err != nil {
 		return nil, err
 	}
-	photo := image.NewNRGBA(original.Bounds())
-	draw.Draw(photo, photo.Bounds(), original, image.Point{}, draw.Src)
-	radius := float64(photo.Bounds().Dx()) / 2
-	for y := 0; y < photo.Rect.Dy(); y++ {
-		for x := 0; x < photo.Rect.Dx(); x++ {
-			distance := math.Hypot(float64(x)+0.5-radius, float64(y)+0.5-radius)
-			photo.Pix[photo.PixOffset(x, y)+3] = uint8(255 * min(1, max(0, radius+0.5-distance)))
-		}
-	}
-	return &earthScene{width: w, height: h, photo: photo}, nil
+	return &earthScene{width: w, height: h, photo: original}, nil
 }
 
 func (s *earthScene) frame(phase, period int) *image.RGBA {

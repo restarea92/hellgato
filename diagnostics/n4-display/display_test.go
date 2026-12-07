@@ -254,3 +254,31 @@ func TestEarthMotionQuality(t *testing.T) {
 		}
 	}
 }
+
+func TestEarthLimb(t *testing.T) {
+	scene, err := newEarthScene(800, 480)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := scene.frame(0, 2)
+	for _, y := range []int{120, 240, 360} {
+		entered := false
+		for x := 0; x < 240; x++ {
+			r, g, b, a := scene.photo.At(x, y).RGBA()
+			if a < 0xf000 {
+				continue
+			}
+			if max(r, g, b) < 32*257 {
+				t.Fatalf("opaque black limb at %d,%d", x, y)
+			}
+			if frame.RGBAAt(x, y).A != 255 {
+				t.Fatal("incomplete composite")
+			}
+			entered = true
+			break
+		}
+		if !entered {
+			t.Fatal("missing limb", y)
+		}
+	}
+}
