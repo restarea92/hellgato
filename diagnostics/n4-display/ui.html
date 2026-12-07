@@ -1,5 +1,13 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>N4 화면 전송 테스트</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#14171c;color:#eff2f5;font:16px system-ui,sans-serif}main{max-width:1020px;margin:auto;padding:28px}h1{font-size:26px;margin:0 0 20px}section{background:#21262d;border:1px solid #39414b;border-radius:10px;padding:16px;margin:12px 0}label,button,select,input{font:inherit}button,select,input{background:#11161c;color:inherit;border:1px solid #66717f;border-radius:5px;padding:7px}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button.primary{background:#21654d}a{color:#9adbbe}canvas{display:block;max-width:100%;height:auto;background:black;margin:auto}#fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}input{width:100%}p{line-height:1.5}#status{min-height:24px;color:#ade9ca}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}small{color:#c5ced7}</style>
+<style>*{box-sizing:border-box}body{margin:0;background:#14171c;color:#eff2f5;font:16px system-ui,sans-serif}main{max-width:1020px;margin:auto;padding:28px}h1{font-size:26px;margin:0 0 20px}section{background:#21262d;border:1px solid #39414b;border-radius:10px;padding:16px;margin:12px 0}label,button,select,input{font:inherit}button,select,input{background:#11161c;color:inherit;border:1px solid #66717f;border-radius:5px;padding:7px}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button.primary{background:#21654d}a{color:#9adbbe}canvas{display:block;max-width:100%;height:auto;background:black;margin:auto}#fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}input{width:100%}p{line-height:1.5}#status{min-height:24px;color:#ade9ca}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}small{color:#c5ced7}
+#questions fieldset{border:0;border-bottom:1px solid #39414b;margin:0 0 14px;padding:0 0 14px}
+#questions legend{padding:0;margin-bottom:8px;font-weight:600}
+.choices{display:flex;flex-wrap:wrap;gap:8px}
+.choices label{position:relative;cursor:pointer}.choices input{position:absolute;opacity:0;width:1px;height:1px}
+.choices span{display:inline-grid;place-items:center;min-width:60px;min-height:44px;padding:0 12px;border:1px solid #66717f;border-radius:6px}
+.choices input:checked+span{background:#205740;border:2px solid #96eac6;color:white;font-weight:700}
+.choices input:focus-visible+span{outline:3px solid #a9ccff;outline-offset:2px}
+</style>
 <main><h1>N4 화면 전송 테스트</h1><section class="row"><select id="model" aria-label="기기"><option value="pro">N4 Pro</option><option value="cn">N4 일반 (CN)</option></select><button id="run" class="primary" disabled>테스트 시작</button></section>
 <section><canvas id="view" width="800" height="480" aria-label="배치 미리보기"></canvas><p id="status" role="status"></p><small>기기 연결 시 Hellgato 연결을 잠시 해제합니다. 각 단계에서 기기 화면을 보고 결과를 입력한 뒤 다음을 누르세요.</small></section>
 <section id="feedback" hidden><h2 id="trialTitle"></h2><form id="answers"><div id="questions"></div><label>추가 관찰 (선택)<input id="note" maxlength="300"></label><p><button id="next" class="primary">다음</button></p></form></section><details><summary>배치 조정</summary><section><div class="row"><label>편집 영역 <select id="target"></select></label><button id="reset">기본 배치 복원</button></div><p id="fields"></p><small>좌표 원점은 화면 왼쪽 위입니다. 두 모델 모두 N4 Pro 배치에서 시작합니다. 기기 미리보기가 연결되면 유효한 변경값을 즉시 전송합니다.</small></section></details><section id="rates" hidden><strong>단계별 평균 전송량</strong><div id="rows"></div></section><a href="log" download>진단 로그 저장</a></main>
@@ -47,10 +55,20 @@ async function showRates(){
 }
 let answering=false,numberPhase='';
 function question(name,text){
- const label=document.createElement('label');label.textContent=text+' ';
- const select=document.createElement('select');select.name=name;select.required=true;
- for(const [v,t] of [['','선택하세요'],['yes','예'],['no','아니오'],['unsure','확인하기 어려움']])select.add(new Option(t,v));
- label.append(select);const p=document.createElement('p');p.append(label);el('questions').append(p);return select;
+ const group=document.createElement('fieldset'),legend=document.createElement('legend'),choices=document.createElement('div');
+ legend.textContent=text;choices.className='choices';group.append(legend,choices);
+ for(const [value,caption] of [['yes','예'],['no','아니오'],['unsure','확인 어려움']]){
+  const label=document.createElement('label'),radio=document.createElement('input'),span=document.createElement('span');
+  radio.type='radio';radio.name=name;radio.required=true;radio.value=value;span.textContent=caption;
+  label.append(radio,span);choices.append(label);
+ }
+ el('questions').append(group);return group;
+}
+function answer(group){return group.querySelector(':checked')?.value||''}
+function applicable(group,enabled){
+ group.hidden=group.disabled=!enabled;
+ if(!enabled){const prior=group.querySelector(':checked');if(prior)prior.checked=false}
+
 }
 function observe(title,trial,error,last){
  el('next').textContent=last?'완료':'다음';
@@ -59,20 +77,20 @@ function observe(title,trial,error,last){
  const numeric=trial.Step==='numbers';
  function pair(region,detail){
  const v=question(region,region+'에 '+(numeric?'숫자':'움직이는 세로선')+'가 보였나요?'),d=question(region+' 관찰',detail);
- const update=()=>{d.disabled=v.value!=='yes';if(d.disabled)d.value=''};v.onchange=update;update();
- return ()=>[v.value,d.disabled?'unobserved':d.value]
+ const update=()=>{applicable(d,answer(v)==='yes')};v.onchange=update;update();
+ return ()=>[answer(v),d.disabled?'unobserved':answer(d)]
  }
  const keys=pair('버튼',numeric?'마지막 refresh 전에 버튼에서 중간 숫자(1~9)가 보였나요?':'버튼 위·아래 줄에서 같은 세로선이 꺾여 보였나요?');
  const strip=pair('스트립',numeric?'마지막 refresh 전에 스트립에서 중간 숫자(1~9)가 보였나요?':'스트립 네 구역 사이에서 세로선 움직임이 끊기거나 어긋났나요?');
  const border=numeric?null:question('경계','스트립의 세로선이 바로 위 버튼의 선과 어긋났나요?');
- function updateBorder(){if(border){border.disabled=keys()[0]!=='yes'||strip()[0]!=='yes';if(border.disabled)border.value=''}}
+ function updateBorder(){if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
  el('questions').onchange=updateBorder;updateBorder();
  el('feedback').scrollIntoView({block:'center'});
  return new Promise(resolve=>{
  async function save(){
  if(!el('answers').reportValidity())return;
  const [Visible,Detail]=keys(),[StripVisible,StripDetail]=strip();el('answers').inert=true;
- try{await post('observation',{...trial,Visible,Detail,StripVisible,StripDetail,Boundary:border&&!border.disabled?border.value:'unobserved',Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
+ try{await post('observation',{...trial,Visible,Detail,StripVisible,StripDetail,Boundary:border&&!border.disabled?answer(border):'unobserved',Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
  catch(e){message('응답 저장 실패 · 다시 시도하세요. '+e.message)}
  finally{el('answers').inert=false}
  }
