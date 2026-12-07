@@ -16,8 +16,6 @@ jobs:
       == github.repository
     runs-on: windows-2022
     timeout-minutes: 60
-    env:
-      HARNESS_SHA: ${{ github.event.pull_request.head.sha }}
     defaults:
       run:
         shell: pwsh
@@ -34,8 +32,7 @@ jobs:
       run: ./harness/test/windows/capture-editor.ps1 -OutputDirectory evidence -Label desktop-preflight
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        # Reuse the reviewed product while iterating only on the QA harness.
-        ref: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        ref: ${{ github.event.pull_request.head.sha }}
         persist-credentials: false
         path: source
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
@@ -49,17 +46,11 @@ jobs:
         cache: false
     - id: metadata
       env:
-        EXPECTED_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
         $source=git rev-parse HEAD
         if($source -ne $env:EXPECTED_SHA){throw 'Build source changed'}
         "source-sha=$source" >> $env:GITHUB_OUTPUT
-        # Reject a stale product pin if any non-harness tracked input changed.
-        $excluded='^(test/windows/|[.]github/workflows/hga-installed-editor[.]yml$)'
-        $product=@(git -c core.quotePath=false ls-tree -r --full-tree HEAD | Where-Object { ($_ -split "`t",2)[1] -notmatch $excluded })
-        if($LASTEXITCODE){throw 'Cannot inspect pinned product inputs'}
-        $current=@(git -C ../harness -c core.quotePath=false ls-tree -r --full-tree HEAD | Where-Object { ($_ -split "`t",2)[1] -notmatch $excluded })
-        if($LASTEXITCODE -or (Compare-Object $product $current)){throw 'Product inputs changed; update the reviewed product pin before reusing the installer'}
         $version=(Get-Content packages/windows-release/package.json -Raw|ConvertFrom-Json).version
         if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$'){throw 'Invalid stable Windows version'}
         "version=$version" >> $env:GITHUB_OUTPUT
@@ -228,21 +219,21 @@ jobs:
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase official
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: USB/IP driver installation
       timeout-minutes: 4
       shell: powershell
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase usbip
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: Hellgato installation
       timeout-minutes: 4
       shell: powershell
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase hellgato
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - id: launch
       name: Launch apps and dismiss Stream Deck update prompt
       timeout-minutes: 3
@@ -250,147 +241,42 @@ jobs:
       working-directory: .
       run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase launch
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Register all five models without connections
-      timeout-minutes: 3
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Assign square actions to all N4 Pro and N4 CN keys
+      timeout-minutes: 12
       shell: powershell
       working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase register-models
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase touch
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Wait for the prepared editor window
-      timeout-minutes: 2
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify 8×2 three-dial model and all key assignments
+      timeout-minutes: 9
       shell: powershell
       working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase wait-editor
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Connect N4 Pro
-      timeout-minutes: 2
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Prepare button-only 4×4 model and numbered key actions
+      if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+      timeout-minutes: 9
       shell: powershell
       working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase connect-model -Model mirabox
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square -KeyOnly
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.squareVariant -ne 'key-only-assignments-verified') { throw '4x4 key-only verification did not run to completion' }
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Connect N4 CN
-      timeout-minutes: 2
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify button-only 3×2 model and all five devices together
+      timeout-minutes: 12
       shell: powershell
       working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase connect-model -Model n4-cn-example
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase all-models
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.fiveModels -ne 'connected-together-and-all-keys-verified') { throw 'Five-model coexistence verification did not complete' }
       env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Verify N4 Pro and N4 CN selection round trip
-      timeout-minutes: 2
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase select-models -TwoModels
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Connect 8x2 three-dial
-      timeout-minutes: 2
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase connect-model -Model sixteen-key-three-dial
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Connect 4x4 buttons
-      timeout-minutes: 2
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase connect-model -Model square-sixteen-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Connect 3x2 buttons
-      timeout-minutes: 2
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase connect-model -Model mini-six-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Verify all five selections and return to N4 Pro
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase select-models
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Assign numbered keys - N4 Pro
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase assign-model -Model mirabox
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Assign numbered keys - N4 CN
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase assign-model -Model n4-cn-example
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Assign numbered keys - 8x2 three-dial
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase assign-model -Model sixteen-key-three-dial
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Assign numbered keys - 4x4 buttons
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase assign-model -Model square-sixteen-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Assign numbered keys - 3x2 buttons
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase assign-model -Model mini-six-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Press every key and capture - N4 Pro
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase input-model -Model mirabox
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Press every key and capture - N4 CN
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase input-model -Model n4-cn-example
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Press every key and capture - 8x2 three-dial
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase input-model -Model sixteen-key-three-dial
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Press every key and capture - 4x4 buttons
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase input-model -Model square-sixteen-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Press every key and capture - 3x2 buttons
-      timeout-minutes: 3
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase input-model -Model mini-six-key
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
-    - name: Verify five connected models and all capture records
-      timeout-minutes: 1
-      shell: powershell
-      working-directory: .
-      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase verify-five
-      env:
-        EXPECTED_PRODUCT_SHA: 288690b8110e61cb993166a5f5dd3a477fad8d95
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
     - name: Report acceptance status
       if: always()
       shell: pwsh
