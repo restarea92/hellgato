@@ -41,7 +41,7 @@ func (d *device) call(name string, args ...uintptr) error {
 	return nil
 }
 func connect(model string, run func(*device) error) (err error) {
-	dir, err := os.MkdirTemp("", "n4-display-sdk-")
+	dir, err := os.MkdirTemp("", "n4-frame-test-sdk-")
 	if err != nil {
 		return errors.New("cannot prepare vendor DLLs")
 	}
@@ -74,7 +74,7 @@ func connect(model string, run func(*device) error) (err error) {
 	lib := syscall.DLL{Name: "transport.dll", Handle: syscall.Handle(h)}
 	defer lib.Release()
 	d := device{procs: map[string]*syscall.Proc{}}
-	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_clear_key", "transport_clear_task_queue", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_heartbeat"} {
+	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_clear_task_queue", "transport_can_write", "transport_refresh", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_heartbeat"} {
 		f, e := lib.FindProc(n)
 		if e != nil {
 			return fmt.Errorf("missing %s", n)
@@ -140,7 +140,19 @@ func connect(model string, run func(*device) error) (err error) {
 	}
 	return run(&d)
 }
-func (d *device) full(b []byte) error {
+func (d *device) refresh() error { return d.call("transport_refresh", d.handle) }
+
+func (d *device) writable() error {
+	var writable int32
+	if err := d.call("transport_can_write", d.handle, uintptr(unsafe.Pointer(&writable))); err != nil {
+		return err
+	}
+	if writable == 0 {
+		return errors.New("native device is not writable")
+	}
+	return nil
+}
+func (d *device) full(b []byte, width, height int) error {
 	return d.call("transport_set_background_frame_stream", d.handle, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(width), uintptr(height), 0, 0, 0)
 }
 func (d *device) slot(id int, b []byte) error {
@@ -153,5 +165,4 @@ func hardware(model string, run func(display) error) error {
 
 func (d *device) clear() error { return d.call("transport_clear_all_keys", d.handle) }
 
-func (d *device) clearSlot(id int) error     { return d.call("transport_clear_key", d.handle, uintptr(id)) }
 func (d *device) discardQueuedWrites() error { return d.call("transport_clear_task_queue", d.handle) }

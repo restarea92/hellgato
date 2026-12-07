@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiraBox N4 화면 전송 테스트</title>
+<style>
+:root{color-scheme:dark;font-family:"Malgun Gothic",system-ui,sans-serif;background:#111519;color:#f0f3f5}
+*{box-sizing:border-box}
+main{width:min(820px,100%);margin:auto;padding:28px 18px 50px}
+h1{font-size:1.55rem}h2{font-size:1.15rem}p{line-height:1.6}
+section,details{margin:14px 0;padding:16px;background:#1d242a;border:1px solid #35434a;border-radius:8px}
+.row,.choices{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+button,input,select,textarea{font:inherit;border:1px solid #687780;border-radius:5px;padding:.55em;background:#13191d;color:inherit}
+button,select,summary,.choices label{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+button.primary{background:#265c44;border-color:#76af8a}a,#status{color:#a2dfb3}
+canvas{display:block;width:min(100%,600px);height:auto;margin:.8rem auto;background:#000}
+fieldset{border:0;padding:0;margin:1.1em 0}legend{margin-bottom:8px}
+.choices input{position:absolute;opacity:0}.choices span{display:inline-block;border:1px solid #667680;border-radius:5px;text-align:center;min-width:62px;padding:9px}
+.choices input:checked+span{background:#264e3b;border-color:#90d8a8}.choices input:focus-visible+span{outline:3px solid white}
+#fields{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+#fields input,textarea{width:100%}#error{color:#ffbbad;white-space:pre-wrap}#rows p{margin:.45rem 0}
+</style>
+<main>
+<h1>MiraBox N4 화면 전송 테스트</h1>
+<section>
+<div class="row"><label>기기 <select id="model"><option value="pro">N4 Pro</option><option value="cn">N4 일반 (CN)</option></select></label><button id="run" class="primary" disabled>테스트 시작</button></div>
+<p>버튼 10개와 하단 스트립 4개에 나눠 보낸 뒤, 기기가 전체 화면 JPEG도 표시하는지 확인합니다. 테스트 동안 Hellgato 연결을 잠시 해제합니다.</p>
+<p id="status" role="status">배치를 불러오는 중입니다.</p>
+</section>
+<details id="editor"><summary>배치 조정</summary>
+<canvas id="view" width="800" height="480" aria-label="보정 도형 미리보기"></canvas>
+<div class="row"><label>영역 <select id="target"></select></label><button id="reset">기본 배치 복원</button></div>
+<div id="fields"></div></details>
+<section id="feedback" hidden><h2 id="trialTitle"></h2><p id="error" hidden></p><form id="answers"><div id="questions"></div>
+<label>추가 관찰 (선택)<textarea id="note" maxlength="300" rows="2" placeholder="예: 검은 화면, 이전 화면 그대로"></textarea></label>
+<p><button id="next" class="primary">다음</button></p></form></section>
+<section id="rates" hidden><h2>실제 전송량</h2><div id="rows"></div></section>
+<a href="log" download>진단 로그 저장</a>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const model=byId('model'), target=byId('target'), fields=byId('fields'), editor=byId('editor');
+const status=text=>{byId('status').textContent=text};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let defaults, layout, busy=false, calibrating=false, connected=false, previewPending=false, previewJob=null, previewError='',editedAt=0;
+async function post(Action,extra={}) {
+  const response=await fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action,Model:model.value,Mode:'slots',Layout:layout,...extra})});
+  if(!response.ok) throw Error((await response.text()).trim()||'기기 요청에 실패했습니다.');
+}
+function valid(){
+  if(!layout) return false;
+  const dimension=(v,max)=>Number.isInteger(v)&&v>0&&v<=max;
+  return dimension(layout.Width,2048)&&dimension(layout.Height,2048)&&layout.Width*layout.Height<=2097152&&layout.Tiles.length===14&&
+    layout.Tiles.every(({Rect:[x,y,w,h],Output:[ow,oh]})=>Number.isInteger(x)&&x>=0&&Number.isInteger(y)&&y>=0&&dimension(w,layout.Width-x)&&dimension(h,layout.Height-y)&&dimension(ow,1024)&&dimension(oh,1024))&&
+    layout.Tiles.reduce((a,t)=>a+t.Output[0]*t.Output[1],0)<=2097152;
+}
+function controls(){model.disabled=busy;byId('run').disabled=busy||!valid();fields.inert=target.disabled=byId('reset').disabled=busy&&!calibrating}
+function draw(){
+  if(!valid()) return;
+  const canvas=byId('view');canvas.width=layout.Width;canvas.height=layout.Height;
+  const g=canvas.getContext('2d');g.strokeStyle='red';g.lineWidth=2;
+  for(const {Rect:[x,y,w,h]} of layout.Tiles){
+    g.strokeRect(x+1,y+1,Math.max(0,w-2),Math.max(0,h-2));g.beginPath();g.arc(x+w/2,y+h/2,.36*Math.min(w,h),0,2*Math.PI);g.stroke();
+  }
+}
+function pushPreview(){
+  if(!calibrating||previewJob||!valid())return;
+  previewJob=(async()=>{try{
+    while(previewPending&&valid()){previewPending=false;await post('preview')}
+  }catch(error){previewError=error.message;previewPending=false;connected=false}
+  finally{previewJob=null}})();
+}
+function changed(){
+  editedAt=Date.now();controls();
+  if(!valid()){status('입력값과 캔버스 경계를 확인해 주세요.');return}
+  draw();
+  if(calibrating){previewPending=true;pushPreview()}
+}
+function editFields(){
+  fields.replaceChildren();
+  function field(label,value,change){
+    const caption=document.createElement('label'),input=document.createElement('input');caption.textContent=label;
+    input.type='number';input.step='1';input.value=value;input.addEventListener('input',()=>{change(input.valueAsNumber);changed()});
+    caption.append(input);fields.append(caption);
+  }
+  if(target.value==='canvas'){field('화면 너비',layout.Width,v=>layout.Width=v);field('화면 높이',layout.Height,v=>layout.Height=v);return}
+  const tiles=target.value==='keys'?layout.Tiles.filter(t=>t.Slot>5):target.value==='strip'?layout.Tiles.filter(t=>t.Slot<5):layout.Tiles.filter(t=>t.Slot===Number(target.value));
+  if(target.value==='strip'){
+    const sorted=tiles.toSorted((a,b)=>a.Slot-b.Slot),left=Math.min(...tiles.map(t=>t.Rect[0])),top=Math.min(...tiles.map(t=>t.Rect[1]));
+    const bounds=[left,top,Math.max(...tiles.map(t=>t.Rect[0]+t.Rect[2]))-left,Math.max(...tiles.map(t=>t.Rect[1]+t.Rect[3]))-top];
+    ['X','Y','전체 너비','높이'].forEach((label,i)=>field(label,bounds[i],v=>{
+      bounds[i]=v;const [x,y,w,h]=bounds;
+      sorted.forEach((t,k)=>{const a=Math.floor(w*k/4),b=Math.floor(w*(k+1)/4);t.Rect=[x+a,y,b-a,h]});
+    }));return;
+  }
+  for(const [property,labels] of [['Rect',['X','Y','너비','높이']],['Output',['전송 너비','전송 높이']]]){
+    labels.forEach((label,i)=>{
+      const offsets=tiles.map(t=>t[property][i]-tiles[0][property][i]);
+      field(label,tiles[0][property][i],v=>tiles.forEach((t,k)=>{t[property][i]=v+(property==='Rect'&&i<2?offsets[k]:0)}));
+    });
+  }
+}
+function resetLayout(){
+  layout=structuredClone(defaults[model.value]);editFields();changed();
+}
+async function showRates(){
+  const response=await fetch('rates');if(!response.ok)return;
+  const rows=await response.json(),box=byId('rows');box.replaceChildren();byId('rates').hidden=!rows.length;
+  for(const m of rows){
+    const p=document.createElement('p'),speed=n=>m.Seconds?(n/m.Seconds).toFixed(1):'—';
+    p.textContent=(m.Mode==='slots'?'14개 영역 · '+m.RefreshEvery+'장마다 갱신':'전체 JPEG')+' · 목표 '+m.Target+' FPS ('+m.Target*(m.Mode==='slots'?14:1)+'장/초) · 실제 '+speed(m.Images)+'장/초 · '+speed(m.Batches)+'프레임/초 · '+speed(m.Bytes/1024)+' KiB/초';box.append(p);
+  }
+}
+const yesNo=[['yes','예'],['no','아니오'],['unsure','확인 어려움']];
+function question(name,title,options=yesNo){
+  const group=document.createElement('fieldset'),legend=document.createElement('legend'),row=document.createElement('div');
+  legend.textContent=title;row.className='choices';group.append(legend,row);
+  for(const [value,text] of options){
+    const label=document.createElement('label'),radio=document.createElement('input'),span=document.createElement('span');
+    radio.type='radio';radio.name=name;radio.value=value;radio.required=true;span.textContent=text;label.append(radio,span);row.append(label);
+  }
+  byId('questions').append(group);return group;
+}
+const answer=group=>group.querySelector(':checked')?.value||'';
+function whenYes(parent,child){
+  function update(){child.hidden=child.disabled=answer(parent)!=='yes';if(child.disabled)child.querySelectorAll('input').forEach(input=>input.checked=false);child.dispatchEvent(new Event('change'))}
+  parent.addEventListener('change',update);update();
+}
+async function observe(trial,title,error,last){
+  const panel=byId('feedback'),form=byId('answers'),errorBox=byId('error');
+  byId('trialTitle').textContent=title;errorBox.textContent=error?'기기 전송 오류 · '+error:'';errorBox.hidden=!error;
+  byId('questions').replaceChildren();byId('note').value='';byId('next').textContent=last?'완료':'다음';
+  let values;
+  if(trial.Step==='numbers'){
+    const k=question('keys','버튼에서 숫자가 바뀌었나요?'),ks=question('keySteps','버튼에서 중간 숫자(1~9)가 보였나요?');whenYes(k,ks);
+    const s=question('strip','하단 스트립에서 숫자가 바뀌었나요?'),ss=question('stripSteps','스트립에서 중간 숫자(1~9)가 보였나요?');whenYes(s,ss);
+    values=()=>({Visible:answer(k),Detail:answer(ks)||'unobserved',StripVisible:answer(s),StripDetail:answer(ss)||'unobserved'});
+  }else{
+    const v=question('visible','오른쪽으로 움직이는 지구 영상이 보였나요?'),t=question('torn','지구가 찢어져 보였나요?'),where=question('location','어디에서 찢어져 보였나요?',[['buttons','버튼'],['strip','스트립'],['both','둘 다']]);
+    whenYes(t,where);whenYes(v,t);values=()=>({Visible:answer(v),Torn:answer(t)||'unobserved',Location:answer(where)});
+  }
+  panel.hidden=false;panel.scrollIntoView({block:'nearest'});status('기기에서 본 결과를 선택해 주세요.');
+  await new Promise(resolve=>{form.onsubmit=async event=>{
+    event.preventDefault();if(form.inert||!form.reportValidity())return;form.inert=true;
+    try{await post('observation',{...trial,...values(),Note:byId('note').value});panel.hidden=true;resolve()}
+    catch(error){status('관찰 결과 저장 실패 · '+error.message)}finally{form.inert=false}
+  }});
+}
+async function compare(rate){
+  const panel=byId('feedback'),form=byId('answers');
+  byId('trialTitle').textContent=rate+' FPS · 갱신 방식 비교';
+  byId('error').hidden=true;byId('questions').replaceChildren();
+  byId('note').parentElement.hidden=true;byId('next').textContent='다음';
+  const group=question('preference','어느 쪽에서 지구가 더 자연스럽게 움직였나요?',[
+    ['each','이미지 1장마다 갱신'],['batch','14장마다 갱신'],['same','차이 없음'],['unsure','판단 어려움']
+  ]);
+  status('방금 본 두 방식 중 하나를 선택해 주세요.');panel.hidden=false;panel.scrollIntoView({block:'nearest'});
+  await new Promise(resolve=>{form.onsubmit=async event=>{
+    event.preventDefault();if(form.inert||!form.reportValidity())return;form.inert=true;
+    try{await post('comparison',{Mode:'slots',Rate:rate,Preference:answer(group)});panel.hidden=true;resolve()}
+    catch(error){status('비교 결과 저장 실패 · '+error.message)}
+    finally{form.inert=false}
+  }});
+  byId('note').parentElement.hidden=false;
+}
+async function runTrial(trial){
+  async function send(){if(!connected){await post('open',{Mode:trial.Mode});connected=true}await post(trial.Step,trial)}
+  try{await send();return ''}
+  catch(error){
+    connected=false;
+    if(/USB_WRITE_FAILED|USB worker exited|broken pipe|pipe.*closed/i.test(error.message)){
+      status('USB 연결을 다시 열고 같은 단계를 한 번 더 시도합니다.');
+      try{await send();return ''}catch(retry){connected=false;return retry.message}
+    }
+    return error.message;
+  }
+}
+async function cycle(){
+  await post('begin',{Note:'cycle'});
+  status('연결 중입니다. 빨간 보정 도형이 나타나면 배치를 확인하세요.');
+  await post('start');connected=calibrating=true;editedAt=Date.now();controls();
+  while(true){
+    if(previewError)throw Error(previewError);
+    const left=Math.ceil((editedAt+3000-Date.now())/1000);
+    if(left<=0&&!previewJob&&!previewPending&&valid()&&!fields.contains(document.activeElement))break;
+    if(valid())status(fields.contains(document.activeElement)?'배치 편집 중 · 입력 칸 밖을 누르면 테스트가 시작됩니다.':'보정 화면 확인 · '+Math.max(1,left)+'초 후 시작합니다.');
+    await sleep(100);
+  }
+  calibrating=false;controls();editor.open=false;
+  const plan=[{Mode:'slots',Step:'numbers',Rate:0,RefreshEvery:0,SkipRefresh:true}];
+  for(const Rate of [30,60]){
+    for(const RefreshEvery of [1,14])plan.push({Mode:'slots',Step:'motion',Rate,RefreshEvery,SkipRefresh:false});
+  }
+  for(const Rate of [30,60])plan.push({Mode:'full',Step:'motion',Rate,RefreshEvery:0,SkipRefresh:false});
+  let failed=false;
+  const firstSucceeded=new Set();
+  for(const [i,trial] of plan.entries()){
+    const split=trial.Step==='motion'&&trial.Mode==='slots';
+    const name=trial.Step==='numbers'?'14개 영역 · 숫자 0 → 10':(split?'14개 영역 · '+trial.RefreshEvery+'장마다 갱신':'전체 JPEG 수신 확인')+' · '+trial.Rate+' FPS';
+    const title=(i+1)+' / '+plan.length+' · '+name;
+    status(title);
+    const error=await runTrial(trial);
+    if(error)failed=true;
+    const last=i===plan.length-1||(!!error&&trial.Mode==='full');
+    await observe(trial,title,error,last);
+    if(last)break;
+    if(split&&!error){
+      if(trial.RefreshEvery===1)firstSucceeded.add(trial.Rate);
+      else if(firstSucceeded.has(trial.Rate))await compare(trial.Rate);
+    }
+  }
+  return failed?'사이클 종료 · 전송 오류와 관찰 결과를 기록했습니다.':'테스트 완료 · 관찰 결과를 기록했습니다.';
+}
+async function run(){
+  if(busy)return;busy=true;previewError='';controls();
+  const presence=new EventSource('presence');
+  const rates=setInterval(()=>showRates().catch(()=>{}),650);
+  const ping=setInterval(()=>{if(connected)post('ping').catch(()=>{})},10000);
+  let result='';
+  try{result=await cycle()}catch(error){result=error.message}
+  finally{
+    try{await post('stop')}catch(error){result+=' · 연결 복구 확인 필요 · '+error.message}
+    clearInterval(rates);clearInterval(ping);presence.close();busy=connected=calibrating=previewPending=false;
+    controls();status(result);showRates().catch(()=>{});
+  }
+}
+async function init(){
+  defaults=await (await fetch('settings')).json();
+  for(const [value,label] of [['canvas','전체 화면'],['keys','버튼 전체'],['strip','하단 스트립'],...defaults.pro.Tiles.map(t=>[t.Slot,(t.Slot<5?'스트립 ':'버튼 ')+t.Slot])])target.add(new Option(label,value));
+  model.onchange=resetLayout;target.onchange=editFields;byId('reset').onclick=resetLayout;byId('run').onclick=run;
+  resetLayout();status('기기를 선택하고 테스트를 시작하세요.');
+}
+window.addEventListener('pagehide',()=>{if(busy)fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action:'stop'}),keepalive:true}).catch(()=>{})});
+init().catch(error=>status(error.message));
+</script>
+</html>
