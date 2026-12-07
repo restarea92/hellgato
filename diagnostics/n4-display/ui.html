@@ -76,21 +76,22 @@ function observe(title,trial,error,last){
  el('trialTitle').textContent=title;el('feedback').hidden=false;el('questions').replaceChildren();el('note').value='';
  const numeric=trial.Step==='numbers';
  function pair(region,detail){
- const v=question(region,region+'에 '+(numeric?'숫자':'움직이는 세로선')+'가 보였나요?'),d=question(region+' 관찰',detail);
+ const v=question(region,region+'에서 '+(numeric?'숫자가 바뀌는 모습':'지구가 회전하는 모습')+'이 보였나요?'),d=question(region+' 관찰',detail);
  const update=()=>{applicable(d,answer(v)==='yes')};v.onchange=update;update();
  return ()=>[answer(v),d.disabled?'unobserved':answer(d)]
  }
- const keys=pair('버튼',numeric?'버튼에서 중간 숫자(1~9)가 보였나요?':'버튼 위·아래 줄에서 같은 세로선이 꺾여 보였나요?');
- const strip=pair('스트립',numeric?'스트립에서 중간 숫자(1~9)가 보였나요?':'스트립 네 구역 사이에서 세로선 움직임이 끊기거나 어긋났나요?');
- const border=numeric?null:question('경계','스트립의 세로선이 바로 위 버튼의 선과 어긋났나요?');
- function updateBorder(){if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
+ const keys=pair('버튼',numeric?'버튼에서 중간 숫자(1~9)가 보였나요?':'같은 대륙의 윤곽이 위아래 버튼 사이에서 어긋나 보였나요?');
+ const strip=pair('스트립',numeric?'스트립에서 중간 숫자(1~9)가 보였나요?':'스트립 안에서 대륙의 윤곽이 경계를 지날 때 옆으로 어긋나 보였나요?');
+ const lag=numeric?null:question('버튼 간 시간차','한 버튼에서 대륙이 먼저 움직이고, 옆 버튼은 한 박자 늦게 따라오는 순간이 있었나요?');
+ const border=numeric?null:question('경계','버튼에서 스트립으로 이어지는 대륙의 윤곽이 어긋나 보였나요?');
+ function updateBorder(){if(lag)applicable(lag,keys()[0]==='yes');if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
  el('questions').onchange=updateBorder;updateBorder();
  el('feedback').scrollIntoView({block:'center'});
  return new Promise(resolve=>{
  async function save(){
  if(!el('answers').reportValidity())return;
  const [Visible,Detail]=keys(),[StripVisible,StripDetail]=strip();el('answers').inert=true;
- try{await post('observation',{...trial,Visible,Detail,StripVisible,StripDetail,Boundary:border&&!border.disabled?answer(border):'unobserved',Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
+ try{await post('observation',{...trial,Visible,Detail,StripVisible,StripDetail,KeyLag:lag&&!lag.disabled?answer(lag):'unobserved',Boundary:border&&!border.disabled?answer(border):'unobserved',Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
  catch(e){message('응답 저장 실패 · 다시 시도하세요. '+e.message)}
  finally{el('answers').inert=false}
  }

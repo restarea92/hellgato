@@ -11,11 +11,11 @@ import (
 )
 
 type operation struct {
-	Action, Model, Mode                                              string
-	Layout                                                           settings
-	Rate                                                             int
-	SkipRefresh                                                      bool
-	Step, Visible, Detail, StripVisible, StripDetail, Boundary, Note string
+	Action, Model, Mode                                                      string
+	Layout                                                                   settings
+	Rate                                                                     int
+	SkipRefresh                                                              bool
+	Step, Visible, Detail, StripVisible, StripDetail, Boundary, KeyLag, Note string
 }
 
 func preview(d display, s settings, mode string) error {
@@ -112,7 +112,23 @@ func worker(model string) error {
 							e = numberTest(d, op.Layout.Tiles)
 						} else {
 							var all []sample
-							all, e = prepare(op.Layout.Tiles, op.Mode, op.Rate)
+							ready := make(chan struct{})
+							var encodeErr error
+							go func() { all, encodeErr = prepare(op.Layout.Tiles, op.Mode, op.Rate); close(ready) }()
+						preparing:
+							for {
+								select {
+								case <-ready:
+									e = encodeErr
+									break preparing
+								case <-heartbeat.C:
+									if e = d.heartbeat(); e != nil {
+										<-ready
+										break preparing
+									}
+								}
+							}
+
 							if e == nil {
 								e = stage(d, op.Layout.Tiles, all, op.Mode, op.Rate, 8*time.Second, time.Now, time.Sleep, report)
 							}

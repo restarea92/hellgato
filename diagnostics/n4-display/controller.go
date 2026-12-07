@@ -157,7 +157,7 @@ func (c *controller) start(model string) error {
 			case strings.Contains(line, "FINAL NUMBER"):
 				c.phase.Store("마지막 숫자 10 확인")
 			case strings.HasPrefix(line, "MOTION"):
-				c.phase.Store("움직이는 세로선 · 경계 어긋남 확인")
+				c.phase.Store("회전하는 지구 두 개 · 버튼 사이 움직임 확인")
 			}
 			if strings.Contains(line, "PROBE_OK") || strings.Contains(line, "PROBE_ERROR") {
 				result <- line[strings.Index(line, "PROBE_"):]
@@ -201,7 +201,8 @@ func (c *controller) handle(op operation) (err error) {
 			return validAnswer(v) && (v == "yes" && validAnswer(d) || v != "yes" && d == "unobserved")
 		}
 		canCompare := op.Step == "motion" && op.Visible == "yes" && op.StripVisible == "yes"
-		if !(canCompare && validAnswer(op.Boundary) || !canCompare && op.Boundary == "unobserved") || !validTrial(op) || len([]rune(op.Note)) > 300 || !validPair(op.Visible, op.Detail) || !validPair(op.StripVisible, op.StripDetail) {
+		canJudgeLag := op.Step == "motion" && op.Visible == "yes"
+		if !(canJudgeLag && validAnswer(op.KeyLag) || !canJudgeLag && op.KeyLag == "unobserved") || !(canCompare && validAnswer(op.Boundary) || !canCompare && op.Boundary == "unobserved") || !validTrial(op) || len([]rune(op.Note)) > 300 || !validPair(op.Visible, op.Detail) || !validPair(op.StripVisible, op.StripDetail) {
 			return errors.New("invalid observation")
 		}
 		record := map[string]any{"model": op.Model, "mode": op.Mode, "step": op.Step, "fps": op.Rate, "skipRefresh": op.SkipRefresh, "keysVisible": op.Visible, "stripVisible": op.StripVisible, "note": op.Note}
@@ -209,6 +210,7 @@ func (c *controller) handle(op operation) (err error) {
 			record["keysIntermediateDigits"] = op.Detail
 			record["stripIntermediateDigits"] = op.StripDetail
 		} else {
+			record["keyMotionLag"] = op.KeyLag
 			record["keyRowsTorn"] = op.Detail
 			record["stripSegmentsTorn"] = op.StripDetail
 			record["keyStripBoundaryTorn"] = op.Boundary

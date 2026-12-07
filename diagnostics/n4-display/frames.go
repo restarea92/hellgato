@@ -14,8 +14,6 @@ import (
 
 var width, height = 800, 480
 
-const lineSpacing = 64
-
 type tile struct {
 	Slot   int
 	Rect   [4]int
@@ -76,16 +74,6 @@ func calibration(s settings) *image.RGBA {
 	}
 	return im
 }
-func pattern(frame int) *image.RGBA {
-	im := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.Draw(im, im.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)
-	const lineWidth = 4
-	offset := frame % lineSpacing
-	for x := offset - lineSpacing; x < width; x += lineSpacing {
-		draw.Draw(im, image.Rect(x, 0, x+lineWidth, height), image.White, image.Point{}, draw.Src)
-	}
-	return im
-}
 func wire(src *image.RGBA, v tile) ([]byte, error) {
 	return encodeTile(src, v, []int{76, 62, 48, 36, 25})
 }
@@ -129,9 +117,13 @@ func prepare(tiles []tile, mode string, rate int) ([]sample, error) {
 	if badge == nil {
 		return nil, errors.New("missing upper-left key")
 	}
-	all := make([]sample, lineSpacing)
+	scene, err := newGlobeScene(width, height)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]sample, rate*rotationSeconds)
 	for i := range all {
-		im := pattern(i)
+		im := scene.frame(width, height, i, len(all))
 		draw.Draw(im, badge.Bounds().Add(position), badge, image.Point{}, draw.Src)
 		var err error
 		if mode == "full" {

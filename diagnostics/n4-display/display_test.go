@@ -77,18 +77,30 @@ func TestLayoutAndCalibration(t *testing.T) {
 	}
 }
 
-func TestMovingLines(t *testing.T) {
-	for frame := 0; frame <= 16; frame++ {
-		im := pattern(frame)
-		for x := 0; x < width; x++ {
-			want := (x-frame+64)%64 < 4
-			for _, y := range []int{0, 119, 175, 353, height - 1} {
-				white := im.RGBAAt(x, y) == (color.RGBA{255, 255, 255, 255})
-				if white != want {
-					t.Fatalf("unexpected line at frame %d, x=%d, y=%d", frame, x, y)
-				}
+func TestSynchronizedGlobes(t *testing.T) {
+	scene, e := newGlobeScene(800, 480)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, b := scene.frame(800, 480, 0, 240), scene.frame(800, 480, 60, 240)
+	changes := map[int]int{}
+	for y := 0; y < 480; y++ {
+		for x := 0; x < 400; x++ {
+			if a.RGBAAt(x, y) != a.RGBAAt(x+400, y) {
+				t.Fatal("unequal hemispheres")
+			}
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				changes[y]++
 			}
 		}
+	}
+	for _, y := range []int{100, 200, 370} {
+		if changes[y] < 10 {
+			t.Fatalf("insufficient visible motion at row %d", y)
+		}
+	}
+	if !bytes.Equal(a.Pix, scene.frame(800, 480, 240, 240).Pix) {
+		t.Fatal("rotation loop mismatch")
 	}
 }
 
@@ -145,14 +157,8 @@ func TestCompressedMotion(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			lo, hi := 255, 0
-			for x := 0; x < im.Bounds().Dx(); x++ {
-				v := int(color.GrayModel.Convert(im.At(x, 0)).(color.Gray).Y)
-				lo = min(lo, v)
-				hi = max(hi, v)
-			}
-			if hi-lo < 140 {
-				t.Fatal("stripe contrast lost", hi, lo)
+			if im.Bounds().Empty() || len(b) > 10100 {
+				t.Fatal("invalid compressed slot")
 			}
 			total += len(b)
 			count++

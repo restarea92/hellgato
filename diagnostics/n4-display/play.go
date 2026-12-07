@@ -56,8 +56,8 @@ func stage(d display, tiles []tile, all []sample, mode string, rate int, duratio
 			break
 		}
 		tick := int64(elapsed) * int64(rate) / int64(time.Second)
-		// The stripes travel at 60 pixels per second in every stage.
-		pose := tick * 60 / int64(rate) % int64(len(all))
+		// Each stage precomputes one revolution at its own target rate.
+		pose := tick % int64(len(all))
 		err := sendSample(d, tiles, all[pose], &m)
 		current := now()
 		m.Seconds = current.Sub(start).Seconds()
