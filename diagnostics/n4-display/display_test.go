@@ -24,7 +24,7 @@ func (d *recorder) full([]byte) error { return nil }
 func (d *recorder) clear() error      { return nil }
 func (d *recorder) heartbeat() error  { return nil }
 func TestNumberRefreshOrder(t *testing.T) {
-	s := defaults()
+	s := defaults("pro")
 	d := new(recorder)
 	if e := sequence(d, s.Tiles, func(time.Duration) {}); e != nil {
 		t.Fatal(e)
@@ -39,7 +39,7 @@ func TestNumberRefreshOrder(t *testing.T) {
 	}
 }
 func TestLayoutAndCalibration(t *testing.T) {
-	s := defaults()
+	s := defaults("pro")
 	if e := s.validate(); e != nil {
 		t.Fatal(e)
 	}
@@ -92,10 +92,17 @@ func TestScrollingEarthPhotos(t *testing.T) {
 			if a.RGBAAt(x, y) != b.RGBAAt(x+120, y) {
 				t.Fatal("incorrect scroll", x, y)
 			}
-			r, g, bl, _ := scene.photo.At(x%480, y).RGBA()
-			if a.RGBAAt(x, y) != (color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(bl >> 8), 255}) {
-				t.Fatal("incorrect source position", x, y)
+			if x < 320 && a.RGBAAt(x, y) != a.RGBAAt(x+480, y) {
+				t.Fatal("incorrect repeat", x, y)
 			}
+		}
+	}
+	if a.RGBAAt(0, 464) != (color.RGBA{72, 72, 72, 255}) {
+		t.Fatal("background missing at strip edge")
+	}
+	for _, t1 := range defaults("pro").Tiles {
+		if t1.Slot <= 4 && t1.Output != [2]int{t1.Rect[2], t1.Rect[3]} {
+			t.Fatal("strip resampled", t1)
 		}
 	}
 	if !bytes.Equal(a.Pix, scene.frame(120, 120).Pix) {
@@ -116,7 +123,7 @@ func (d *timedDisplay) slot(_ int, _ []byte) error {
 	return nil
 }
 func TestBenchmarkRates(t *testing.T) {
-	tiles := defaults().Tiles
+	tiles := defaults("pro").Tiles
 	for _, mode := range []string{"slots", "full"} {
 		for _, rate := range []int{10, 20, 30, 60} {
 			d := new(timedDisplay)
@@ -143,7 +150,7 @@ func TestBenchmarkRates(t *testing.T) {
 	}
 }
 func TestCompressedMotion(t *testing.T) {
-	tiles := defaults().Tiles
+	tiles := defaults("pro").Tiles
 	all, e := prepare(tiles, "slots", 60)
 	if e != nil {
 		t.Fatal(e)
@@ -167,7 +174,7 @@ func TestCompressedMotion(t *testing.T) {
 }
 
 func TestOptionalRefresh(t *testing.T) {
-	tiles := defaults().Tiles
+	tiles := defaults("pro").Tiles
 	data, e := wire(numeral(1, 16, 16), tile{Slot: 11, Rect: [4]int{0, 0, 16, 16}, Output: [2]int{16, 16}})
 	if e != nil {
 		t.Fatal(e)

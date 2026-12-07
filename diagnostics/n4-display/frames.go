@@ -24,13 +24,16 @@ type settings struct {
 	Tiles         []tile
 }
 
-func defaults() settings {
+func defaults(model string) settings {
 	s := settings{Width: 800, Height: 480}
 	for i, id := range []int{11, 12, 13, 14, 15, 6, 7, 8, 9, 10, 1, 2, 3, 4} {
 		t := tile{Slot: id, Rect: [4]int{3 + i%5*169, 3 + i/5*172, 120, 120}, Output: [2]int{120, 120}}
 		if i >= 10 {
 			t.Rect = [4]int{(i - 10) * 200, 353, 200, 112}
-			t.Output = [2]int{176, 112}
+			t.Output = [2]int{200, 112}
+			if model == "cn" {
+				t.Output[0] = 176
+			}
 		}
 		s.Tiles = append(s.Tiles, t)
 	}

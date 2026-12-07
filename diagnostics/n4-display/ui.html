@@ -46,7 +46,7 @@ function fields(){const parent=el('fields');parent.replaceChildren();const t=lay
  bounds[index]=n;const [x,y,w,h]=bounds;
  group.forEach(t=>{const left=Math.floor((t.Slot-1)*w/4),right=Math.floor(t.Slot*w/4);t.Rect=[x+left,y,right-left,h]})}));return}
  const selected=group||[t],base=selected[0];for(const [key,names] of [['Rect',['X','Y','너비','높이']],['Output',['전송 너비','전송 높이']]])names.forEach((name,index)=>field(name,base[key][index],n=>{const delta=n-base[key][index];for(const item of selected){if(key==='Rect'&&index<2)item[key][index]+=delta;else item[key][index]=n}}))}
-function load(){layout=structuredClone(defaults);try{const saved=JSON.parse(localStorage.getItem('n4-layout-'+model.value));if(saved&&saved.Tiles?.length===14){layout=saved;if(!valid())layout=structuredClone(defaults)}}catch{layout=structuredClone(defaults)}fields();draw();controls();message('PC 미리보기')}
+function load(){layout=structuredClone(defaults[model.value]);try{const saved=JSON.parse(localStorage.getItem('n4-layout-'+model.value));if(saved&&saved.Tiles?.length===14){layout=saved;if(!valid())layout=structuredClone(defaults[model.value])}}catch{layout=structuredClone(defaults[model.value])}fields();draw();controls();message('PC 미리보기')}
 async function showRates(){
  const rows=await(await fetch('rates')).json(),box=el('rows');box.replaceChildren();el('rates').hidden=!rows.length;
  for(const m of rows){const line=document.createElement('p'),unit=m.Mode==='slots'?'키·스트립 이미지':'전체 화면 이미지';
@@ -152,5 +152,5 @@ async function run(){
  catch(e){message(e.message+' · 진단 로그를 확인하세요.')}
  finally{presence.close();clearInterval(poll);clearTimeout(timer);live=false;busy=false;calibrating=false;pending=false;el('view').style.display='';controls()}
 }
-(async()=>{defaults=await(await fetch('settings')).json();for(const [value,label] of [['canvas','전체 화면'],['keys','버튼 전체'],['strip','스트립 전체'],...defaults.Tiles.map(t=>[t.Slot,(t.Slot<5?'스트립 ':'버튼 ')+t.Slot])])target.add(new Option(label,value));target.onchange=fields;model.onchange=load;el('run').onclick=run;el('reset').onclick=()=>{layout=structuredClone(defaults);fields();changed()};load()})();window.addEventListener('pagehide',()=>{if(live)fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action:'stop'}),keepalive:true}).catch(()=>{})});setInterval(()=>{if(live&&(calibrating||answering))post('ping').catch(()=>{})},10000)
+(async()=>{defaults=await(await fetch('settings')).json();for(const [value,label] of [['canvas','전체 화면'],['keys','버튼 전체'],['strip','스트립 전체'],...defaults[model.value].Tiles.map(t=>[t.Slot,(t.Slot<5?'스트립 ':'버튼 ')+t.Slot])])target.add(new Option(label,value));target.onchange=fields;model.onchange=load;el('run').onclick=run;el('reset').onclick=()=>{layout=structuredClone(defaults[model.value]);fields();changed()};load()})();window.addEventListener('pagehide',()=>{if(live)fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action:'stop'}),keepalive:true}).catch(()=>{})});setInterval(()=>{if(live&&(calibrating||answering))post('ping').catch(()=>{})},10000)
 </script></html>

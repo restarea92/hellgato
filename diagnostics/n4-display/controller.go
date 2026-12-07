@@ -315,7 +315,7 @@ func serve() error {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, page)
 		case r.Method == "GET" && r.URL.Path == route+"/settings":
-			json.NewEncoder(w).Encode(defaults())
+			json.NewEncoder(w).Encode(map[string]settings{"pro": defaults("pro"), "cn": defaults("cn")})
 		case r.Method == "GET" && r.URL.Path == route+"/rates":
 			rows := []measurement{}
 			for _, mode := range []string{"slots", "full"} {
