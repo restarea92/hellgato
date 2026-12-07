@@ -11,7 +11,6 @@ type display interface {
 	clear() error
 	full([]byte) error
 	slot(int, []byte) error
-	refresh() error
 	heartbeat() error
 }
 
@@ -41,18 +40,12 @@ func sendSample(d display, tiles []tile, s sample, m *measurement) error {
 		m.Images++
 		m.Bytes += len(s.full)
 	}
-	if !m.SkipRefresh {
-		if err := d.refresh(); err != nil {
-			return err
-		}
-		m.RefreshCalls++
-	}
 	m.Batches++
 	return nil
 }
 func report(m measurement) { b, _ := json.Marshal(m); fmt.Println("RATE", string(b)) }
-func stage(d display, tiles []tile, all []sample, mode string, rate int, skipRefresh bool, duration time.Duration, now func() time.Time, sleep func(time.Duration), publish func(measurement)) error {
-	m := measurement{Target: rate, Mode: mode, SkipRefresh: skipRefresh}
+func stage(d display, tiles []tile, all []sample, mode string, rate int, duration time.Duration, now func() time.Time, sleep func(time.Duration), publish func(measurement)) error {
+	m := measurement{Target: rate, Mode: mode, SkipRefresh: true}
 	start := now()
 	publish(m)
 	nextReport := start.Add(time.Second)

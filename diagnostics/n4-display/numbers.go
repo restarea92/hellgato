@@ -49,9 +49,6 @@ func sequence(d display, tiles []tile, pause func(time.Duration)) error {
 			}
 		}
 		if n == 0 {
-			if e := d.refresh(); e != nil {
-				return e
-			}
 			fmt.Println("BASELINE 0")
 			pause(time.Second)
 		} else {
@@ -59,10 +56,7 @@ func sequence(d display, tiles []tile, pause func(time.Duration)) error {
 			pause(400 * time.Millisecond)
 		}
 	}
-	fmt.Print("\aREFRESH NOW: 10\n")
-	if e := d.refresh(); e != nil {
-		return e
-	}
+	fmt.Println("FINAL NUMBER 10")
 	pause(2 * time.Second)
 	return nil
 }

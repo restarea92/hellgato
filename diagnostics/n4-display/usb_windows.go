@@ -74,7 +74,7 @@ func connect(model string, run func(*device) error) (err error) {
 	lib := syscall.DLL{Name: "transport.dll", Handle: syscall.Handle(h)}
 	defer lib.Release()
 	d := device{procs: map[string]*syscall.Proc{}}
-	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_refresh", "transport_heartbeat"} {
+	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_heartbeat"} {
 		f, e := lib.FindProc(n)
 		if e != nil {
 			return fmt.Errorf("missing %s", n)
@@ -146,7 +146,6 @@ func (d *device) full(b []byte) error {
 func (d *device) slot(id int, b []byte) error {
 	return d.call("transport_set_key_image_stream", d.handle, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(id))
 }
-func (d *device) refresh() error   { return d.call("transport_refresh", d.handle) }
 func (d *device) heartbeat() error { return d.call("transport_heartbeat", d.handle) }
 func hardware(model string, run func(display) error) error {
 	return connect(model, func(d *device) error { return run(d) })

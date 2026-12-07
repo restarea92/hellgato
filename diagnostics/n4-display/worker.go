@@ -42,16 +42,45 @@ func sendCanvas(d display, s settings, mode string, im *image.RGBA) error {
 			}
 		}
 	}
-	return d.refresh()
+	return nil
 }
 func worker(model string) error {
 	return hardware(model, func(d display) error {
 		fmt.Println("PROBE_OK")
 		scanner := bufio.NewScanner(os.Stdin)
 		previewMode := ""
-		for scanner.Scan() {
+		commands := make(chan string)
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			defer close(commands)
+			for scanner.Scan() {
+				select {
+				case commands <- scanner.Text():
+				case <-done:
+					return
+				}
+			}
+		}()
+		heartbeat := time.NewTicker(3 * time.Second)
+		defer heartbeat.Stop()
+		for {
+			var command string
+			select {
+			case <-heartbeat.C:
+				if err := d.heartbeat(); err != nil {
+					return err
+				}
+				continue
+			case line, ok := <-commands:
+				if !ok {
+					return scanner.Err()
+				}
+				command = line
+			}
+
 			var op operation
-			e := json.Unmarshal(scanner.Bytes(), &op)
+			e := json.Unmarshal([]byte(command), &op)
 			if e == nil {
 				e = op.Layout.validate()
 			}
@@ -85,7 +114,7 @@ func worker(model string) error {
 							var all []sample
 							all, e = prepare(op.Layout.Tiles, op.Mode, op.Rate)
 							if e == nil {
-								e = stage(d, op.Layout.Tiles, all, op.Mode, op.Rate, op.SkipRefresh, 8*time.Second, time.Now, time.Sleep, report)
+								e = stage(d, op.Layout.Tiles, all, op.Mode, op.Rate, 8*time.Second, time.Now, time.Sleep, report)
 							}
 						}
 					}
@@ -99,6 +128,5 @@ func worker(model string) error {
 				fmt.Println("PROBE_OK")
 			}
 		}
-		return scanner.Err()
 	})
 }

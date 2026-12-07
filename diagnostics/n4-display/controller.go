@@ -27,17 +27,18 @@ import (
 var page string
 
 type controller struct {
-	rates  sync.Map
-	phase  atomic.Value
-	mu     sync.Mutex
-	api    *localAPI
-	pair   *pairing
-	child  *exec.Cmd
-	pipe   io.WriteCloser
-	result chan string
-	model  string
-	log    *log.Logger
-	last   time.Time
+	browsers atomic.Int32
+	rates    sync.Map
+	phase    atomic.Value
+	mu       sync.Mutex
+	api      *localAPI
+	pair     *pairing
+	child    *exec.Cmd
+	pipe     io.WriteCloser
+	result   chan string
+	model    string
+	log      *log.Logger
+	last     time.Time
 }
 
 func (c *controller) stop() error {
@@ -128,9 +129,20 @@ func (c *controller) start(model string) error {
 	go func() {
 		defer close(result)
 		s := bufio.NewScanner(stdout)
+		nativeFailed := false
 		for s.Scan() {
 			line := s.Text()
 			c.log.Println(line)
+			if strings.Contains(line, "hid_write FAILED") {
+				if !nativeFailed {
+					result <- "PROBE_ERROR USB_WRITE_FAILED: " + line
+					nativeFailed = true
+				}
+				continue
+			}
+			if nativeFailed {
+				continue
+			}
 			switch {
 			case strings.HasPrefix(line, "RATE "):
 				var m measurement
@@ -141,14 +153,14 @@ func (c *controller) start(model string) error {
 			case strings.HasPrefix(line, "BASELINE"):
 				c.phase.Store("기준 숫자 0 표시")
 			case strings.HasPrefix(line, "Queued number"):
-				c.phase.Store(strings.Replace(strings.TrimSuffix(line, " on all 14 slots"), "Queued number ", "아직 refresh 전 · 전송 숫자 ", 1))
-			case strings.Contains(line, "REFRESH NOW"):
-				c.phase.Store("지금 refresh 호출 · 숫자 10 확인")
+				c.phase.Store(strings.Replace(strings.TrimSuffix(line, " on all 14 slots"), "Queued number ", "전송 숫자 ", 1))
+			case strings.Contains(line, "FINAL NUMBER"):
+				c.phase.Store("마지막 숫자 10 확인")
 			case strings.HasPrefix(line, "MOTION"):
 				c.phase.Store("움직이는 세로선 · 경계 어긋남 확인")
 			}
-			if strings.HasPrefix(line, "PROBE_") {
-				result <- line
+			if strings.Contains(line, "PROBE_OK") || strings.Contains(line, "PROBE_ERROR") {
+				result <- line[strings.Index(line, "PROBE_"):]
 			}
 		}
 	}()
@@ -164,9 +176,9 @@ type rateKey struct {
 func validTrial(op operation) bool {
 	switch op.Step {
 	case "numbers":
-		return op.Mode == "slots" && op.Rate == 0 && !op.SkipRefresh
+		return op.Mode == "slots" && op.Rate == 0 && op.SkipRefresh
 	case "motion":
-		return (op.Rate == 10 || op.Rate == 20 || op.Rate == 30 || op.Rate == 60) && (!op.SkipRefresh || op.Mode == "slots")
+		return (op.Rate == 10 || op.Rate == 20 || op.Rate == 30 || op.Rate == 60) && op.SkipRefresh
 	}
 	return false
 }
@@ -302,6 +314,13 @@ func serve() error {
 				}
 			}
 			json.NewEncoder(w).Encode(rows)
+		case r.Method == "GET" && r.URL.Path == route+"/presence":
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, ": connected\n\n")
+			w.(http.Flusher).Flush()
+			c.browsers.Add(1)
+			defer c.browsers.Add(-1)
+			<-r.Context().Done()
 		case r.Method == "GET" && r.URL.Path == route+"/phase":
 			if phase, ok := c.phase.Load().(string); ok {
 				io.WriteString(w, phase)
@@ -346,7 +365,7 @@ func serve() error {
 			return c.stop()
 		case <-ticker.C:
 			if c.mu.TryLock() {
-				if time.Since(c.last) > 45*time.Second && (c.child != nil || c.pair != nil) {
+				if c.browsers.Load() == 0 && time.Since(c.last) > 45*time.Second && (c.child != nil || c.pair != nil) {
 					if e := c.stop(); e != nil {
 						logger.Println(e)
 					}

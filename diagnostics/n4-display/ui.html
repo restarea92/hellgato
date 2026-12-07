@@ -80,8 +80,8 @@ function observe(title,trial,error,last){
  const update=()=>{applicable(d,answer(v)==='yes')};v.onchange=update;update();
  return ()=>[answer(v),d.disabled?'unobserved':answer(d)]
  }
- const keys=pair('버튼',numeric?'마지막 refresh 전에 버튼에서 중간 숫자(1~9)가 보였나요?':'버튼 위·아래 줄에서 같은 세로선이 꺾여 보였나요?');
- const strip=pair('스트립',numeric?'마지막 refresh 전에 스트립에서 중간 숫자(1~9)가 보였나요?':'스트립 네 구역 사이에서 세로선 움직임이 끊기거나 어긋났나요?');
+ const keys=pair('버튼',numeric?'버튼에서 중간 숫자(1~9)가 보였나요?':'버튼 위·아래 줄에서 같은 세로선이 꺾여 보였나요?');
+ const strip=pair('스트립',numeric?'스트립에서 중간 숫자(1~9)가 보였나요?':'스트립 네 구역 사이에서 세로선 움직임이 끊기거나 어긋났나요?');
  const border=numeric?null:question('경계','스트립의 세로선이 바로 위 버튼의 선과 어긋났나요?');
  function updateBorder(){if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
  el('questions').onchange=updateBorder;updateBorder();
@@ -113,26 +113,34 @@ async function suite(){
  for(const Mode of ['slots','full']){
  const label=Mode==='slots'?'테스트 1 · 14개 영역':'테스트 2 · 전체 화면';
  const trials=[];
- if(Mode==='slots')trials.push({Mode,Step:'numbers',Rate:0,SkipRefresh:false});
- for(const Rate of [10,20,30,60])for(const SkipRefresh of Mode==='slots'?[false,true]:[false])trials.push({Mode,Step:'motion',Rate,SkipRefresh});
+ if(Mode==='slots')trials.push({Mode,Step:'numbers',Rate:0,SkipRefresh:true});
+ for(const Rate of [10,20,30,60])trials.push({Mode,Step:'motion',Rate,SkipRefresh:true});
  for(const trial of trials){
- const title=(++index)+' / 13 · '+label+' · '+(trial.Step==='numbers'?'숫자 0 → 10':trial.Rate+' FPS · refresh '+(trial.SkipRefresh?'생략':'호출'));message(title);
+ const title=(++index)+' / 9 · '+label+' · '+(trial.Step==='numbers'?'숫자 0 → 10':trial.Rate+' FPS · refresh '+(trial.SkipRefresh?'생략':'호출'));message(title);
  if(!live){await post('open',{Mode});live=true}
- let error='';numberPhase=trial.Step==='numbers'?title:'';try{await post(trial.Step,trial)}catch(e){error=e.message;live=false;failed=true}finally{numberPhase=''}
+ let error='';numberPhase=trial.Step==='numbers'?title:'';
+ try{await post(trial.Step,trial)}catch(e){
+ error=e.message;live=false;
+ if(/USB_WRITE_FAILED|USB worker exited|broken pipe|pipe.*closed/i.test(error)){
+ message(title+' · USB 재연결 후 같은 단계 재시도');
+ try{await post('open',{Mode});live=true;await post(trial.Step,trial);error='';message(title)}catch(retry){error=retry.message;live=false}
+ }
+ if(error)failed=true
+ }finally{numberPhase=''}
  await showRates();await observe(title,trial,error,Mode==='full'&&(trial.Rate===60||!!error));
- if(error){if(Mode==='slots')index=9;break}
+ if(error){if(Mode==='slots')index=5;break}
  }
  }
  return failed?'사이클 종료 · 전송 오류와 관찰 결과 기록됨':'완료 · 관찰 결과가 진단 로그에 저장됨'
 }
 async function run(){
- if(busy)return;busy=true;controls();
+ if(busy)return;busy=true;controls();const presence=new EventSource('presence');
  const poll=setInterval(async()=>{try{
  await showRates();if(numberPhase){const p=await(await fetch('phase')).text();if(numberPhase&&p)message(numberPhase+' · '+p)}
  }catch{}},500);
  try{let result;try{result=await suite()}finally{await post('stop')}message(result)}
  catch(e){message(e.message+' · 진단 로그를 확인하세요.')}
- finally{clearInterval(poll);clearTimeout(timer);live=false;busy=false;calibrating=false;pending=false;el('view').style.display='';controls()}
+ finally{presence.close();clearInterval(poll);clearTimeout(timer);live=false;busy=false;calibrating=false;pending=false;el('view').style.display='';controls()}
 }
 (async()=>{defaults=await(await fetch('settings')).json();for(const [value,label] of [['canvas','전체 화면'],['keys','버튼 전체'],['strip','스트립 전체'],...defaults.Tiles.map(t=>[t.Slot,(t.Slot<5?'스트립 ':'버튼 ')+t.Slot])])target.add(new Option(label,value));target.onchange=fields;model.onchange=load;el('run').onclick=run;el('reset').onclick=()=>{layout=structuredClone(defaults);fields();changed()};load()})();window.addEventListener('pagehide',()=>{if(live)fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action:'stop'}),keepalive:true}).catch(()=>{})});setInterval(()=>{if(live&&(calibrating||answering))post('ping').catch(()=>{})},10000)
 </script></html>
