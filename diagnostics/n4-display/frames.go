@@ -14,8 +14,7 @@ import (
 
 var width, height = 800, 480
 
-const frames = 120
-const fps = 15
+const lineSpacing = 64
 
 type tile struct {
 	Slot   int
@@ -62,26 +61,15 @@ func (s settings) validate() error {
 func calibration(s settings) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, s.Width, s.Height))
 	draw.Draw(im, im.Bounds(), image.Black, image.Point{}, draw.Src)
-	var strip image.Rectangle
-	var regions []image.Rectangle
 	for _, t := range s.Tiles {
 		x, y, w, h := t.Rect[0], t.Rect[1], t.Rect[2], t.Rect[3]
-		rect := image.Rect(x, y, x+w, y+h)
-		if t.Slot <= 4 {
-			strip = strip.Union(rect)
-		} else {
-			regions = append(regions, rect)
-		}
-	}
-	for _, rect := range append(regions, strip) {
-		w, h := rect.Dx(), rect.Dy()
 		radius := float64(min(w, h)) * 0.36
 		for j := 0; j < h; j++ {
 			for i := 0; i < w; i++ {
 				edge := min(i, j, w-1-i, h-1-j) < 2
 				ring := math.Abs(math.Hypot(float64(2*i+1-w)/2, float64(2*j+1-h)/2)-radius) < 1.5
 				if edge || ring {
-					im.SetRGBA(rect.Min.X+i, rect.Min.Y+j, color.RGBA{255, 0, 0, 255})
+					im.SetRGBA(x+i, y+j, color.RGBA{255, 0, 0, 255})
 				}
 			}
 		}
@@ -90,15 +78,18 @@ func calibration(s settings) *image.RGBA {
 }
 func pattern(frame int) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.Draw(im, im.Bounds(), image.NewUniform(color.RGBA{10, 16, 26, 255}), image.Point{}, draw.Src)
-	const spacing, lineWidth, step = 64, 4, 4
-	offset := frame * step % spacing
-	for x := offset - spacing; x < width; x += spacing {
+	draw.Draw(im, im.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	const lineWidth = 4
+	offset := frame % lineSpacing
+	for x := offset - lineSpacing; x < width; x += lineSpacing {
 		draw.Draw(im, image.Rect(x, 0, x+lineWidth, height), image.White, image.Point{}, draw.Src)
 	}
 	return im
 }
 func wire(src *image.RGBA, v tile) ([]byte, error) {
+	return encodeTile(src, v, []int{76, 62, 48, 36, 25})
+}
+func encodeTile(src *image.RGBA, v tile, qualities []int) ([]byte, error) {
 	x, y, w, h := v.Rect[0], v.Rect[1], v.Rect[2], v.Rect[3]
 	ow, oh := v.Output[0], v.Output[1]
 	out := image.NewRGBA(image.Rect(0, 0, ow, oh))
@@ -107,12 +98,12 @@ func wire(src *image.RGBA, v tile) ([]byte, error) {
 			out.SetRGBA(ow-1-i, oh-1-j, src.RGBAAt(x+(2*i+1)*w/(2*ow), y+(2*j+1)*h/(2*oh)))
 		}
 	}
-	for _, q := range []int{76, 62, 48, 36, 25} {
+	for i, q := range qualities {
 		var b bytes.Buffer
 		if err := jpeg.Encode(&b, out, &jpeg.Options{Quality: q}); err != nil {
 			return nil, err
 		}
-		if v.Slot == 0 || b.Len() <= 3000 || q == 25 && b.Len() <= 10100 {
+		if v.Slot == 0 || b.Len() <= 3000 || i == len(qualities)-1 && b.Len() <= 10100 {
 			return b.Bytes(), nil
 		}
 	}
@@ -125,19 +116,19 @@ type sample struct {
 }
 
 func prepare(tiles []tile, mode string) ([]sample, error) {
-	all := make([]sample, frames)
+	all := make([]sample, lineSpacing)
 	for i := range all {
 		im := pattern(i)
 		var err error
 		if mode == "full" {
-			all[i].full, err = wire(im, tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}})
+			all[i].full, err = encodeTile(im, tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}}, []int{1})
 			if err != nil {
 				return nil, err
 			}
 			continue
 		}
 		for _, tile := range tiles {
-			jpeg, err := wire(im, tile)
+			jpeg, err := encodeTile(im, tile, []int{1})
 			if err != nil {
 				return nil, err
 			}

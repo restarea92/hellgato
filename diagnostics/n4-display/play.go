@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,74 +15,87 @@ type display interface {
 	heartbeat() error
 }
 
-func setSlots(d display, tiles []tile, s sample, prev *sample) (int, error) {
-	count := 0
-	for i, t := range tiles {
-		if prev != nil && bytes.Equal(prev.slots[i], s.slots[i]) {
-			continue
-		}
-		if err := d.slot(t.Slot, s.slots[i]); err != nil {
-			return count, fmt.Errorf("slot %d: %w", t.Slot, err)
-		}
-		count++
-	}
-	return count, nil
+type measurement struct {
+	Target                 int
+	Mode                   string
+	Images, Batches, Bytes int
+	Seconds                float64
+	Complete               bool
 }
+
+func sendSample(d display, tiles []tile, s sample, m *measurement) error {
+	if m.Mode == "slots" {
+		for i, t := range tiles {
+			data := s.slots[i]
+			if err := d.slot(t.Slot, data); err != nil {
+				return fmt.Errorf("slot %d: %w", t.Slot, err)
+			}
+			m.Images++
+			m.Bytes += len(data)
+		}
+	} else {
+		if err := d.full(s.full); err != nil {
+			return err
+		}
+		m.Images++
+		m.Bytes += len(s.full)
+	}
+	if err := d.refresh(); err != nil {
+		return err
+	}
+	m.Batches++
+	return nil
+}
+func report(m measurement) { b, _ := json.Marshal(m); fmt.Println("RATE", string(b)) }
 func playback(d display, tiles []tile, all []sample, mode string) error {
-	if mode != "full" && mode != "slots" {
+	if mode != "slots" && mode != "full" {
 		return errors.New("unknown mode")
 	}
-	start := time.Now()
+	for _, rate := range []int{10, 20, 30, 60} {
+		if err := stage(d, tiles, all, mode, rate, 8*time.Second, time.Now, time.Sleep, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func stage(d display, tiles []tile, all []sample, mode string, rate int, duration time.Duration, now func() time.Time, sleep func(time.Duration), publish func(measurement)) error {
+	m := measurement{Target: rate, Mode: mode}
+	start := now()
+	publish(m)
+	nextReport := start.Add(time.Second)
 	nextHeartbeat := start.Add(3 * time.Second)
-	sent := 0
-	skipped := 0
-	last := -1
 	for {
-		elapsed := time.Since(start)
-		i := int(elapsed * time.Duration(fps) / time.Second)
-		if i >= len(all) {
+		elapsed := now().Sub(start)
+		if elapsed >= duration {
 			break
 		}
-		if i == last {
-			time.Sleep(time.Until(start.Add(time.Duration(last+1) * time.Second / fps)))
-			continue
+		tick := int64(elapsed) * int64(rate) / int64(time.Second)
+		// The stripes travel at 60 pixels per second in every stage.
+		pose := tick * 60 / int64(rate) % int64(len(all))
+		err := sendSample(d, tiles, all[pose], &m)
+		current := now()
+		m.Seconds = current.Sub(start).Seconds()
+		if err != nil {
+			publish(m)
+			return err
 		}
-		skipped += i - last - 1
-		if time.Now().After(nextHeartbeat) {
-			if e := d.heartbeat(); e != nil {
-				return e
+		if !current.Before(nextReport) {
+			publish(m)
+			nextReport = current.Add(time.Second)
+		}
+		if !current.Before(nextHeartbeat) {
+			if err := d.heartbeat(); err != nil {
+				return err
 			}
-			nextHeartbeat = time.Now().Add(3 * time.Second)
+			nextHeartbeat = current.Add(3 * time.Second)
 		}
-		var e error
-		n := 1
-		payload := len(all[i].full)
-		if mode == "slots" {
-			var prev *sample
-			if last >= 0 {
-				prev = &all[last]
-			}
-			n, e = setSlots(d, tiles, all[i], prev)
-			payload = 0
-			for j, b := range all[i].slots {
-				if prev == nil || !bytes.Equal(b, prev.slots[j]) {
-					payload += len(b)
-				}
-			}
-		} else {
-			e = d.full(all[i].full)
+		next := start.Add(time.Duration(((tick+1)*int64(time.Second) + int64(rate) - 1) / int64(rate)))
+		if delay := next.Sub(now()); delay > 0 {
+			sleep(delay)
 		}
-		if e != nil {
-			return e
-		}
-		if e = d.refresh(); e != nil {
-			return e
-		}
-		fmt.Printf("frame=%d writes=%d jpeg_bytes=%d elapsed_ms=%d\n", i, n, payload, time.Since(start).Milliseconds())
-		sent++
-		last = i
 	}
-	skipped += len(all) - last - 1
-	fmt.Printf("submitted=%d skipped=%d; visible output requires observation\n", sent, skipped)
+	m.Seconds = now().Sub(start).Seconds()
+	m.Complete = true
+	publish(m)
 	return nil
 }

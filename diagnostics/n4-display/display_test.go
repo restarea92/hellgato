@@ -48,13 +48,16 @@ func TestLayoutAndCalibration(t *testing.T) {
 			t.Fatal(p)
 		}
 	}
-	for _, p := range [][2]int{{14, 14}, {199, 375}, {200, 375}, {600, 375}} {
-		if im.RGBAAt(p[0], p[1]) != (color.RGBA{0, 0, 0, 255}) {
-			t.Fatalf("unexpected fill or seam at %v", p)
+	for i := 0; i < 4; i++ {
+		x := i * 200
+		for _, p := range [][2]int{{x, 375}, {x + 199, 375}, {x + 99, 369}} {
+			if im.RGBAAt(p[0], p[1]) != (color.RGBA{255, 0, 0, 255}) {
+				t.Fatal("missing strip outline or ring", p)
+			}
 		}
-	}
-	if im.RGBAAt(399, 369) != (color.RGBA{255, 0, 0, 255}) {
-		t.Fatal("missing strip ring")
+		if im.RGBAAt(x+99, 409) != (color.RGBA{0, 0, 0, 255}) {
+			t.Fatal("filled strip center", i)
+		}
 	}
 	if im.RGBAAt(123, 122) != (color.RGBA{0, 0, 0, 255}) {
 		t.Fatal("margin")
@@ -78,7 +81,7 @@ func TestMovingLines(t *testing.T) {
 	for frame := 0; frame <= 16; frame++ {
 		im := pattern(frame)
 		for x := 0; x < width; x++ {
-			want := (x-frame*4+64)%64 < 4
+			want := (x-frame+64)%64 < 4
 			for _, y := range []int{0, 119, 175, 353, height - 1} {
 				white := im.RGBAAt(x, y) == (color.RGBA{255, 255, 255, 255})
 				if white != want {
@@ -87,4 +90,73 @@ func TestMovingLines(t *testing.T) {
 			}
 		}
 	}
+}
+
+type timedDisplay struct {
+	recorder
+	current time.Time
+	latency time.Duration
+	writes  int
+}
+
+func (d *timedDisplay) slot(_ int, _ []byte) error {
+	d.current = d.current.Add(d.latency)
+	d.writes++
+	return nil
+}
+func TestBenchmarkRates(t *testing.T) {
+	tiles := defaults().Tiles
+	for _, mode := range []string{"slots", "full"} {
+		for _, rate := range []int{10, 20, 30, 60} {
+			d := new(timedDisplay)
+			s := sample{full: []byte{1, 2}, slots: make([][]byte, 14)}
+			for i := range s.slots {
+				s.slots[i] = []byte{1, 2}
+			}
+			var last measurement
+			err := stage(d, tiles, []sample{s}, mode, rate, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
+			want := rate
+			if mode == "slots" {
+				want *= 14
+			}
+			if err != nil || last.Images != want || last.Bytes != 2*want || last.Batches != rate || last.Seconds != 1 || !last.Complete {
+				t.Fatal(last, err)
+			}
+		}
+	}
+	d := &timedDisplay{latency: 4 * time.Millisecond}
+	var last measurement
+	err := stage(d, tiles, []sample{{slots: make([][]byte, 14)}}, "slots", 60, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
+	if err != nil || last.Images != d.writes || last.Images >= 840 || last.Seconds < 1 || last.Images != 14*last.Batches {
+		t.Fatal(last, err)
+	}
+}
+func TestCompressedMotion(t *testing.T) {
+	tiles := defaults().Tiles
+	all, e := prepare(tiles, "slots")
+	if e != nil {
+		t.Fatal(e)
+	}
+	total := 0
+	count := 0
+	for _, s := range all {
+		for _, b := range s.slots {
+			im, e := jpeg.Decode(bytes.NewReader(b))
+			if e != nil {
+				t.Fatal(e)
+			}
+			lo, hi := 255, 0
+			for x := 0; x < im.Bounds().Dx(); x++ {
+				v := int(color.GrayModel.Convert(im.At(x, 0)).(color.Gray).Y)
+				lo = min(lo, v)
+				hi = max(hi, v)
+			}
+			if hi-lo < 140 {
+				t.Fatal("stripe contrast lost", hi, lo)
+			}
+			total += len(b)
+			count++
+		}
+	}
+	t.Logf("Default layout: %.0f JPEG bytes per slot image over %d images", float64(total)/float64(count), count)
 }

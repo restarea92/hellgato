@@ -27,6 +27,7 @@ import (
 var page string
 
 type controller struct {
+	rates  sync.Map
 	phase  atomic.Value
 	mu     sync.Mutex
 	api    *localAPI
@@ -131,6 +132,12 @@ func (c *controller) start(model string) error {
 			line := s.Text()
 			c.log.Println(line)
 			switch {
+			case strings.HasPrefix(line, "RATE "):
+				var m measurement
+				if json.Unmarshal([]byte(strings.TrimPrefix(line, "RATE ")), &m) == nil {
+					c.rates.Store(m.Target, m)
+					c.phase.Store(fmt.Sprintf("%d FPS 전송 측정 중", m.Target))
+				}
 			case strings.HasPrefix(line, "BASELINE"):
 				c.phase.Store("기준 숫자 0 표시")
 			case strings.HasPrefix(line, "Queued number"):
@@ -183,6 +190,9 @@ func (c *controller) handle(op operation) (err error) {
 	if c.child == nil || c.model != op.Model {
 		return errors.New("open the device preview first")
 	}
+	if op.Action == "test" {
+		c.rates.Clear()
+	}
 	if _, e = c.pipe.Write(append(b, '\n')); e == nil {
 		e = c.ack(90 * time.Second)
 	}
@@ -233,6 +243,14 @@ func serve() error {
 			io.WriteString(w, page)
 		case r.Method == "GET" && r.URL.Path == route+"/settings":
 			json.NewEncoder(w).Encode(defaults())
+		case r.Method == "GET" && r.URL.Path == route+"/rates":
+			rows := []measurement{}
+			for _, rate := range []int{10, 20, 30, 60} {
+				if m, ok := c.rates.Load(rate); ok {
+					rows = append(rows, m.(measurement))
+				}
+			}
+			json.NewEncoder(w).Encode(rows)
 		case r.Method == "GET" && r.URL.Path == route+"/phase":
 			if phase, ok := c.phase.Load().(string); ok {
 				io.WriteString(w, phase)
