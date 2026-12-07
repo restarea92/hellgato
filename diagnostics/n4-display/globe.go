@@ -16,43 +16,27 @@ var earthPNG []byte
 const scrollSeconds = 2
 
 type earthScene struct {
-	width, height, pitch int
-	photo                *image.RGBA
-	centers              []int
+	width, height int
+	photo         image.Image
 }
 
-func newEarthScene(w, h int, tiles []tile) (*earthScene, error) {
+func newEarthScene(w, h int) (*earthScene, error) {
 	original, err := png.Decode(bytes.NewReader(earthPNG))
 	if err != nil {
 		return nil, err
 	}
-	scene := &earthScene{width: w, height: h, pitch: max(1, w/5)}
-	size := scene.pitch
-	for _, t := range tiles {
-		switch t.Slot {
-		case 11, 6, 1:
-			scene.centers = append(scene.centers, t.Rect[1]+t.Rect[3]/2)
-			size = min(size, t.Rect[3])
-		}
-	}
-	scene.photo = image.NewRGBA(image.Rect(0, 0, size, size))
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			scene.photo.Set(x, y, original.At((2*x+1)*original.Bounds().Dx()/(2*size), (2*y+1)*original.Bounds().Dy()/(2*size)))
-		}
-	}
-	return scene, nil
+	return &earthScene{width: w, height: h, photo: original}, nil
 }
 
 func (s *earthScene) frame(phase, period int) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, s.width, s.height))
 	draw.Draw(im, im.Bounds(), image.Black, image.Point{}, draw.Src)
-	shift := (phase % period) * s.pitch / period
-	for _, cy := range s.centers {
-		for x := shift - s.pitch; x < s.width; x += s.pitch {
-			rect := s.photo.Bounds().Add(image.Pt(x, cy-s.photo.Bounds().Dy()/2))
-			draw.Draw(im, rect, s.photo, image.Point{}, draw.Src)
-		}
+	pitch := s.photo.Bounds().Dx()
+	shift := (phase % period) * pitch / period
+	top := (s.height - s.photo.Bounds().Dy()) / 2
+	for x := shift - pitch; x < s.width; x += pitch {
+		rect := s.photo.Bounds().Add(image.Pt(x, top))
+		draw.Draw(im, rect, s.photo, image.Point{}, draw.Src)
 	}
 	return im
 }

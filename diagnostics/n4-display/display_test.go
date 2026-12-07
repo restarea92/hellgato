@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"image"
 	"image/color"
 	"image/jpeg"
 	"testing"
@@ -78,20 +79,23 @@ func TestLayoutAndCalibration(t *testing.T) {
 }
 
 func TestScrollingEarthPhotos(t *testing.T) {
-	scene, e := newEarthScene(800, 480, defaults().Tiles)
+	scene, e := newEarthScene(800, 480)
 	if e != nil {
 		t.Fatal(e)
 	}
 	a, b := scene.frame(0, 120), scene.frame(30, 120)
+	if scene.photo.Bounds() != image.Rect(0, 0, 480, 480) {
+		t.Fatal(scene.photo.Bounds())
+	}
 	for _, y := range []int{63, 235, 409} {
-		for x := 0; x < 640; x++ {
-			pixel := a.RGBAAt(x, y)
-			if pixel != b.RGBAAt(x+40, y) || pixel != a.RGBAAt(x+160, 63) {
-				t.Fatal("photo translation or alignment", x, y)
+		for x := 0; x < 680; x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x+120, y) {
+				t.Fatal("incorrect scroll", x, y)
 			}
-		}
-		if a.RGBAAt(56, y) == a.RGBAAt(130, y) {
-			t.Fatal("missing Earth disk", y)
+			r, g, bl, _ := scene.photo.At(x%480, y).RGBA()
+			if a.RGBAAt(x, y) != (color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(bl >> 8), 255}) {
+				t.Fatal("incorrect source position", x, y)
+			}
 		}
 	}
 	if !bytes.Equal(a.Pix, scene.frame(120, 120).Pix) {

@@ -117,7 +117,7 @@ func prepare(tiles []tile, mode string, rate int) ([]sample, error) {
 	if badge == nil {
 		return nil, errors.New("missing upper-left key")
 	}
-	scene, err := newEarthScene(width, height, tiles)
+	scene, err := newEarthScene(width, height)
 	if err != nil {
 		return nil, err
 	}

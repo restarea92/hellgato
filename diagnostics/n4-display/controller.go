@@ -200,20 +200,23 @@ func (c *controller) handle(op operation) (err error) {
 		validPair := func(v, d string) bool {
 			return validAnswer(v) && (v == "yes" && validAnswer(d) || v != "yes" && d == "unobserved")
 		}
-		canCompare := op.Step == "motion" && op.Visible == "yes" && op.StripVisible == "yes"
-		canJudgeLag := op.Step == "motion" && op.Visible == "yes"
-		if !(canJudgeLag && validAnswer(op.KeyLag) || !canJudgeLag && op.KeyLag == "unobserved") || !(canCompare && validAnswer(op.Boundary) || !canCompare && op.Boundary == "unobserved") || !validTrial(op) || len([]rune(op.Note)) > 300 || !validPair(op.Visible, op.Detail) || !validPair(op.StripVisible, op.StripDetail) {
+		if !validTrial(op) || len([]rune(op.Note)) > 300 {
 			return errors.New("invalid observation")
 		}
-		record := map[string]any{"model": op.Model, "mode": op.Mode, "step": op.Step, "fps": op.Rate, "skipRefresh": op.SkipRefresh, "keysVisible": op.Visible, "stripVisible": op.StripVisible, "note": op.Note}
+		record := map[string]any{"model": op.Model, "mode": op.Mode, "step": op.Step, "fps": op.Rate, "skipRefresh": op.SkipRefresh, "note": op.Note}
 		if op.Step == "numbers" {
+			if !validPair(op.Visible, op.Detail) || !validPair(op.StripVisible, op.StripDetail) {
+				return errors.New("invalid digit observation")
+			}
+			record["keysVisible"] = op.Visible
+			record["stripVisible"] = op.StripVisible
 			record["keysIntermediateDigits"] = op.Detail
 			record["stripIntermediateDigits"] = op.StripDetail
 		} else {
-			record["keyMotionLag"] = op.KeyLag
-			record["keyRowsTorn"] = op.Detail
-			record["stripSegmentsTorn"] = op.StripDetail
-			record["keyStripBoundaryTorn"] = op.Boundary
+			if !validAnswer(op.SameSpeed) {
+				return errors.New("invalid motion observation")
+			}
+			record["allEarthImagesSameSpeed"] = op.SameSpeed
 		}
 		b, _ := json.Marshal(record)
 		c.log.Printf("USER_OBSERVATION %s", b)

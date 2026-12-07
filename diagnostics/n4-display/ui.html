@@ -76,22 +76,23 @@ function observe(title,trial,error,last){
  el('trialTitle').textContent=title;el('feedback').hidden=false;el('questions').replaceChildren();el('note').value='';
  const numeric=trial.Step==='numbers';
  function pair(region,detail){
- const v=question(region,region+'에서 '+(numeric?'숫자가 바뀌는 모습':'지구 사진이 오른쪽으로 이동하는 모습')+'이 보였나요?'),d=question(region+' 관찰',detail);
+ const v=question(region,region+'에서 숫자가 바뀌는 모습이 보였나요?'),d=question(region+' 관찰',detail);
  const update=()=>{applicable(d,answer(v)==='yes')};v.onchange=update;update();
  return ()=>[answer(v),d.disabled?'unobserved':answer(d)]
  }
- const keys=pair('버튼',numeric?'버튼에서 중간 숫자(1~9)가 보였나요?':'위아래 줄의 지구 사진이 서로 다른 가로 위치에 보였나요?');
- const strip=pair('스트립',numeric?'스트립에서 중간 숫자(1~9)가 보였나요?':'지구 사진이 스트립의 구역 경계를 지날 때 두 조각으로 어긋나 보였나요?');
- const lag=numeric?null:question('버튼 간 시간차','다른 버튼의 지구는 움직이는데, 한 버튼의 지구만 잠깐 멈춰 보였나요?');
- const border=numeric?null:question('경계','스트립의 지구 사진이 위쪽 버튼의 사진보다 앞서거나 뒤처져 보였나요?');
- function updateBorder(){if(lag)applicable(lag,keys()[0]==='yes');if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
- el('questions').onchange=updateBorder;updateBorder();
+ const keys=numeric?pair('버튼','버튼에서 중간 숫자(1~9)가 보였나요?'):null;
+ const strip=numeric?pair('스트립','스트립에서 중간 숫자(1~9)가 보였나요?'):null;
+ const speed=numeric?null:question('sameSpeed','모든 지구 이미지가 같은 속도로 이동했나요?');
+ if(speed){const hint=document.createElement('small');hint.textContent='지구가 버튼이나 스트립 경계에서 두 조각으로 어긋나 보이면 아니오를 누르세요.';speed.append(hint)}
  el('feedback').scrollIntoView({block:'center'});
  return new Promise(resolve=>{
  async function save(){
  if(!el('answers').reportValidity())return;
- const [Visible,Detail]=keys(),[StripVisible,StripDetail]=strip();el('answers').inert=true;
- try{await post('observation',{...trial,Visible,Detail,StripVisible,StripDetail,KeyLag:lag&&!lag.disabled?answer(lag):'unobserved',Boundary:border&&!border.disabled?answer(border):'unobserved',Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
+ let result;
+ if(numeric){const [Visible,Detail]=keys(),[StripVisible,StripDetail]=strip();result={Visible,Detail,StripVisible,StripDetail}}
+ else{result={SameSpeed:answer(speed)}}
+ el('answers').inert=true;
+ try{await post('observation',{...trial,...result,Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
  catch(e){message('응답 저장 실패 · 다시 시도하세요. '+e.message)}
  finally{el('answers').inert=false}
  }
