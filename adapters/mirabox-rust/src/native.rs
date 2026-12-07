@@ -65,6 +65,17 @@ fn classify_read(result: u32, writable: Option<bool>) -> ReadDisposition {
     }
 }
 
+#[cfg(any(windows, test))]
+fn matches_sdk_interface(
+    expected_usb: (u16, u16),
+    enumerated_usb: (u16, u16),
+    usage_page: u16,
+    usage: u16,
+) -> bool {
+    // The Python SDK enumerates by USB IDs and usage, independently of bcdDevice.
+    expected_usb == enumerated_usb && usage_page > 1025 && usage == 1
+}
+
 pub trait Backend {
     fn firmware(&self) -> &str {
         crate::model::current().firmware()
@@ -171,7 +182,6 @@ mod windows_backend {
         unsafe extern "C" fn(*mut c_void, *const c_char, usize, u16, u16, u16, u16, u8) -> u32;
     type Read = unsafe extern "C" fn(*mut c_void, *mut u8, *mut usize, i32) -> u32;
     type CanWrite = unsafe extern "C" fn(*mut c_void, *mut c_int) -> u32;
-    type KeyImage = unsafe extern "C" fn(*mut c_void, *const c_char, usize, u8) -> u32;
     type DeviceConfig = unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> u32;
 
     struct Library {
@@ -194,7 +204,6 @@ mod windows_backend {
         heartbeat: Simple,
         read: Read,
         can_write: CanWrite,
-        key_image: KeyImage,
     }
 
     impl Library {
@@ -265,7 +274,6 @@ mod windows_backend {
                 heartbeat: symbol!("transport_heartbeat", Simple),
                 read: symbol!("transport_read", Read),
                 can_write: symbol!("transport_can_write", CanWrite),
-                key_image: symbol!("transport_set_key_image_stream", KeyImage),
             })
         }
     }
@@ -281,13 +289,10 @@ mod windows_backend {
         handle: *mut c_void,
     }
     impl Ownership {
-        fn acquire() -> Result<Self> {
-            let name: Vec<u16> = (if model::current() == Model::Pro {
-                "Local\\Hellgato.N4Pro.Bridge".to_owned()
-            } else {
-                let (vendor, product) = model::current().usb();
-                format!("Local\\Hellgato.Compat.{vendor:04x}.{product:04x}")
-            } + "\0")
+        fn acquire(path: &CStr) -> Result<Self> {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(path.to_bytes().to_ascii_lowercase());
+            let name: Vec<u16> = format!("Local\\Hellgato.Mirabox.{digest:x}\0")
                 .encode_utf16()
                 .collect();
             unsafe {
@@ -300,7 +305,7 @@ mod windows_backend {
                     }
                     return Err(AdapterError::new(
                         "ERR_DEVICE_BUSY",
-                        "Another N4 engine owns the device",
+                        "Another session owns this device",
                     ));
                 }
                 Ok(Self { handle })
@@ -355,7 +360,6 @@ mod windows_backend {
         close_failed: bool,
         read_compat_reported: bool,
         heartbeat_at: Instant,
-        compat_cache: HashMap<u8, Vec<u8>>,
         lights: LightState,
         firmware: String,
     }
@@ -374,16 +378,13 @@ mod windows_backend {
                 close_failed: false,
                 read_compat_reported: false,
                 heartbeat_at: Instant::now(),
-                compat_cache: HashMap::new(),
                 lights: LightState::default(),
                 firmware: String::new(),
             }
         }
         fn load(&mut self) -> Result<()> {
             if self.library.is_none() {
-                let ownership = Ownership::acquire()?;
                 let library = Library::load(&self.path)?;
-                self.ownership = Some(ownership);
                 self.library = Some(library);
             }
             Ok(())
@@ -450,19 +451,12 @@ mod windows_backend {
                         ));
                     }
                     let info = unsafe { &*current };
-                    if info.vendor_id == vid
-                        && info.product_id == pid
-                        && (model::current() == Model::Pro
-                            || (info.usage_page == 0xffa0
-                                && info.release_number
-                                    == if model::current().is_n4_compatible() {
-                                        2
-                                    } else {
-                                        0x0300
-                                    }))
-                        && info.usage_page > 1025
-                        && info.usage == 1
-                        && !info.path.is_null()
+                    if super::matches_sdk_interface(
+                        (vid, pid),
+                        (info.vendor_id, info.product_id),
+                        info.usage_page,
+                        info.usage,
+                    ) && !info.path.is_null()
                     {
                         let path = unsafe { CStr::from_ptr(info.path) }.to_owned();
                         if path.as_bytes().len() > 4096 {
@@ -554,6 +548,7 @@ mod windows_backend {
                 next: ptr::null_mut(),
             };
             let library = self.library.as_ref().unwrap();
+            self.ownership = Some(Ownership::acquire(&device.path)?);
             let created = unsafe { (library.create)(&info, &mut self.handle) };
             if created != 0 || self.handle.is_null() {
                 let _ = self.close();
@@ -564,18 +559,7 @@ mod windows_backend {
             }
             let initialized = (|| {
                 Self::checked(
-                    unsafe {
-                        (library.report_size)(
-                            self.handle,
-                            INPUT_REPORT_BYTES,
-                            if model::current() == Model::S293 {
-                                513
-                            } else {
-                                1025
-                            },
-                            0,
-                        )
-                    },
+                    unsafe { (library.report_size)(self.handle, INPUT_REPORT_BYTES, 1025, 0) },
                     "report-size",
                 )?;
                 let mut firmware = [0_u8; 64];
@@ -614,12 +598,10 @@ mod windows_backend {
                         )?;
                     }
                 }
-                if model::current() == Model::Pro {
-                    Self::checked(
-                        unsafe { (library.clear)(self.handle) },
-                        "clear-key-overlays",
-                    )?;
-                }
+                Self::checked(
+                    unsafe { (library.clear)(self.handle) },
+                    "clear-key-overlays",
+                )?;
                 Self::checked(unsafe { (library.heartbeat)(self.handle) }, "heartbeat")?;
                 Ok(())
             })();
@@ -643,7 +625,6 @@ mod windows_backend {
             }
             self.heartbeat_at = Instant::now() + Duration::from_secs(8);
             self.read_compat_reported = false;
-            self.compat_cache.clear();
             self.lights = LightState {
                 display: brightness,
                 ..LightState::default()
@@ -651,26 +632,7 @@ mod windows_backend {
             Ok(())
         }
         fn frame(&mut self, jpeg: &[u8]) -> Result<()> {
-            if model::current() != Model::Pro {
-                let key_image = self.require_open()?.key_image;
-                for (wire, encoded) in crate::compatibility::encode_regions(jpeg, model::current())?
-                {
-                    if self.compat_cache.get(&wire) == Some(&encoded) {
-                        continue;
-                    }
-                    Self::checked(
-                        unsafe {
-                            key_image(self.handle, encoded.as_ptr().cast(), encoded.len(), wire)
-                        },
-                        "compatibility-region-submit",
-                    )?;
-                    self.compat_cache.insert(wire, encoded);
-                }
-                return Self::checked(
-                    unsafe { (self.require_open()?.refresh)(self.handle) },
-                    "compatibility-refresh",
-                );
-            }
+            let (width, height) = model::current().canvas();
             let library = self.require_open()?;
             let mut can_write = 0;
             Self::checked(
@@ -689,8 +651,10 @@ mod windows_backend {
                         self.handle,
                         jpeg.as_ptr().cast(),
                         jpeg.len(),
-                        800,
-                        480,
+                        u16::try_from(width)
+                            .map_err(|_| AdapterError::new("ERR_FRAME", "Invalid frame width"))?,
+                        u16::try_from(height)
+                            .map_err(|_| AdapterError::new("ERR_FRAME", "Invalid frame height"))?,
                         0,
                         0,
                         0,
@@ -701,9 +665,6 @@ mod windows_backend {
             Self::checked(unsafe { (library.refresh)(self.handle) }, "refresh")
         }
         fn control(&mut self, name: &str, value: Option<u8>) -> Result<()> {
-            if name == "wake" {
-                self.compat_cache.clear();
-            }
             let library = self.require_open()?;
             let mut lights = self.lights;
             match name {
@@ -857,6 +818,7 @@ mod windows_backend {
         fn close(&mut self) -> Result<()> {
             self.hid_input = None;
             if self.handle.is_null() {
+                self.ownership = None;
                 return Ok(());
             }
             if self.close_failed {
@@ -881,6 +843,7 @@ mod windows_backend {
             }
             self.handle = ptr::null_mut();
             self.admitted = false;
+            self.ownership = None;
             Self::checked(disconnect, "disconnect")
         }
     }
@@ -944,6 +907,23 @@ impl Backend for NativeBackend {
 #[cfg(test)]
 mod read_tests {
     use super::*;
+
+    #[test]
+    fn sdk_discovery_matches_the_profile_and_supported_usage() {
+        let usb = (0x5548, 0x1021);
+        for page in [1026, 0xff00, 0xffa0] {
+            assert!(matches_sdk_interface(usb, usb, page, 1));
+        }
+        for (actual, page, usage) in [
+            (usb, 1, 1),
+            (usb, 1025, 1),
+            (usb, 0xffa0, 2),
+            ((0x5548, 0x1008), 0xffa0, 1),
+            ((0x6602, 0x1021), 0xffa0, 1),
+        ] {
+            assert!(!matches_sdk_interface(usb, actual, page, usage));
+        }
+    }
 
     #[test]
     fn usb_serial_identity_survives_port_moves_and_preserves_legacy_path_ids() {

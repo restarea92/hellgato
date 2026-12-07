@@ -830,7 +830,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                 ui.heading(if profile { "기기 프로필 추가" } else { "외부 어댑터 설치" });
                 ui.label(format!("{} · v{}", string(&state.review, "name"), string(&state.review, "version")));
                 ui.add_space(10.0);
-                let connect_profile = state.review["driver"] == "virtual-usb" || state.review["driver"] == "mirabox-n4-compatible";
+                let connect_profile = state.review["driver"] == "virtual-usb" || state.review["driver"] == "mirabox";
                 if let Some(geometry) = state.review["geometry"].as_object() {
                     ui.label(format!("{} × {} 키 · 노브 {}개", geometry["rows"], geometry["columns"], geometry["encoderCount"]));
                 }

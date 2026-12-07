@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 3,
+  "kind": "hellgato-device-profile",
+  "driver": "virtual-usb",
+  "id": "square-sixteen-key",
+  "name": "Square Sixteen Key",
+  "version": "1.0.0",
+  "geometry": {
+    "rows": 4,
+    "columns": 4,
+    "keyWidth": 200,
+    "keyHeight": 200,
+    "encoderCount": 0,
+    "touchWidth": 0,
+    "touchHeight": 0
+  },
+  "layout": {
+    "width": 800,
+    "height": 800
+  }
+}

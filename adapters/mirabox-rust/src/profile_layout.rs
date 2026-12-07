@@ -2,81 +2,96 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+#[derive(Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct DisplayKey {
+    id: String,
+    rect: [u16; 4],
+    source_width: u16,
+    source_height: u16,
+}
+
+#[derive(Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Strip {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+    logical_width: u16,
+    logical_height: u16,
+}
+
+#[derive(Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct DisplayLayout {
+    width: u16,
+    height: u16,
+    keys: Vec<DisplayKey>,
+    encoder_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strip: Option<Strip>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dials: Option<Vec<[f64; 2]>>,
+}
+
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct RegionLayout {
-    rows: u8,
-    columns: u8,
-    key_width: u16,
-    key_height: u16,
+pub struct ProfileLayout {
+    display: DisplayLayout,
     key_inputs: Vec<u8>,
-    key_regions: Vec<u8>,
     dial_inputs: Vec<[u8; 3]>,
 }
 
-impl RegionLayout {
+impl ProfileLayout {
     pub fn validate(&self) -> bool {
-        let count = usize::from(self.rows) * usize::from(self.columns);
-        let (width, height) = self.canvas();
+        let d = &self.display;
+        let contains = |[x, y, w, h]: [u16; 4]| {
+            w > 0
+                && h > 0
+                && x.checked_add(w).is_some_and(|end| end <= d.width)
+                && y.checked_add(h).is_some_and(|end| end <= d.height)
+        };
         let mut inputs = HashSet::new();
-        let mut regions = HashSet::new();
-        (1..=255).contains(&count)
-            && (1..=800).contains(&width)
-            && (1..=480).contains(&height)
-            && self.key_inputs.len() == count
-            && self.key_regions.len() == count
-            && self.dial_inputs.len() <= 4
+        (1..=8192).contains(&d.width)
+            && (1..=8192).contains(&d.height)
+            && u32::from(d.width) * u32::from(d.height) <= 16_777_216
+            && (1..=255).contains(&d.keys.len())
+            && self.key_inputs.len() == d.keys.len()
+            && d.keys.iter().enumerate().all(|(i, k)| {
+                k.id == format!("key:{i}")
+                    && (1..=1024).contains(&k.source_width)
+                    && (1..=1024).contains(&k.source_height)
+                    && contains(k.rect)
+            })
+            && d.encoder_count == self.dial_inputs.len()
+            && d.encoder_count <= 4
+            && d.dials.as_ref().is_none_or(|v| {
+                v.len() == d.encoder_count && v.iter().flatten().all(|n| n.abs() <= 16384.0)
+            })
+            && d.strip.as_ref().is_none_or(|s| {
+                s.logical_width > 0
+                    && s.logical_height > 0
+                    && contains([s.x, s.y, s.width, s.height])
+            })
             && self
                 .key_inputs
                 .iter()
                 .chain(self.dial_inputs.iter().flatten())
                 .all(|&code| code != 0xff && inputs.insert(code))
-            && self
-                .key_regions
-                .iter()
-                .all(|&region| region > 0 && regions.insert(region))
     }
 
     pub fn canvas(&self) -> (u32, u32) {
-        (
-            u32::from(self.columns) * u32::from(self.key_width),
-            u32::from(self.rows) * u32::from(self.key_height),
-        )
-    }
-
-    pub fn regions(&self) -> Vec<(u8, [u32; 4], u32, u32)> {
-        let width = u32::from(self.key_width);
-        let height = u32::from(self.key_height);
-        self.key_regions
-            .iter()
-            .enumerate()
-            .map(|(index, &region)| {
-                let index = index as u32;
-                let columns = u32::from(self.columns);
-                (
-                    region,
-                    [
-                        index % columns * width,
-                        index / columns * height,
-                        width,
-                        height,
-                    ],
-                    width,
-                    height,
-                )
-            })
-            .collect()
+        (self.display.width.into(), self.display.height.into())
     }
 
     pub fn descriptor(&self, id: &str) -> Value {
-        let (width, height) = self.canvas();
-        let keys: Vec<_> = self.regions().iter().enumerate().map(|(index, (_, rect, w, h))|
-            json!({"id":format!("key:{index}"),"rect":rect,"sourceWidth":w,"sourceHeight":h})).collect();
+        let mut layout = json!(self.display);
+        layout["rotation"] = json!(180);
         json!({"adapterId":id,"modelId":id,"protocolVersion":1,"beta":true,"hardwareVerified":false,
-            "layout":{"width":width,"height":height,"rotation":0,"keys":keys,"encoderCount":self.dial_inputs.len()},
-            "capabilities":{"keys":keys.len(),"dials":self.dial_inputs.len(),"touch":false,"fullFrameOnly":true,
-                "hardwareFullFrame":false,"usbOutput":"compatibility-regions","width":width,"height":height,
-                "maxFrameBytes":crate::MAX_FRAME_BYTES,"format":"jpeg"}})
+            "layout":layout, "capabilities":{"keys":self.key_inputs.len(),"dials":self.dial_inputs.len(),
+            "touch":self.display.strip.is_some(),"fullFrameOnly":true,"hardwareFullFrame":true,
+            "width":self.display.width,"height":self.display.height,"maxFrameBytes":crate::MAX_FRAME_BYTES,"format":"jpeg"}})
     }
 
     pub fn input(&self, code: u8, state: u8) -> Option<Value> {
@@ -104,8 +119,9 @@ mod tests {
     use super::*;
     #[test]
     fn custom_codes_select_only_the_mapped_control_and_region() {
-        let layout: RegionLayout = serde_json::from_value(json!({"rows":1,"columns":2,
-            "keyWidth":96,"keyHeight":96,"keyInputs":[27,12],"keyRegions":[9,7],
+        let layout: ProfileLayout = serde_json::from_value(json!({"display":{"width":192,"height":96,"encoderCount":1,"keys":[
+            {"id":"key:0","rect":[0,0,96,96],"sourceWidth":96,"sourceHeight":96},
+            {"id":"key:1","rect":[96,0,96,96],"sourceWidth":96,"sourceHeight":96}]},"keyInputs":[27,12],
             "dialInputs":[[83,84,85]]}))
         .unwrap();
         assert!(layout.validate());
@@ -115,6 +131,9 @@ mod tests {
         assert_eq!(layout.input(85, 1).unwrap()["kind"], "pulse");
         assert!(layout.input(85, 0).is_none());
         assert!(layout.input(22, 1).is_none());
-        assert_eq!(layout.regions()[1], (7, [96, 0, 96, 96], 96, 96));
+        assert_eq!(
+            layout.descriptor("grid")["layout"]["keys"][1]["rect"],
+            json!([96, 0, 96, 96])
+        );
     }
 }

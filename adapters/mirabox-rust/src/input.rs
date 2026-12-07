@@ -26,17 +26,6 @@ impl InputDecoder {
             if let Some(layout) = model.profile_layout() {
                 return layout.input(code, state).into_iter().collect();
             }
-            if model == crate::model::Model::S293 {
-                const MAP: [usize; 16] = [99, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11, 0, 5, 10];
-                return if (1..=15).contains(&code) && state == 0 {
-                    vec![
-                        json!({"type":"key","index":MAP[code as usize],"state":"down","physicalRelease":"unavailable"}),
-                        json!({"type":"key","index":MAP[code as usize],"state":"up","synthetic":true}),
-                    ]
-                } else {
-                    vec![]
-                };
-            }
             if (0x40..=0x43).contains(&code) && state == 0 {
                 return vec![
                     json!({"type":"touch","gesture":"tap","x":u16::from(code-0x40)*200+100,"y":50,"coordinates":"synthetic-region-center"}),
@@ -141,16 +130,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_input_keeps_measured_mapping_and_identifies_synthetic_events() {
+    fn cn_touch_reports_map_to_region_centers() {
         let mut decoder = InputDecoder::default();
-        let pulses = decoder.decode_model(&button(13, 0), 0.0, crate::model::Model::S293);
-        assert_eq!(pulses.len(), 2);
-        assert_eq!(pulses[0]["index"], 0);
-        assert_eq!(pulses[1]["synthetic"], true);
-        assert!(decoder
-            .decode_model(&button(13, 1), 0.0, crate::model::Model::S293)
-            .is_empty());
-        let touch = decoder.decode_model(&button(0x43, 0), 0.0, crate::model::Model::N4);
+        let touch = decoder.decode_model(&button(0x43, 0), 0.0, crate::model::Model::N4Cn);
         assert_eq!(touch[0]["x"], 700);
         assert_eq!(touch[0]["coordinates"], "synthetic-region-center");
     }

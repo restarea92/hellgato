@@ -31,7 +31,10 @@ async function handle({ id, method, params = {} }) {
   if (method === 'key') {
     if (params.region !== undefined) throw new TypeError('Key images must contain a complete logical key');
     metrics.keyUpdates++;
-    const result = await compositor.applyKey(params.surface, Buffer.from(params.data));
+    let data = Buffer.from(params.data);
+    // XL USB key images arrive upside down; normalize each key before composition.
+    if (workerData.keyImageRotation === 180) data = await sharp(data, { limitInputPixels: 16_777_216, failOn: 'warning' }).rotate(180).png().toBuffer();
+    const result = await compositor.applyKey(params.surface, data);
     if (result.changed) metrics.changedKeyUpdates++;
     if (result.visibleChanged) sourceReceivedAt = params.receivedAt ?? null;
     return result;

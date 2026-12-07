@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "kind": "hellgato-device-profile",
-  "driver": "mirabox-n4-compatible",
+  "driver": "mirabox",
   "id": "n4-cn-example",
   "name": "Mirabox N4 CN",
   "version": "0.1.1",

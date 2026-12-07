@@ -69,10 +69,6 @@ function initialSettings(config) {
     fastInputIntervalMs: DEFAULT_FAST_INPUT_INTERVAL_MS, identity, brightness: 52, vibrationByDevice: {}, maxFps: 60 };
 }
 
-function retiredBundledAdapter(record) {
-  return record.source === 'official' && (record.id === 'mirabox-n4-beta' || record.id === 'mirabox-293s-beta');
-}
-
 function validateSettings(value) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.adapters) ||
       typeof value.connectionDesired !== 'boolean' || typeof value.keepConnected !== 'boolean' || typeof value.virtualDeviceEnabled !== 'boolean' ||
@@ -90,6 +86,7 @@ function validateSettings(value) {
 }
 
 export class FrameRuntimeManager {
+  #bundledIds;
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
   #checkUsbClient;
   #syncHost;
@@ -138,9 +135,12 @@ export class FrameRuntimeManager {
       }
     }
     this.#settings = validateSettings(settings);
-    const retired = new Set(settings.adapters.filter(retiredBundledAdapter).map(record => record.id));
+    const bundled = (adapterRegistry ? [] : config.builtInAdapters ?? []).map(path => inspectFrameAdapter(path));
+    this.#bundledIds = adapterRegistry ? new Set(adapterRegistry.records().filter(r => r.source === 'official').map(r => r.id))
+      : config.builtInAdapters && new Set(bundled.map(adapter => adapter.id));
+    const retired = new Set(settings.adapters.filter(record => this.#retiredBundle(record)).map(record => record.id));
     if (retired.size) {
-      settings.adapters = settings.adapters.filter(record => !retiredBundledAdapter(record));
+      settings.adapters = settings.adapters.filter(record => !this.#retiredBundle(record));
       if (settings.knownDevices) settings.knownDevices = settings.knownDevices.filter(device => !retired.has(device.adapterId));
       if (retired.has(settings.selectedAdapterId)) {
         settings.selectedAdapterId = null;
@@ -150,7 +150,6 @@ export class FrameRuntimeManager {
     }
     this.#registry = adapterRegistry ?? new FrameAdapterRegistry(settings.adapters);
     this.#devices = structuredClone(settings.knownDevices ?? []);
-    const bundled = (adapterRegistry ? [] : config.builtInAdapters ?? []).map(path => inspectFrameAdapter(path));
     bundled.sort((a, b) => Number(b.id === 'mirabox') - Number(a.id === 'mirabox'));
     for (const entry of bundled) {
       const path = entry.manifestPath;
@@ -170,6 +169,9 @@ export class FrameRuntimeManager {
     }
     this.#save();
   }
+  #retiredBundle(record) {
+    return record.source === 'official' && this.#bundledIds !== undefined && !this.#bundledIds.has(record.id);
+  }
   #link(record) {
     const usb = this.#config.hostTransport === 'usb';
     if (!/^[a-f0-9]{16}$/.test(record.id) || !Number.isSafeInteger(record.slot) ||
@@ -178,7 +180,7 @@ export class FrameRuntimeManager {
     const settingsPath = resolve(stateDir, 'settings.json');
     const saved = existsSync(settingsPath) ? readJson(settingsPath) : undefined;
     // Release the fleet slot while retaining its identity, preferences and backups on disk.
-    if (saved?.adapters?.some(adapter => retiredBundledAdapter(adapter) && adapter.id === saved.selectedAdapterId)) return;
+    if (saved?.adapters?.some(adapter => this.#retiredBundle(adapter) && adapter.id === saved.selectedAdapterId)) return;
     const child = new FrameRuntimeManager({ ...this.#config, stateDir, settingsPath,
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
       ...(usb ? {} : { port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }) }, {
@@ -221,8 +223,10 @@ export class FrameRuntimeManager {
     const adapter = this.#registry.register(path);
     const unchanged = records.some(record => record.id === adapter.id &&
       record.manifestHash === adapter.manifestHash && record.manifestPath === adapter.manifestPath);
+    // Host model preparation restarts the shared app, so detach every USB reader first.
+    const sharedHost = this.#config.hostTransport === 'usb' && this.#config.hostPreparation;
     const connected = [this, ...this.#children.values()].filter(owner =>
-      !unchanged && owner.#settings.selectedAdapterId === adapter.id && owner.#supervisor.status().desired);
+      !unchanged && (sharedHost || owner.#settings.selectedAdapterId === adapter.id) && owner.#supervisor.status().desired);
     try {
       for (const owner of connected) await owner.#supervisor.disconnect();
       const after = this.#registry.availableAdapters();

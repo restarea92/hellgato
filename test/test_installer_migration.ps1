@@ -17,6 +17,7 @@ try {
     if ($Iscc) {
         Assert-True (-not (Test-Path (Join-Path $env:ProgramW6432 'USBip\usbip.exe'))) 'Run this case on a clean Windows runner.'
         $bundle = New-Item -ItemType Directory -Path (Join-Path $fixture 'bundle')
+        Set-Content -LiteralPath (Join-Path $bundle.FullName 'runtime.json') -Value '{"adapters":["adapters/current/adapter.json"]}'
         $marker = Join-Path $fixture 'executed.txt'
         $stub = Join-Path $fixture 'prerequisite.exe'
         Add-Type -OutputAssembly $stub -OutputType ConsoleApplication -TypeDefinition @"

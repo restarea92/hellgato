@@ -6,26 +6,30 @@
 
 [독립 N4 CN 예제](examples/mirabox-n4-cn-independent.hga)를 UTF-8 텍스트 편집기로 연다. 고유한 `id`와 Stream Deck에 표시할 `name`을 지정한다. `vendorId`와 `productId`에는 실기기의 USB VID/PID를 10진수로 넣는다. 예제의 `26114:4097`은 `6602:1001`에 해당한다. 파일을 `.hga`로 저장하고 **어댑터 관리 → .hga 추가**에서 가져온다.
 
-`driver`가 `mirabox-n4-compatible`이고 `layout`을 생략하면 내장 워커가 기본 N4 키·노브·터치 매핑을 사용한다. 예제는 N4 CN을 내장 N4 Pro와 별도 모델로 등록하고 가상 USB 제품 ID를 자동 할당한다. 어댑터를 업데이트할 때는 `id`를 유지하고 `version`을 올린다. 내장 10키 모델을 공유하려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 장치별 연결 시리얼은 별도로 유지된다.
+`driver`가 `mirabox`이고 `layout`을 생략하면 내장 워커가 기본 N4 키·노브·터치 매핑을 사용한다. 예제는 N4 CN을 내장 N4 Pro와 별도 모델로 등록하고 가상 USB 제품 ID를 자동 할당한다. 어댑터를 업데이트할 때는 `id`를 유지하고 `version`을 올린다. 내장 10키 모델을 공유하려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 장치별 연결 시리얼은 별도로 유지된다.
 
 ![Stream Deck 편집기의 공식 N4 Pro](images/stream-deck-n4-pro.png)
 
 ![Stream Deck 편집기의 독립 N4 CN](images/stream-deck-n4-cn.png)
 
-Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 오른쪽 위·아래 키에 지정한 폴더가 가상 입력으로 각각 열리고 이전 화면으로 돌아오는 것을 확인했다. 실제 기기의 입력·출력과 재연결은 별도 검증이 필요하다. [Windows 검증](https://github.com/restarea92/hellgato/actions/runs/47329314317)
+Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 오른쪽 위·아래 키에 지정한 폴더가 가상 입력으로 각각 열리고 이전 화면으로 돌아오는 것을 확인했다. [Windows 검증](https://github.com/restarea92/hellgato/actions/runs/47329314317)
+
+내장 미라박스 워커는 기기마다 한 프레임을 전체 화면 JPEG 한 장으로 보낸다. N4 CN은 SDK에서 이 전송 방식을 지원하지 않으며, 실기기 테스트에서는 검은 화면이 표시됐다. 키와 터치바에 이미지를 나눠 보내는 대체 경로는 없다. N4 CN 실기기의 입력과 재연결은 별도 검증이 필요하다. [N4 CN 실기기 테스트](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
 ### SDK에서 확인할 항목
 
 - 키 행·열, 키 이미지 해상도, 화면 크기와 키 배치를 확인한다. 전송할 키 이미지 크기와 합성 화면에 그릴 키 사각형 크기는 별도로 기록한다.
-- 키 순서와 입력 코드, 출력 영역 번호를 확인한다. 노브와 터치가 있으면 입력 순서와 터치 영역 크기도 확인한다.
+- 키 순서와 입력 코드를 확인한다. 노브와 터치가 있으면 입력 순서와 터치 영역 크기도 확인한다.
 
-[미라박스 3×3 매핑 예제](examples/mirabox-grid.hga)의 `keyInputs`와 `keyRegions`는 키별 입력 코드와 출력 영역 번호다. `dialInputs`의 각 항목은 반시계 회전·시계 회전·클릭 코드 순서다. 이 매핑은 최대 800×480의 키 영역과 노브 4개를 지원한다. 예제의 USB ID와 매핑은 시험값이다. 기기의 통신 방식이 다르면 아래 워커 작성 절차를 따른다.
+[미라박스 3×3 매핑 예제](examples/mirabox-grid.hga)의 `keyInputs`는 키별 입력 코드다. 화면은 레이아웃 크기의 JPEG 한 장으로 전송한다. `dialInputs`의 각 항목은 반시계 회전·시계 회전·클릭 코드 순서다. 키는 기본적으로 행 순서로 배치한다. 화면 크기나 실제 위치가 다르면 같은 `layout`에 `width`, `height`, `keys`, `dials`를 지정한다. 스트립이 있으면 논리 크기 `touchWidth`, `touchHeight`와 화면상의 `strip` 사각형을 지정한다. 예제의 USB ID와 매핑은 시험값이다. 기기의 통신 방식이 다르면 아래 워커 작성 절차를 따른다.
 
 ## 가상 배치 합성하기
 
 `driver`가 `virtual-usb`인 프로필은 `geometry`에 키 행·열, 키 이미지 크기, 노브 수, 선택적 터치 크기를 선언한다. 합성 화면의 좌표를 지정하려면 `layout.width`와 `layout.height`에 화면 크기, `layout.keys`와 `layout.strip`에 `[x,y,width,height]`, `layout.dials`에 `[x,y]` 중심을 넣는다. 키와 노브의 배열 순서가 입력 번호다. 키 좌표를 생략하면 왼쪽 위부터 행 순서로 배치한다.
 
 공개 베타 0.6.0-beta.0의 Stream Deck 모델 등록은 논리 키 이미지 120×120, 노브 4개, 터치 800×100 조합을 지원한다. [공식 10키 모델을 공유하는 가상 HGA](examples/ten-key.hga)는 이 구성을 사용한다. [3×3 가상 HGA](examples/nine-key.hga)는 레이아웃 선언 형식의 예제다.
+
+[16키·3노브 검증용 HGA](examples/sixteen-key-three-dial.hga)는 8열·2행(키 120×120), 노브 3개, 960×340 전체 화면, 그리고 두 키 행 아래를 가로지르는 960×100 터치바를 선언한다. 헬가토에서 **어댑터 추가 → 추가하고 연결**을 선택하면 공식 앱용 가상 모델을 준비한다. 실행 중인 공식 앱은 바뀐 모델을 반영하기 위해 다시 시작한다. 이 예제는 공개 베타가 아닌 별도 Windows 실설치 검증 대상이다. 물리 장치 없이 새 모델이 표시되고 마지막 키에 배정한 동작이 실행되는지를 검사한다.
 
 ![N4 Pro, N4 CN, Mini, XL의 Hellgato 합성 화면](images/four-composited-layouts.png)
 
@@ -79,6 +83,8 @@ Copy-Item adapters/simulator/worker.mjs work/my-adapter/worker.mjs
 
 기존 워커를 독립 모델로 등록하려면 `hostTarget.protocol`을 `virtual-usb`로 지정하고, 해당 모델의 논리 키 크기·키 배열·노브·터치 사양과 사용 중이지 않은 가상 `hostTarget.config.productId`를 설정한다. `hostTargetRef`와 `hostTarget.lineup`은 생략한다.
 
+버튼 전용 베이스를 지원하는 빌드에서는 `encoderCount`, `touchWidth`, `touchHeight`가 모두 `0`이면 Stream Deck XL 기반의 독립 모델을 준비한다. 노브 또는 터치바가 있으면 기존 Plus 기반 경로를 사용한다. 순정 모델의 배열은 수정하지 않고 새 모델의 복사본에 어댑터 배열을 적용한다.
+
 ### 3. 패키징하고 실행 전에 검사
 
 ```powershell
@@ -103,3 +109,18 @@ node --input-type=module -e "import {inspectAdapterPackage} from './apps/stream-
 실물 장치로 옮길 때는 워커의 `discover`에서 지원 장치만 반환하고, `open`에서 선택된 장치의 실제 펌웨어를 읽는다. `frame`은 완성된 JPEG 한 장을 전달받고, 입력 이벤트는 현재 세션과 장치 ID를 포함해야 한다. 배포 전에는 키 순서, 다이얼 방향, 화면 회전, USB 재연결, 워커 종료 후 재검색을 실제 장치로 확인한다. 공유할 때는 검증한 모델·펌웨어·기능과 시뮬레이션만 거친 항목을 구분해 적는다.
 
 [워커 프로토콜과 패키지 규격](frame-adapter-guide.md) · [하드웨어 검증 절차](../compatibility/hardware-testing.md)
+
+### 다섯 모델 동시 검증 예제
+
+공식 N4 Pro 어댑터와 다음 네 사용자 어댑터를 같은 설치 환경에 추가한다.
+
+| 모델 | 예제 | 키 배열 | 노브 |
+| --- | --- | --- | --- |
+| 일반 N4 (N4 CN) | `examples/mirabox-n4-cn-independent.hga` | 5×2 | 4 |
+| 8×2 커스텀 | `examples/sixteen-key-three-dial.hga` | 8×2 | 3 |
+| 버튼 전용 4×4 | `examples/square-sixteen-key.hga` | 4×4 | 0 |
+| 버튼 전용 3×2 | `examples/mini-six-key.hga` | 3×2 | 0 |
+
+Windows 설치 검사는 각 모델의 모든 키에 액션을 저장한 다음, 다섯 모델이 서로 다른 모델 ID로 함께 연결된 상태에서 각 모델의 모든 번호 키를 한 번씩 눌러 모든 네모의 배경이 채워졌는지 확인한다. 초기 상태와 전체 입력 후 상태마다 Stream Deck 앱 창과 실제 합성 화면을 함께 저장한다. 이 검사는 가상 장치 입력을 사용하며 실제 USB 하드웨어 검증을 대신하지 않는다.
+
+각 키에는 행 우선 1번부터 번호가 표시된다. 다섯 모델의 58개 키를 모두 한 번씩 누른 뒤, 각 키의 네모 안쪽 색을 검사한다. CI의 `five-model-numbered-keys-<실행 ID>` 아티팩트에는 모델별 초기·전체 입력 후 앱 화면/합성 화면 4장과 입력 인덱스 기록을 저장한다.

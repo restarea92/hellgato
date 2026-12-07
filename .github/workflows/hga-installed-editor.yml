@@ -1,0 +1,314 @@
+name: HGA five-model installed-editor validation
+'on':
+  pull_request:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+    branches:
+    - feat/declarative-hga
+permissions:
+  contents: read
+jobs:
+  installed-editor:
+    if: github.repository == 'restarea92/hellgato' && github.head_ref == 'codex/hga-dynamic-host-layout' && github.event.pull_request.head.repo.full_name
+      == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: harness
+        persist-credentials: false
+        ref: ${{ github.event.pull_request.head.sha }}
+    - name: Check interactive desktop before building
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/capture-editor.ps1 -OutputDirectory evidence -Label desktop-preflight
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        persist-credentials: false
+        path: source
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      with:
+        node-version: 24.19.0
+        package-manager-cache: false
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      with:
+        package_json_file: source/package.json
+        run_install: false
+        cache: false
+    - id: metadata
+      env:
+        EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        $source=git rev-parse HEAD
+        if($source -ne $env:EXPECTED_SHA){throw 'Build source changed'}
+        "source-sha=$source" >> $env:GITHUB_OUTPUT
+        $version=(Get-Content packages/windows-release/package.json -Raw|ConvertFrom-Json).version
+        if($version -notmatch '^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$'){throw 'Invalid stable Windows version'}
+        "version=$version" >> $env:GITHUB_OUTPUT
+        "artifact-name=windows-installer-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+        # Only Windows QA harness files are excluded. All other tracked files,
+        # including workflow, lockfiles and packaging, invalidate the installer.
+        $entries = @(git -c core.quotePath=false ls-tree -r --full-tree HEAD)
+        if ($LASTEXITCODE -or $entries.Count -eq 0) { throw 'Cannot fingerprint installer build inputs' }
+        $kept = @($entries | Where-Object { ($_ -split "`t", 2)[1] -notmatch '^test/windows/' })
+        if ($kept.Count -eq 0) { throw 'Empty installer fingerprint input' }
+        $fingerprint = Join-Path $env:RUNNER_TEMP 'hellgato-installer-inputs.txt'
+        [IO.File]::WriteAllText($fingerprint, (($kept -join "`n") + "`nWindows image: $env:ImageVersion`n"))
+        "installer-inputs=$((Get-FileHash -LiteralPath $fingerprint -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+    - name: Restore exact installer
+      id: installer-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: installer-reuse
+        key: hga-acceptance-win2022-installer-v1-${{ steps.metadata.outputs.installer-inputs }}
+    - name: Verify and stage cached installer
+      if: steps.installer-cache.outputs.cache-hit == 'true'
+      env:
+        INSTALLER_INPUTS: ${{ steps.metadata.outputs.installer-inputs }}
+      run: |
+        $cache = Join-Path $env:GITHUB_WORKSPACE 'installer-reuse'
+        $receipt = Get-Content -LiteralPath (Join-Path $cache 'receipt.json') -Raw | ConvertFrom-Json
+        if ($receipt.fingerprint -cne $env:INSTALLER_INPUTS) { throw 'Installer fingerprint mismatch' }
+        if ($receipt.file -notmatch '^Hellgato-[A-Za-z0-9._-]+-Setup[.]exe$' -or $receipt.sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid installer receipt' }
+        $installer = Join-Path $cache $receipt.file
+        if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $receipt.sha256) { throw 'Cached installer SHA-256 mismatch' }
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Copy-Item -LiteralPath $installer -Destination dist
+        Write-Host "Verified and reused the exact installer built from $($receipt.buildSource)"
+    - name: Download pinned official installer for clean VM
+      run: |
+        $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
+        Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+        if((Get-AuthenticodeSignature -LiteralPath $msi).Status -ne 'Valid'){throw 'Reference installer signature is invalid'}
+    - name: Prepare build tools and reviewed inputs
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      run: |
+        $ErrorActionPreference='Stop'
+        rustup toolchain install 1.98.1 --profile minimal
+        if($LASTEXITCODE){throw 'Rust installation failed'}
+        rustup default 1.98.1
+        # TypeScript must resolve declaration filenames instead of extensionless store paths.
+        pnpm install --frozen-lockfile --package-import-method=copy
+        if($LASTEXITCODE){throw 'Dependency installation failed'}
+        npm install --prefix work/tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
+        if($LASTEXITCODE){throw 'Pinned npm installation failed'}
+        (Join-Path $pwd 'work/tooling/node_modules/.bin') >> $env:GITHUB_PATH
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
+        if($LASTEXITCODE){throw 'Reviewed inputs failed'}
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
+        if($LASTEXITCODE){throw 'Qt build inputs failed'}
+        $setup=Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+        Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
+        if((Get-FileHash $setup -Algorithm SHA256).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'){throw 'Inno Setup checksum mismatch'}
+        Start-Process $setup -ArgumentList '/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="'+$env:RUNNER_TEMP+'/InnoSetup"') -WindowStyle Hidden -Wait
+    - name: Build native components and reference layout
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      run: |
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
+        if($LASTEXITCODE){throw 'Native UI build failed'}
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup
+        if($LASTEXITCODE){throw 'Startup support build failed'}
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
+        if($LASTEXITCODE){throw 'USB lineup startup checks failed'}
+        $msi=Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
+        $reference=Join-Path $pwd 'work/streamdeck-reference'
+        $extract=Start-Process msiexec.exe -ArgumentList '/a',('"'+$msi+'"'),'/qn',('TARGETDIR="'+$reference+'"') -WindowStyle Hidden -PassThru -Wait
+        if($extract.ExitCode -ne 0){throw 'Reference extraction failed'}
+        $executables=@(Get-ChildItem -LiteralPath $reference -Recurse -Filter StreamDeck.exe)
+        if($executables.Count -ne 1 -or (Get-FileHash $executables[0].FullName -Algorithm SHA256).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Reference executable changed'}
+        $env:HELLGATO_TEST_EXE_760=$executables[0].FullName
+        cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml installed_builds_resolve_when_supplied
+        if($LASTEXITCODE){throw 'Reference lineup discovery failed'}
+        $executables[0].DirectoryName | Set-Content work/startup-reference-path.txt
+    - name: Restore bounded Rust build cache
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      id: rust-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |-
+          source/apps/stream-dog/rust/target
+          source/adapters/mirabox-rust/target
+          source/host-integrations/streamdeck/windows/rust/target
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: hga-editor-win2022-rust1981-v2-${{ hashFiles('source/apps/stream-dog/rust/Cargo.lock', 'source/adapters/mirabox-rust/Cargo.lock', 'source/host-integrations/streamdeck/windows/rust/Cargo.lock')
+          }}
+    - name: Build Node SDK
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: |
+        pnpm run prepare:cora
+        if($LASTEXITCODE){throw 'CORA preparation failed'}
+        pnpm run build:npm
+        if($LASTEXITCODE){throw 'SDK build failed'}
+        node scripts/stage-windows-sdk.mjs
+        if($LASTEXITCODE){throw 'SDK staging failed'}
+    - name: Build Rust applications
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: |
+        foreach($crate in @('adapters/mirabox-rust','host-integrations/streamdeck/windows/rust','apps/stream-dog/rust')){
+          cargo build --release --locked --manifest-path "$crate/Cargo.toml"
+          if($LASTEXITCODE){throw "Rust build failed: $crate"}
+        }
+    - name: Save completed Rust build cache
+      if: steps.installer-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |-
+          source/apps/stream-dog/rust/target
+          source/adapters/mirabox-rust/target
+          source/host-integrations/streamdeck/windows/rust/target
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+    - name: Stage runtime and build installer
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      env:
+        RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+      run: |
+        $reference = (Get-Content work/startup-reference-path.txt)
+        $executable = Join-Path $reference 'StreamDeck.exe'
+        $plan = Join-Path $pwd 'work/build-native-startup/HellgatoStartup.plan'
+        cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --startup-plan $executable $plan
+        if($LASTEXITCODE){throw 'Startup plan generation failed'}
+        $hostWorker = Join-Path $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'
+        & $hostWorker --prepare --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path $pwd 'work/build-native-startup/version.dll') --plan $plan
+        if($LASTEXITCODE){throw 'Reference layout preparation failed'}
+        node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip
+        if($LASTEXITCODE){throw 'Runtime staging failed'}
+        ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
+        if($LASTEXITCODE){throw 'Installer build failed'}
+    - name: Record exact installer checksum
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      env:
+        INSTALLER_INPUTS: ${{ steps.metadata.outputs.installer-inputs }}
+        BUILD_SOURCE: ${{ steps.metadata.outputs.source-sha }}
+      run: |
+        $installer = @(Get-ChildItem -LiteralPath dist -File -Filter 'Hellgato-*-Setup.exe')
+        if ($installer.Count -ne 1) { throw 'Expected exactly one installer to cache' }
+        $cache = Join-Path $env:GITHUB_WORKSPACE 'installer-reuse'
+        New-Item -ItemType Directory -Force $cache | Out-Null
+        Copy-Item -LiteralPath $installer[0].FullName -Destination $cache
+        @{
+          fingerprint = $env:INSTALLER_INPUTS
+          buildSource = $env:BUILD_SOURCE
+          file = $installer[0].Name
+          sha256 = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $cache 'receipt.json')
+    - name: Save installer for test-only revisions
+      if: steps.installer-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: installer-reuse
+        key: hga-acceptance-win2022-installer-v1-${{ steps.metadata.outputs.installer-inputs }}
+    - name: Stream Deck installation
+      timeout-minutes: 6
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase official
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: USB/IP driver installation
+      timeout-minutes: 4
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase usbip
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Hellgato installation
+      timeout-minutes: 4
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase hellgato
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - id: launch
+      name: Launch apps and dismiss Stream Deck update prompt
+      timeout-minutes: 3
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase launch
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Assign square actions to all N4 Pro and N4 CN keys
+      timeout-minutes: 12
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase touch
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify 8×2 three-dial model and all key assignments
+      timeout-minutes: 9
+      shell: powershell
+      working-directory: .
+      run: ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Prepare button-only 4×4 model and numbered key actions
+      if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+      timeout-minutes: 9
+      shell: powershell
+      working-directory: .
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase square -KeyOnly
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.squareVariant -ne 'key-only-assignments-verified') { throw '4x4 key-only verification did not run to completion' }
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Verify button-only 3×2 model and all five devices together
+      timeout-minutes: 12
+      shell: powershell
+      working-directory: .
+      run: |
+        ./harness/test/windows/installed-hga.ps1 -SourceRoot source -Evidence evidence -Phase all-models
+        $result = Get-Content evidence/result.json -Raw | ConvertFrom-Json
+        if ($result.fiveModels -ne 'connected-together-and-all-keys-verified') { throw 'Five-model coexistence verification did not complete' }
+      env:
+        EXPECTED_PRODUCT_SHA: ${{ github.event.pull_request.head.sha }}
+    - name: Report acceptance status
+      if: always()
+      shell: pwsh
+      working-directory: .
+      run: |
+        if (Test-Path evidence/result.json) { Get-Content evidence/result.json }
+        foreach ($label in @('failure','five-models','coexist-n4-pro-initial','coexist-n4-pro-all-pressed','coexist-n4-cn-initial','coexist-n4-cn-all-pressed','coexist-three-dial-initial','coexist-three-dial-all-pressed','coexist-square-initial','coexist-square-all-pressed','coexist-mini-initial','coexist-mini-all-pressed')) {
+          foreach ($suffix in @('streamdeck.png','composite.jpg')) {
+          $file = "$label-$suffix"
+          $path = Join-Path evidence $file
+          if (!(Test-Path -LiteralPath $path)) { continue }
+          if ((Get-Item -LiteralPath $path).Length -gt 2MB) { continue }
+          $bytes=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+          $encoded=[Convert]::ToBase64String($bytes)
+          Write-Output "EVIDENCE_BASE64_BEGIN $file $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
+          for($i=0;$i -lt $encoded.Length;$i+=12000){
+            Write-Output $encoded.Substring($i,[Math]::Min(12000,$encoded.Length-$i))
+          }
+          Write-Output "EVIDENCE_BASE64_END $file"
+          }
+        }
+    - name: Save paired app and composite captures
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: five-model-numbered-keys-${{ github.run_id }}
+        retention-days: 14
+        if-no-files-found: warn
+        path: |
+          evidence/coexist-*-streamdeck.png
+          evidence/coexist-*-composite.jpg
+          evidence/coexist-*-key-presses.json
+          evidence/coexist-*-layout.json
+          evidence/*-assignments.json
+          evidence/result.json

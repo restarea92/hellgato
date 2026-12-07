@@ -88,7 +88,7 @@ export function inspectMiraboxProfile(value: unknown) {
   if (!fields(value, ['schemaVersion', 'kind', 'id', 'name', 'version', 'driver', 'vendorId', 'productId', 'layout', 'hostTargetRef']))
     throw new TypeError('Invalid Mirabox profile fields');
   const { id, name, version, vendorId, productId, driver } = value;
-  if (value.schemaVersion !== 3 || driver !== 'mirabox-n4-compatible' || value.kind !== 'hellgato-device-profile' || typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) ||
+  if (value.schemaVersion !== 3 || driver !== 'mirabox' || value.kind !== 'hellgato-device-profile' || typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) ||
       typeof name !== 'string' || !name.trim() || name.length > 63 || /[\u0000-\u001f\u007f-\u009f]/u.test(name) ||
       typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version) ||
       !integer(vendorId, 1, 65535) || !integer(productId, 1, 65535))
@@ -101,18 +101,19 @@ export function inspectMiraboxProfile(value: unknown) {
   }
   if (value.layout === undefined) return { id, name, version, driver, physical };
   const layout = value.layout;
-  if (!fields(layout, ['hostProductId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'keyInputs', 'keyRegions', 'dialInputs']) ||
-      !byteList(layout.keyInputs, 0, 254) || !byteList(layout.keyRegions, 1, 255) || !dialList(layout.dialInputs))
+  if (!fields(layout, ['hostProductId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'keyInputs', 'keyRegions', 'dialInputs', 'width', 'height', 'keys', 'dials', 'strip', 'touchWidth', 'touchHeight']) ||
+      !byteList(layout.keyInputs, 0, 254) || (layout.keyRegions !== undefined && !byteList(layout.keyRegions, 1, 255)) || !dialList(layout.dialInputs))
     throw new TypeError('Invalid Mirabox region layout');
   const { rows, columns, keyWidth, keyHeight, keyInputs, keyRegions, dialInputs, hostProductId } = layout;
-  const { target } = inspectVirtualProfile({ schemaVersion: 3, kind: value.kind, driver: 'virtual-usb', id, name, version,
-    productId: hostProductId, geometry: { rows, columns, keyWidth, keyHeight, encoderCount: dialInputs.length, touchWidth: 0, touchHeight: 0 } });
+  const { width, height, keys, strip, dials, touchWidth = 0, touchHeight = 0 } = layout;
+  const { target, layout: display } = inspectVirtualProfile({ schemaVersion: 3, kind: value.kind, driver: 'virtual-usb', id, name, version,
+    productId: hostProductId, geometry: { rows, columns, keyWidth, keyHeight, encoderCount: dialInputs.length, touchWidth, touchHeight },
+    layout: { width, height, keys, strip, dials } });
   const codes = [...keyInputs, ...dialInputs.flat()];
-  if (target.geometry.rows * target.geometry.keyHeight > 480 || target.geometry.columns * target.geometry.keyWidth > 800 || keyInputs.length !== target.geometry.keyCount ||
-      keyRegions.length !== keyInputs.length ||
-      new Set(codes).size !== codes.length || new Set(keyRegions).size !== keyRegions.length)
+  if (keyInputs.length !== target.geometry.keyCount ||
+      (keyRegions !== undefined && (keyRegions.length !== keyInputs.length || new Set(keyRegions).size !== keyRegions.length)) ||
+      new Set(codes).size !== codes.length)
     throw new TypeError('Invalid Mirabox region or input mapping');
   return { id, name, version, driver, target, automaticProductId: hostProductId === undefined, physical: { ...physical, layout: {
-    rows: target.geometry.rows, columns: target.geometry.columns, keyWidth: target.geometry.keyWidth, keyHeight: target.geometry.keyHeight,
-    keyInputs, keyRegions, dialInputs } } };
+    display, keyInputs, dialInputs } } };
 }
