@@ -1,5 +1,12 @@
 # @hellgato/windows-release
 
+## 0.6.1
+
+### Patch Changes
+
+- ba3562b: Center N4 Pro touch strip images at their original aspect ratio.
+  Find MiraBox display compatibility in Adapter Management or the Help menu.
+
 ## 0.6.0
 
 ### Minor Changes
