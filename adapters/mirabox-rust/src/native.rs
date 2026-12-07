@@ -65,6 +65,17 @@ fn classify_read(result: u32, writable: Option<bool>) -> ReadDisposition {
     }
 }
 
+#[cfg(any(windows, test))]
+fn matches_sdk_interface(
+    expected_usb: (u16, u16),
+    enumerated_usb: (u16, u16),
+    usage_page: u16,
+    usage: u16,
+) -> bool {
+    // The Python SDK enumerates by USB IDs and usage, independently of bcdDevice.
+    expected_usb == enumerated_usb && usage_page > 1025 && usage == 1
+}
+
 pub trait Backend {
     fn firmware(&self) -> &str {
         crate::model::current().firmware()
@@ -440,13 +451,12 @@ mod windows_backend {
                         ));
                     }
                     let info = unsafe { &*current };
-                    if info.vendor_id == vid
-                        && info.product_id == pid
-                        && (model::current() == Model::Pro
-                            || (info.usage_page == 0xffa0 && info.release_number == 2))
-                        && info.usage_page > 1025
-                        && info.usage == 1
-                        && !info.path.is_null()
+                    if super::matches_sdk_interface(
+                        (vid, pid),
+                        (info.vendor_id, info.product_id),
+                        info.usage_page,
+                        info.usage,
+                    ) && !info.path.is_null()
                     {
                         let path = unsafe { CStr::from_ptr(info.path) }.to_owned();
                         if path.as_bytes().len() > 4096 {
@@ -897,6 +907,23 @@ impl Backend for NativeBackend {
 #[cfg(test)]
 mod read_tests {
     use super::*;
+
+    #[test]
+    fn sdk_discovery_matches_the_profile_and_supported_usage() {
+        let usb = (0x5548, 0x1021);
+        for page in [1026, 0xff00, 0xffa0] {
+            assert!(matches_sdk_interface(usb, usb, page, 1));
+        }
+        for (actual, page, usage) in [
+            (usb, 1, 1),
+            (usb, 1025, 1),
+            (usb, 0xffa0, 2),
+            ((0x5548, 0x1008), 0xffa0, 1),
+            ((0x6602, 0x1021), 0xffa0, 1),
+        ] {
+            assert!(!matches_sdk_interface(usb, actual, page, usage));
+        }
+    }
 
     #[test]
     fn usb_serial_identity_survives_port_moves_and_preserves_legacy_path_ids() {
