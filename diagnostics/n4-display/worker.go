@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/draw"
 	"os"
 )
 
@@ -14,6 +16,9 @@ type operation struct {
 
 func preview(d display, s settings, mode string) error {
 	im := calibration(s)
+	return sendCanvas(d, s, mode, im)
+}
+func sendCanvas(d display, s settings, mode string, im *image.RGBA) error {
 	if mode == "full" {
 		b, e := wire(im, tile{Rect: [4]int{0, 0, s.Width, s.Height}, Output: [2]int{s.Width, s.Height}})
 		if e != nil {
@@ -51,8 +56,12 @@ func worker(model string) error {
 				case "preview":
 					e = preview(d, op.Layout, op.Mode)
 				case "test":
-					var all []sample
-					e = numberTest(d, op.Layout.Tiles)
+					blank := image.NewRGBA(image.Rect(0, 0, width, height))
+					draw.Draw(blank, blank.Bounds(), image.Black, image.Point{}, draw.Src)
+					e = sendCanvas(d, op.Layout, op.Mode, blank)
+					if e == nil {
+						e = numberTest(d, op.Layout.Tiles)
+					}
 					if e == nil && op.Mode == "full" {
 						e = d.clear()
 						if e == nil {
@@ -61,10 +70,7 @@ func worker(model string) error {
 					}
 					if e == nil {
 						fmt.Println("MOTION: preparing JPEG frames")
-						all, e = prepare(op.Layout.Tiles, op.Mode)
-					}
-					if e == nil {
-						e = playback(d, op.Layout.Tiles, all, op.Mode)
+						e = playback(d, op.Layout.Tiles, op.Mode)
 					}
 				default:
 					e = fmt.Errorf("unknown operation")

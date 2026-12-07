@@ -47,11 +47,15 @@ func sendSample(d display, tiles []tile, s sample, m *measurement) error {
 	return nil
 }
 func report(m measurement) { b, _ := json.Marshal(m); fmt.Println("RATE", string(b)) }
-func playback(d display, tiles []tile, all []sample, mode string) error {
+func playback(d display, tiles []tile, mode string) error {
 	if mode != "slots" && mode != "full" {
 		return errors.New("unknown mode")
 	}
 	for _, rate := range []int{10, 20, 30, 60} {
+		all, err := prepare(tiles, mode, rate)
+		if err != nil {
+			return err
+		}
 		if err := stage(d, tiles, all, mode, rate, 8*time.Second, time.Now, time.Sleep, report); err != nil {
 			return err
 		}

@@ -115,10 +115,24 @@ type sample struct {
 	slots [][]byte
 }
 
-func prepare(tiles []tile, mode string) ([]sample, error) {
+func prepare(tiles []tile, mode string, rate int) ([]sample, error) {
+	var badge *image.RGBA
+	var position image.Point
+	for _, t := range tiles {
+		if t.Slot == 11 {
+			w, h := min(42, t.Rect[2]), min(30, t.Rect[3])
+			badge = numeral(rate, w, h)
+			position = image.Pt(t.Rect[0]+min(4, t.Rect[2]-w), t.Rect[1]+min(4, t.Rect[3]-h))
+			break
+		}
+	}
+	if badge == nil {
+		return nil, errors.New("missing upper-left key")
+	}
 	all := make([]sample, lineSpacing)
 	for i := range all {
 		im := pattern(i)
+		draw.Draw(im, badge.Bounds().Add(position), badge, image.Point{}, draw.Src)
 		var err error
 		if mode == "full" {
 			all[i].full, err = encodeTile(im, tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}}, []int{1})

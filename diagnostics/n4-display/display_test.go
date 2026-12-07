@@ -133,7 +133,7 @@ func TestBenchmarkRates(t *testing.T) {
 }
 func TestCompressedMotion(t *testing.T) {
 	tiles := defaults().Tiles
-	all, e := prepare(tiles, "slots")
+	all, e := prepare(tiles, "slots", 60)
 	if e != nil {
 		t.Fatal(e)
 	}
