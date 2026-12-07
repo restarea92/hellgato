@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+type operation struct {
+	Action, Model, Mode string
+	Layout              settings
+}
+
+func preview(d display, s settings, mode string) error {
+	im := calibration(s)
+	if mode == "full" {
+		b, e := wire(im, tile{Rect: [4]int{0, 0, s.Width, s.Height}, Output: [2]int{s.Width, s.Height}})
+		if e != nil {
+			return e
+		}
+		if e = d.full(b); e != nil {
+			return e
+		}
+	} else {
+		for _, t := range s.Tiles {
+			b, e := wire(im, t)
+			if e != nil {
+				return e
+			}
+			if e = d.slot(t.Slot, b); e != nil {
+				return fmt.Errorf("slot %d: %w", t.Slot, e)
+			}
+		}
+	}
+	return d.refresh()
+}
+func worker(model string) error {
+	return hardware(model, func(d display) error {
+		fmt.Println("PROBE_OK")
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			var op operation
+			e := json.Unmarshal(scanner.Bytes(), &op)
+			if e == nil {
+				e = op.Layout.validate()
+			}
+			if e == nil {
+				width, height = op.Layout.Width, op.Layout.Height
+				switch op.Action {
+				case "preview":
+					e = preview(d, op.Layout, op.Mode)
+				case "test":
+					var all []sample
+					e = numberTest(d, op.Layout.Tiles)
+					if e == nil && op.Mode == "full" {
+						e = d.clear()
+						if e == nil {
+							e = d.refresh()
+						}
+					}
+					if e == nil {
+						fmt.Println("MOTION: preparing JPEG frames")
+						all, e = prepare(op.Layout.Tiles, op.Mode)
+					}
+					if e == nil {
+						e = playback(d, op.Layout.Tiles, all, op.Mode)
+					}
+				default:
+					e = fmt.Errorf("unknown operation")
+				}
+			}
+			if e != nil {
+				fmt.Println("PROBE_ERROR", e)
+			} else {
+				fmt.Println("PROBE_OK")
+			}
+		}
+		return scanner.Err()
+	})
+}
