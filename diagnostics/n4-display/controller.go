@@ -157,7 +157,7 @@ func (c *controller) start(model string) error {
 			case strings.Contains(line, "FINAL NUMBER"):
 				c.phase.Store("마지막 숫자 10 확인")
 			case strings.HasPrefix(line, "MOTION"):
-				c.phase.Store("회전하는 지구 두 개 · 버튼 사이 움직임 확인")
+				c.phase.Store("오른쪽으로 이동하는 지구 사진 · 버튼 사이 움직임 확인")
 			}
 			if strings.Contains(line, "PROBE_OK") || strings.Contains(line, "PROBE_ERROR") {
 				result <- line[strings.Index(line, "PROBE_"):]

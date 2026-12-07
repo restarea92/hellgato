@@ -56,7 +56,7 @@ func stage(d display, tiles []tile, all []sample, mode string, rate int, duratio
 			break
 		}
 		tick := int64(elapsed) * int64(rate) / int64(time.Second)
-		// Each stage precomputes one revolution at its own target rate.
+		// Each stage precomputes one horizontal repeat at its own target rate.
 		pose := tick % int64(len(all))
 		err := sendSample(d, tiles, all[pose], &m)
 		current := now()

@@ -77,30 +77,25 @@ func TestLayoutAndCalibration(t *testing.T) {
 	}
 }
 
-func TestSynchronizedGlobes(t *testing.T) {
-	scene, e := newGlobeScene(800, 480)
+func TestScrollingEarthPhotos(t *testing.T) {
+	scene, e := newEarthScene(800, 480, defaults().Tiles)
 	if e != nil {
 		t.Fatal(e)
 	}
-	a, b := scene.frame(800, 480, 0, 240), scene.frame(800, 480, 60, 240)
-	changes := map[int]int{}
-	for y := 0; y < 480; y++ {
-		for x := 0; x < 400; x++ {
-			if a.RGBAAt(x, y) != a.RGBAAt(x+400, y) {
-				t.Fatal("unequal hemispheres")
-			}
-			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
-				changes[y]++
+	a, b := scene.frame(0, 120), scene.frame(30, 120)
+	for _, y := range []int{63, 235, 409} {
+		for x := 0; x < 640; x++ {
+			pixel := a.RGBAAt(x, y)
+			if pixel != b.RGBAAt(x+40, y) || pixel != a.RGBAAt(x+160, 63) {
+				t.Fatal("photo translation or alignment", x, y)
 			}
 		}
-	}
-	for _, y := range []int{100, 200, 370} {
-		if changes[y] < 10 {
-			t.Fatalf("insufficient visible motion at row %d", y)
+		if a.RGBAAt(56, y) == a.RGBAAt(130, y) {
+			t.Fatal("missing Earth disk", y)
 		}
 	}
-	if !bytes.Equal(a.Pix, scene.frame(800, 480, 240, 240).Pix) {
-		t.Fatal("rotation loop mismatch")
+	if !bytes.Equal(a.Pix, scene.frame(120, 120).Pix) {
+		t.Fatal("horizontal loop mismatch")
 	}
 }
 

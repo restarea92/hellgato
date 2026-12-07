@@ -117,13 +117,13 @@ func prepare(tiles []tile, mode string, rate int) ([]sample, error) {
 	if badge == nil {
 		return nil, errors.New("missing upper-left key")
 	}
-	scene, err := newGlobeScene(width, height)
+	scene, err := newEarthScene(width, height, tiles)
 	if err != nil {
 		return nil, err
 	}
-	all := make([]sample, rate*rotationSeconds)
+	all := make([]sample, rate*scrollSeconds)
 	for i := range all {
-		im := scene.frame(width, height, i, len(all))
+		im := scene.frame(i, len(all))
 		draw.Draw(im, badge.Bounds().Add(position), badge, image.Point{}, draw.Src)
 		var err error
 		if mode == "full" {

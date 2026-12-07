@@ -4,73 +4,55 @@ import (
 	"bytes"
 	_ "embed"
 	"image"
-	"image/color"
 	"image/draw"
 	"image/png"
-	"math"
 )
 
-// Land mask rasterized from the public-domain Natural Earth 1:110m land polygons, v5.1.2.
+// NASA Apollo 17 photograph AS17-148-22727, resized from the public-domain Blue Marble image.
 //
-//go:embed land.png
-var landPNG []byte
+//go:embed earth.png
+var earthPNG []byte
 
-const rotationSeconds = 4
+const scrollSeconds = 2
 
-type surfacePoint struct {
-	x, y, u, row int
-	shade        uint8
-}
-type globeScene struct {
-	size    int
-	mask    *image.Gray
-	surface []surfacePoint
-	palette [2][256]color.RGBA
+type earthScene struct {
+	width, height, pitch int
+	photo                *image.RGBA
+	centers              []int
 }
 
-func newGlobeScene(w, h int) (*globeScene, error) {
-	texture, err := png.Decode(bytes.NewReader(landPNG))
+func newEarthScene(w, h int, tiles []tile) (*earthScene, error) {
+	original, err := png.Decode(bytes.NewReader(earthPNG))
 	if err != nil {
 		return nil, err
 	}
-	g := &globeScene{size: max(1, min(w/2, h)*96/100), mask: image.NewGray(texture.Bounds())}
-	draw.Draw(g.mask, g.mask.Bounds(), texture, image.Point{}, draw.Src)
-	for i := 0; i < 256; i++ {
-		for kind, base := range []color.RGBA{{34, 110, 193, 255}, {178, 231, 123, 255}} {
-			g.palette[kind][i] = color.RGBA{uint8(int(base.R) * i / 255), uint8(int(base.G) * i / 255), uint8(int(base.B) * i / 255), 255}
+	scene := &earthScene{width: w, height: h, pitch: max(1, w/5)}
+	size := scene.pitch
+	for _, t := range tiles {
+		switch t.Slot {
+		case 11, 6, 1:
+			scene.centers = append(scene.centers, t.Rect[1]+t.Rect[3]/2)
+			size = min(size, t.Rect[3])
 		}
 	}
-	for y := 0; y < g.size; y++ {
-		for x := 0; x < g.size; x++ {
-			nx := float64(2*x+1)/float64(g.size) - 1
-			ny := 1 - float64(2*y+1)/float64(g.size)
-			depth := 1 - nx*nx - ny*ny
-			if depth < 0 {
-				continue
-			}
-			nz := math.Sqrt(depth)
-			u := int((math.Atan2(nx, nz)/(2*math.Pi) + 0.5) * float64(g.mask.Rect.Dx()))
-			v := min(g.mask.Rect.Dy()-1, int((0.5-math.Asin(ny)/math.Pi)*float64(g.mask.Rect.Dy())))
-			shade := uint8(135 + 120*math.Max(0, -0.36*nx+0.48*ny+0.8*nz))
-			g.surface = append(g.surface, surfacePoint{x, y, u, v * g.mask.Stride, shade})
+	scene.photo = image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			scene.photo.Set(x, y, original.At((2*x+1)*original.Bounds().Dx()/(2*size), (2*y+1)*original.Bounds().Dy()/(2*size)))
 		}
 	}
-	return g, nil
+	return scene, nil
 }
-func (g *globeScene) frame(w, h, phase, period int) *image.RGBA {
-	im := image.NewRGBA(image.Rect(0, 0, w, h))
+
+func (s *earthScene) frame(phase, period int) *image.RGBA {
+	im := image.NewRGBA(image.Rect(0, 0, s.width, s.height))
 	draw.Draw(im, im.Bounds(), image.Black, image.Point{}, draw.Src)
-	left := (w/2 - g.size) / 2
-	top := (h - g.size) / 2
-	textureWidth := g.mask.Rect.Dx()
-	offset := phase * textureWidth / period
-	for _, p := range g.surface {
-		u := (p.u + offset) % textureWidth
-		land := int(g.mask.Pix[p.row+u] >> 7)
-		im.SetRGBA(left+p.x, top+p.y, g.palette[land][p.shade])
+	shift := (phase % period) * s.pitch / period
+	for _, cy := range s.centers {
+		for x := shift - s.pitch; x < s.width; x += s.pitch {
+			rect := s.photo.Bounds().Add(image.Pt(x, cy-s.photo.Bounds().Dy()/2))
+			draw.Draw(im, rect, s.photo, image.Point{}, draw.Src)
+		}
 	}
-	// Copy the rendered hemisphere so both globes have exactly the same pose and lighting.
-	right := w/2 + left
-	draw.Draw(im, image.Rect(right, top, right+g.size, top+g.size), im, image.Pt(left, top), draw.Src)
 	return im
 }
