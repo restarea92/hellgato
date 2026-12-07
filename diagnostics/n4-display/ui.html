@@ -26,7 +26,7 @@ function draw(){
  g.strokeStyle='red';g.lineWidth=2;g.strokeRect(x+1,y+1,w-2,h-2);
  g.beginPath();g.arc(x+w/2,y+h/2,.36*Math.min(w,h),0,Math.PI*2);g.lineWidth=3;g.stroke()}
 }
-async function post(Action,extra={}){const r=await fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action,Model:model.value,Mode:'slots',Layout:layout,...extra})});if(!r.ok)throw Error(await r.text())}
+async function post(Action,extra={}){const calibration=Action==='start'||Action==='preview';const r=await fetch('device',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Action,Model:model.value,Mode:calibration&&model.value==='pro'?'full':'slots',Layout:layout,...extra})});if(!r.ok)throw Error(await r.text())}
 async function flush(){if(!pending||sending||!live||!calibrating||!valid())return;pending=false;sending=true;controls();try{await post('preview');message('기기 미리보기 갱신 완료')}catch(e){live=false;message(e.message)}finally{sending=false;controls();if(pending)flush()}}
 function changed(){editTime=Date.now();draw();pending=calibrating&&valid();clearTimeout(timer);if(valid()){localStorage.setItem('n4-layout-'+model.value,JSON.stringify(layout));if(live)timer=setTimeout(flush,100)}else message('영역이 캔버스를 벗어나거나 입력값이 범위를 벗어났습니다.');controls()}
 function fields(){const parent=el('fields');parent.replaceChildren();const t=layout.Tiles.find(t=>t.Slot===Number(target.value));const group=target.value==='keys'?layout.Tiles.filter(t=>t.Slot>5):target.value==='strip'?layout.Tiles.filter(t=>t.Slot<5):null;

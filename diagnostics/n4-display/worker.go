@@ -48,6 +48,7 @@ func worker(model string) error {
 	return hardware(model, func(d display) error {
 		fmt.Println("PROBE_OK")
 		scanner := bufio.NewScanner(os.Stdin)
+		previewMode := ""
 		for scanner.Scan() {
 			var op operation
 			e := json.Unmarshal(scanner.Bytes(), &op)
@@ -59,6 +60,9 @@ func worker(model string) error {
 				switch op.Action {
 				case "preview":
 					e = preview(d, op.Layout, op.Mode)
+					if e == nil {
+						previewMode = op.Mode
+					}
 				case "numbers", "motion":
 					if op.Mode == "full" {
 						e = d.clear()
@@ -66,7 +70,13 @@ func worker(model string) error {
 					if e == nil {
 						blank := image.NewRGBA(image.Rect(0, 0, width, height))
 						draw.Draw(blank, blank.Bounds(), image.Black, image.Point{}, draw.Src)
-						e = sendCanvas(d, op.Layout, op.Mode, blank)
+						if previewMode != "" && previewMode != op.Mode {
+							e = sendCanvas(d, op.Layout, previewMode, blank)
+						}
+						if e == nil {
+							e = sendCanvas(d, op.Layout, op.Mode, blank)
+						}
+						previewMode = ""
 					}
 					if e == nil {
 						if op.Action == "numbers" {
