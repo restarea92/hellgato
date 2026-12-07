@@ -78,9 +78,7 @@ func calibration(s settings) *image.RGBA {
 	return im
 }
 func wire(src *image.RGBA, v tile) ([]byte, error) {
-	return encodeTile(src, v, []int{76, 62, 48, 36, 25})
-}
-func encodeTile(src *image.RGBA, v tile, qualities []int) ([]byte, error) {
+
 	x, y, w, h := v.Rect[0], v.Rect[1], v.Rect[2], v.Rect[3]
 	ow, oh := v.Output[0], v.Output[1]
 	out := image.NewRGBA(image.Rect(0, 0, ow, oh))
@@ -89,12 +87,12 @@ func encodeTile(src *image.RGBA, v tile, qualities []int) ([]byte, error) {
 			out.SetRGBA(ow-1-i, oh-1-j, src.RGBAAt(x+(2*i+1)*w/(2*ow), y+(2*j+1)*h/(2*oh)))
 		}
 	}
-	for i, q := range qualities {
+	for _, q := range []int{76, 62, 48, 36, 25, 12, 1} {
 		var b bytes.Buffer
 		if err := jpeg.Encode(&b, out, &jpeg.Options{Quality: q}); err != nil {
 			return nil, err
 		}
-		if v.Slot == 0 || b.Len() <= 3000 || i == len(qualities)-1 && b.Len() <= 10100 {
+		if v.Slot == 0 || b.Len() <= 3000 || q <= 25 && b.Len() <= 10100 {
 			return b.Bytes(), nil
 		}
 	}
@@ -130,14 +128,14 @@ func prepare(tiles []tile, mode string, rate int) ([]sample, error) {
 		draw.Draw(im, badge.Bounds().Add(position), badge, image.Point{}, draw.Src)
 		var err error
 		if mode == "full" {
-			all[i].full, err = encodeTile(im, tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}}, []int{1})
+			all[i].full, err = wire(im, tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}})
 			if err != nil {
 				return nil, err
 			}
 			continue
 		}
 		for _, tile := range tiles {
-			jpeg, err := encodeTile(im, tile, []int{1})
+			jpeg, err := wire(im, tile)
 			if err != nil {
 				return nil, err
 			}

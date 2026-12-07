@@ -192,3 +192,46 @@ func TestOptionalRefresh(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestEarthMotionQuality(t *testing.T) {
+	scene, err := newEarthScene(width, height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := scene.frame(0, 2)
+	for _, mode := range []string{"full", "slots"} {
+		tiles := defaults("pro").Tiles
+		frames, err := prepare(tiles, mode, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		area := tile{Rect: [4]int{0, 0, width, height}, Output: [2]int{width, height}}
+		encoded := frames[0].full
+		if mode == "slots" {
+			area = tiles[6]
+			encoded = frames[0].slots[6]
+		}
+		decoded, err := jpeg.Decode(bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var squaredError float64
+		var channels int
+		for y := 0; y < area.Rect[3]; y++ {
+			for x := 0; x < area.Rect[2]; x++ {
+				if area.Slot == 0 && y < 40 {
+					continue
+				}
+				r, g, b, _ := decoded.At(area.Output[0]-1-x, area.Output[1]-1-y).RGBA()
+				c := source.RGBAAt(area.Rect[0]+x, area.Rect[1]+y)
+				for _, v := range []int{int(r>>8) - int(c.R), int(g>>8) - int(c.G), int(b>>8) - int(c.B)} {
+					squaredError += float64(v * v)
+					channels++
+				}
+			}
+		}
+		if squaredError/float64(channels) > 150 {
+			t.Errorf("%s Earth photo lost detail", mode)
+		}
+	}
+}
