@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"slices"
 	"testing"
 	"time"
 )
@@ -19,10 +20,28 @@ func (d *recorder) slot(id int, b []byte) error {
 	_, e := jpeg.DecodeConfig(bytes.NewReader(b))
 	return e
 }
-func (d *recorder) refresh() error    { d.refreshAt = append(d.refreshAt, len(d.writes)); return nil }
-func (d *recorder) full([]byte) error { return nil }
-func (d *recorder) clear() error      { return nil }
-func (d *recorder) heartbeat() error  { return nil }
+func (d *recorder) refresh() error             { d.refreshAt = append(d.refreshAt, len(d.writes)); return nil }
+func (d *recorder) full([]byte) error          { return nil }
+func (d *recorder) clear() error               { return nil }
+func (d *recorder) heartbeat() error           { return nil }
+func (d *recorder) discardQueuedWrites() error { d.writes = append(d.writes, -1); return nil }
+func (d *recorder) clearSlot(id int) error     { d.writes = append(d.writes, id); return nil }
+
+type transitionRecorder struct{ recorder }
+
+func (d *transitionRecorder) clear() error     { d.writes = append(d.writes, -2); return nil }
+func (d *transitionRecorder) heartbeat() error { d.writes = append(d.writes, -3); return nil }
+func TestFullDisplayTransition(t *testing.T) {
+	tiles := defaults("pro").Tiles
+	d := new(transitionRecorder)
+	if err := enterFullDisplay(d, tiles); err != nil {
+		t.Fatal(err)
+	}
+	want := []int{-1, 11, 12, 13, 14, 15, 6, 7, 8, 9, 10, 1, 2, 3, 4, -2, -3}
+	if !slices.Equal(d.writes, want) {
+		t.Fatal(d.writes)
+	}
+}
 func TestNumberRefreshOrder(t *testing.T) {
 	s := defaults("pro")
 	d := new(recorder)

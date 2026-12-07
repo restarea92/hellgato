@@ -44,11 +44,25 @@ func sendCanvas(d display, s settings, mode string, im *image.RGBA) error {
 	}
 	return nil
 }
+func enterFullDisplay(d display, tiles []tile) error {
+	if err := d.discardQueuedWrites(); err != nil {
+		return fmt.Errorf("discard pending slot frames: %w", err)
+	}
+	for _, t := range tiles {
+		if err := d.clearSlot(t.Slot); err != nil {
+			return fmt.Errorf("clear overlay slot %d: %w", t.Slot, err)
+		}
+	}
+	if err := d.clear(); err != nil {
+		return fmt.Errorf("clear foreground: %w", err)
+	}
+	return d.heartbeat()
+}
 func worker(model string) error {
 	return hardware(model, func(d display) error {
 		fmt.Println("PROBE_OK")
 		scanner := bufio.NewScanner(os.Stdin)
-		previewMode := ""
+		activeMode := ""
 		commands := make(chan string)
 		done := make(chan struct{})
 		defer close(done)
@@ -86,26 +100,34 @@ func worker(model string) error {
 			}
 			if e == nil {
 				width, height = op.Layout.Width, op.Layout.Height
+				if op.Mode == "full" && activeMode != "full" {
+					e = enterFullDisplay(d, op.Layout.Tiles)
+					if e != nil {
+						fmt.Println("PROBE_ERROR", e)
+						continue
+					}
+					fmt.Println("Foreground cleared for full display")
+				}
 				switch op.Action {
 				case "preview":
 					e = preview(d, op.Layout, op.Mode)
 					if e == nil {
-						previewMode = op.Mode
+						activeMode = op.Mode
 					}
 				case "numbers", "motion":
-					if op.Mode == "full" {
-						e = d.clear()
-					}
+
 					if e == nil {
 						blank := image.NewRGBA(image.Rect(0, 0, width, height))
 						draw.Draw(blank, blank.Bounds(), image.Black, image.Point{}, draw.Src)
-						if previewMode != "" && previewMode != op.Mode {
-							e = sendCanvas(d, op.Layout, previewMode, blank)
+						if activeMode == "full" && op.Mode == "slots" {
+							e = sendCanvas(d, op.Layout, "full", blank)
 						}
 						if e == nil {
 							e = sendCanvas(d, op.Layout, op.Mode, blank)
 						}
-						previewMode = ""
+						if e == nil {
+							activeMode = op.Mode
+						}
 					}
 					if e == nil {
 						if op.Action == "numbers" {

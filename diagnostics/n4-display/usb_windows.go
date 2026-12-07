@@ -74,7 +74,7 @@ func connect(model string, run func(*device) error) (err error) {
 	lib := syscall.DLL{Name: "transport.dll", Handle: syscall.Handle(h)}
 	defer lib.Release()
 	d := device{procs: map[string]*syscall.Proc{}}
-	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_heartbeat"} {
+	for _, n := range []string{"transport_hid_enumerate", "transport_hid_free_enumeration", "transport_create", "transport_destroy", "transport_get_firmware_version", "transport_set_reportSize", "transport_wakeup_screen", "transport_clear_all_keys", "transport_clear_key", "transport_clear_task_queue", "transport_set_background_frame_stream", "transport_set_key_image_stream", "transport_heartbeat"} {
 		f, e := lib.FindProc(n)
 		if e != nil {
 			return fmt.Errorf("missing %s", n)
@@ -152,3 +152,6 @@ func hardware(model string, run func(display) error) error {
 }
 
 func (d *device) clear() error { return d.call("transport_clear_all_keys", d.handle) }
+
+func (d *device) clearSlot(id int) error     { return d.call("transport_clear_key", d.handle, uintptr(id)) }
+func (d *device) discardQueuedWrites() error { return d.call("transport_clear_task_queue", d.handle) }

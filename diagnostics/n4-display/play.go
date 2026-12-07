@@ -9,6 +9,8 @@ import (
 
 type display interface {
 	clear() error
+	clearSlot(int) error
+	discardQueuedWrites() error
 	full([]byte) error
 	slot(int, []byte) error
 	heartbeat() error
