@@ -57,7 +57,7 @@ An `.hga` is a ZIP package containing an adapter executable, dependencies and a 
 - The tested host is **Stream Deck 7.6.0.23012 / Qt 6.11.1**. Other host builds and device firmware are allowed with warnings. Optional native UI attachment can fail without stopping the base core. Private automatic rescan only runs on verified host structures.
 - Startup support registers the adapter's model at Stream Deck launch without changing `StreamDeck.exe` on disk. The genuine Stream Deck + keeps its own model definition. The reviewed installer currently supports one added Plus-protocol lineup with two rows, four or five columns, four dials and an 800×100 touch strip.
 - N4 Pro supports independent knob brightness. Firmware 02.006 or newer supports device-stored vibration through the **On** and **Off** buttons beneath the knob brightness slider. Hellgato saves the last successful setting for each device and applies it once per USB connection. The current state is unknown until a write succeeds. RGB colors/effects, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
-- Independent sessions and recovery passed simulation. Multiple physical devices, simultaneous host recognition and reconnect after initial manual pairing remain unverified. Mirabox currently allows one connected device per model family.
+- Independent sessions and recovery passed simulation. Multiple physical devices, simultaneous host recognition and reconnect after initial manual pairing remain unverified. Each Mirabox session owns the selected USB interface while it is open.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.
 
 ## Troubleshooting and reports

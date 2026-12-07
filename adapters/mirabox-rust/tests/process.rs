@@ -76,61 +76,57 @@ fn describe_runs_without_a_vendor_runtime() {
 }
 
 #[test]
-fn beta_models_accept_only_their_whole_canvas_and_report_compatibility_output() {
-    for (model, width, height) in [("n4", 800, 480), ("293s", 532, 262)] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-            .args(["--compat-model", model, "--fake"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut jpeg = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg, 85)
-            .encode_image(&RgbImage::new(width, height))
-            .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        for request in [
-            json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}}),
-            json!({"id":2,"method":"frame","params":{"width":width,"height":height,"jpeg":STANDARD.encode(&jpeg)}}),
-            json!({"id":3,"method":"close"}),
-        ] {
-            writeln!(input, "{request}").unwrap();
-        }
-        drop(input);
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success());
-        let messages: Vec<Value> = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(messages[0]["hardwareVerified"], false);
-        let first_key = &messages[0]["layout"]["keys"][0];
-        let first_rect = if model == "n4" {
-            [7, 5, 112, 112]
-        } else {
-            [2, 1, 85, 85]
-        };
-        assert_eq!(first_key["rect"], json!(first_rect));
-        assert_eq!(
-            messages[0]["capabilities"]["usbOutput"],
-            "compatibility-regions"
-        );
-        assert_eq!(
-            messages[1]["result"]["capabilities"]["features"]["vibration"]["status"],
-            "unsupported"
-        );
-        assert_eq!(messages[2]["result"]["status"], "applied");
-        assert_eq!(messages[3]["result"]["status"], "closed");
+fn cn_submits_complete_frames() {
+    let (width, height) = (800, 480);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
+        .args(["--compat-model", "n4-cn", "--fake"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&RgbImage::new(width, height))
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for request in [
+        json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}}),
+        json!({"id":2,"method":"frame","params":{"width":width,"height":height,"jpeg":STANDARD.encode(&jpeg)}}),
+        json!({"id":3,"method":"close"}),
+    ] {
+        writeln!(input, "{request}").unwrap();
     }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let messages: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(messages[0]["hardwareVerified"], false);
+    let first_key = &messages[0]["layout"]["keys"][0];
+    assert_eq!(first_key["rect"], json!([7, 5, 112, 112]));
+    assert_eq!(messages[0]["capabilities"]["hardwareFullFrame"], true);
+    assert_eq!(
+        messages[1]["result"]["capabilities"]["features"]["vibration"]["status"],
+        "unsupported"
+    );
+    assert_eq!(messages[2]["result"]["status"], "applied");
+    assert_eq!(messages[3]["result"]["status"], "closed");
 }
 
 #[test]
 fn a_declared_grid_uses_its_own_canvas_and_control_count() {
-    let layout = json!({"rows":3,"columns":3,"keyWidth":96,"keyHeight":96,
-        "keyInputs":[1,2,3,4,5,6,7,8,9],"keyRegions":[11,12,13,14,15,6,7,8,9],
-        "dialInputs":[[160,161,55],[80,81,53],[144,145,51],[112,113,54]]});
+    let keys: Vec<_> = (0..18)
+        .map(|index| {
+            json!({"id":format!("key:{index}"),
+        "sourceWidth":120,"sourceHeight":120,"rect":[index%6*150,index/6*120,120,120]})
+        })
+        .collect();
+    let layout = json!({"display":{"width":900,"height":360,"keys":keys,"encoderCount":3},
+        "keyInputs":(1..=18).collect::<Vec<_>>(), "dialInputs":[[160,161,55],[80,81,53],[144,145,51]]});
     let mut profile = json!({"id":"grid-test","name":"Grid Test","vendorId":65535,"productId":65535,"layout":layout});
     let describe = |value: &Value| {
         Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
@@ -143,10 +139,37 @@ fn a_declared_grid_uses_its_own_canvas_and_control_count() {
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["adapterId"], "grid-test");
     assert_eq!(
-        result["layout"]["keys"][8]["rect"],
-        json!([192, 192, 96, 96])
+        result["layout"]["keys"][17]["rect"],
+        json!([750, 240, 120, 120])
     );
-    assert_eq!(result["capabilities"]["dials"], 4);
+    assert_eq!(result["capabilities"]["dials"], 3);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
+        .args(["--n4-profile", &profile.to_string(), "--fake"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&RgbImage::new(900, 360))
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}})
+    )
+    .unwrap();
+    writeln!(input, "{}", json!({"id":2,"method":"frame","params":{"width":900,"height":360,"jpeg":STANDARD.encode(jpeg)}})).unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let messages: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(messages[2]["result"]["status"], "applied");
     profile["layout"]["dialInputs"][0][0] = json!(1);
     assert!(!describe(&profile).status.success());
 }

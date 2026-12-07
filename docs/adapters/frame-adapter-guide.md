@@ -53,13 +53,10 @@ the canvas and controls. Omit absent controls rather than supplying dummy ones.
 
 The core composes keys, strip, background and screensaver before submitting a
 frame. It applies the declared wire `rotation`; do not rotate the frame again.
-Send the complete image directly when hardware supports it. Otherwise, declare
-an explicit compatibility mode, such as `hardwareFullFrame:false` and
-`usbOutput:"compatibility-regions"`, and split the canvas inside the adapter.
-Device-specific cropping must not leak into the core or GUI.
+The shared Mirabox worker sends one complete JPEG to the selected device per
+submission. Each session uses its own adapter layout and device handle.
 
-Keep at most one transfer in flight and discard obsolete pending frames. Skip
-unchanged regions if useful, but invalidate hardware caches on wake/reconnect.
+Keep at most one transfer in flight and discard obsolete pending frames.
 Never use persistent background uploads, firmware flashing or persistent settings
 writes as a streaming path. Submission success is not LCD display readback.
 

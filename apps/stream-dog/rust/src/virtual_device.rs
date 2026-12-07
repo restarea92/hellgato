@@ -866,10 +866,7 @@ impl VirtualDevice {
         let (commands, _) = std::sync::mpsc::sync_channel(16);
         let keys:Vec<_>=(0..10).map(|index|json!({"id":format!("key:{index}"),"rect":[7+index%5*169,5+index/5*174,112,112]})).collect();
         let mut layout = json!({"width":800,"height":480,"encoderCount":4,"dials":[[104,545],[302,545],[500,545],[698,545]],"keys":keys,"strip":{"x":0,"y":353,"width":800,"height":112,"logicalWidth":800,"logicalHeight":100}});
-        if scenario == "virtual-293s" {
-            let keys:Vec<_>=(0..15).map(|index|json!({"id":format!("key:{index}"),"rect":[2+index%5*89,1+index/5*88,85,85]})).collect();
-            layout = json!({"width":532,"height":262,"encoderCount":0,"keys":keys,"screens":[[447,1,85,85],[447,89,85,85],[447,177,85,85]]});
-        } else if scenario == "virtual-custom" {
+        if scenario == "virtual-custom" {
             layout = json!({"width":360,"height":240,"encoderCount":2,"dials":[[420,60],[420,180]],"keys":[{"id":"key:2","rect":[20,140,90,60]},{"id":"key:0","rect":[10,10,60,60]},{"id":"key:1","rect":[100,40,100,80]}],"screens":[[250,30,80,160]]});
         }
         let mut pixels = egui::ColorImage::filled(
@@ -1281,13 +1278,6 @@ mod tests {
     #[test]
     fn adapter_layout_controls_bounds_optional_hardware_and_automatic_dial_fallback() {
         let context = egui::Context::default();
-        let compact = VirtualDevice::fixture(&context, "virtual-293s");
-        assert_eq!(compact.layout["keys"].as_array().unwrap().len(), 15);
-        assert_eq!(compact.layout["screens"].as_array().unwrap().len(), 3);
-        assert!(compact.dials(532.0, 262.0).is_empty());
-        assert!(compact.layout["strip"].is_null());
-        assert!((compact.window_size().x - 442.0).abs() < 0.01);
-        assert!(compact.window_size().y < 250.0);
         let mut custom = VirtualDevice::fixture(&context, "virtual-custom");
         assert_eq!(
             custom.dials(360.0, 240.0),

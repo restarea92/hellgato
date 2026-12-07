@@ -33,7 +33,7 @@ pub fn validate_jpeg(bytes: &[u8]) -> Result<()> {
     let invalid = || {
         AdapterError::new(
             "ERR_FRAME",
-            "Expected one baseline RGB JPEG of exactly 800x480 pixels",
+            "Expected one baseline RGB JPEG of the declared canvas size",
         )
     };
     if bytes.len() > MAX_FRAME_BYTES
@@ -90,9 +90,10 @@ pub fn validate_jpeg(bytes: &[u8]) -> Result<()> {
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
     let mut limits = Limits::default();
-    limits.max_image_width = Some(800);
-    limits.max_image_height = Some(480);
-    limits.max_alloc = Some(8 * 1024 * 1024);
+    let (width, height) = crate::model::current().canvas();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(8 * u64::from(width) * u64::from(height) + 8 * 1024 * 1024);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|_| invalid())?;
     if (decoded.width(), decoded.height()) != crate::model::current().canvas() {

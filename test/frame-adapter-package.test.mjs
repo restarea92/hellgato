@@ -213,7 +213,28 @@ test('first connection prepares the official model and three later HGAs render i
   assert.equal(preparations.length, 5);
 });
 
-test('the bundled Mirabox worker receives validated USB IDs and region maps from a data-only HGA', async t => {
+test('a six-column three-dial Mirabox uses its declared complete display', async t => {
+  const bundle = await adapterFixture(t, 'mirabox');
+  const registry = new FrameAdapterRegistry();
+  const official = registry.register(bundle.path, { source: 'official' });
+  const path = join(bundle.root, 'custom-grid.hga');
+  const keyInputs = Array.from({ length: 18 }, (_, index) => index + 1);
+  writeFileSync(path, JSON.stringify({ schemaVersion: 3, kind: 'hellgato-device-profile',
+    id: 'custom-grid', name: 'Custom Grid', version: '1.0.0', driver: 'mirabox',
+    vendorId: 65535, productId: 65535, layout: {
+      columns: 6, rows: 3, keyWidth: 120, keyHeight: 120, keyInputs,
+      dialInputs: [[80,81,82],[83,84,85],[86,87,88]], width: 960, height: 480,
+      touchWidth: 960, touchHeight: 100, strip: [0,380,960,100],
+    } }));
+  const adapter = registry.register(path);
+  assert.equal(adapter.command, official.command);
+  const { display } = JSON.parse(adapter.args.at(-1)).layout;
+  assert.deepEqual([display.width, display.height, display.keys.length, display.encoderCount], [960,480,18,3]);
+  assert.deepEqual(display.keys[17].rect, [600,240,120,120]);
+  assert.deepEqual([display.strip.x,display.strip.y,display.strip.width,display.strip.height], [0,380,960,100]);
+});
+
+test('the bundled Mirabox worker receives validated USB IDs and input maps from a data-only HGA', async t => {
   const bundle = await adapterFixture(t, 'mirabox');
   const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/mirabox-grid.hga', import.meta.url)));
   const path = join(bundle.root, 'grid.hga');
@@ -224,7 +245,8 @@ test('the bundled Mirabox worker receives validated USB IDs and region maps from
   assert.equal(profile.command, driver.command);
   assert.equal(profile.args.at(-2), '--n4-profile');
   const physical = JSON.parse(profile.args.at(-1));
-  assert.deepEqual(physical.layout.keyRegions, example.layout.keyRegions);
+  assert.deepEqual(physical.layout.keyInputs, example.layout.keyInputs);
+  assert.equal(profile.driver, 'mirabox');
   assert.equal(profile.target.geometry.keyCount, 9);
   assert.equal(profile.target.config.productId, example.layout.hostProductId);
   example.layout.keyInputs[0] = example.layout.dialInputs[0][0];

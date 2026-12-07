@@ -650,6 +650,18 @@ test('only a bundled replacement may take over a matching individual device', as
   assert.equal(state.runtime.state, 'running');
 });
 
+test('upgrading removes withdrawn bundled adapters and retains user registrations', async t => {
+  const retired = await adapterFixture(t, 'retired-bundle');
+  const personal = await adapterFixture(t, 'personal-device');
+  const config = { stateDir: retired.root, settingsPath: join(retired.root, 'settings.json') };
+  const previous = new FrameRuntimeManager({ ...config, builtInAdapters: [retired.path] });
+  await previous.command('register', { path: personal.path });
+  await previous.close();
+  const upgraded = new FrameRuntimeManager({ ...config, builtInAdapters: [] });
+  t.after(() => upgraded.close());
+  assert.deepEqual(upgraded.getState().adapters.map(adapter => adapter.id), [personal.manifest.id]);
+});
+
 test('a future bundle with the same ID preserves the existing personal adapter', async t => {
   const user = await adapterFixture(t, 'shared-id');
   const bundled = await adapterFixture(t, 'shared-id');

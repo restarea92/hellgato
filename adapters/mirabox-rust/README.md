@@ -1,6 +1,6 @@
 # Mirabox Rust full-frame worker
 
-An isolated Windows x64 worker for N4 Pro E firmware `V4.N4 Pro E.02.010`.
+The Windows x64 worker serves the bundled N4 Pro E adapter and Mirabox device profiles.
 The worker calls the explicitly supplied Mirabox `transport.dll` through its C
 ABI. It does not require Python. The vendor DLL and its runtime dependencies are
 provided by the caller; this crate does not download or install them.
@@ -15,9 +15,9 @@ adapters/mirabox-rust/target/release/HellgatoMiraboxRustWorker.exe --fake
 ```
 
 Physical mode requires `--dll C:\absolute\path\transport.dll`. Startup and
-`describe` do not load the vendor DLL or access USB. `discover` acquires the same
-`Local\Hellgato.N4Pro.Bridge` lifetime mutex as the existing product, loads the
-runtime, and enumerates only `5548:1021`. Device IDs are path hashes; physical
+`describe` do not load the vendor DLL or access USB. `discover` loads the runtime
+and enumerates the adapter's USB IDs. `open` holds a mutex for the selected USB
+interface until close. Device IDs are derived from the path or USB serial. Physical
 paths and serial numbers are not exposed. `open` requires an explicitly
 discovered ID and reads the actual firmware before display controls. Untested
 firmware is reported with a compatibility warning and does not block connection.
@@ -35,7 +35,7 @@ Each stdin line is a request with a string or nonnegative safe-integer `id`, a
 | `describe` | `{}` | Static layout and capabilities |
 | `discover` | `{}` | `{devices:[{id,adapterId,modelId,displayName}]}` |
 | `open` | `{deviceId,brightness?,generation?,sessionId?}` | Open session, observed firmware and compatibility warnings |
-| `frame` | `{jpeg,width:800,height:480}` | Native `submitted` / `unconfirmed` result |
+| `frame` | `{jpeg,width,height}` | Native `submitted` / `unconfirmed` result |
 | `control` | `{control:"brightness",value:0..100}`, `{control:"knobBrightness",value:0..100}`, `{control:"vibration",value:true}`, `{control:"sleep"}` or `{control:"wake"}` | Native submission |
 | `close` | `{}` | Confirmed native handle release |
 
@@ -44,7 +44,7 @@ The caller supplies the complete **already 180-degree rotated wire image**.
 The worker validates its dimensions and fully decodes it before the native call.
 It never rotates again, crops images, writes individual keys/panels, or writes
 stored images. `open` clears key overlays once. Every frame is one volatile
-`transport_set_background_frame_stream(...,800,480,0,0,0)` followed by refresh.
+`transport_set_background_frame_stream(...,width,height,0,0,0)` followed by refresh.
 Native success describes submission, not hardware readback or displayed FPS.
 N4 Pro knob LEDs follow screen brightness until independently set. Sleep turns
 them off; wake restores the selected level. Native discovery advertises this

@@ -6,7 +6,7 @@
 
 [독립 N4 CN 예제](examples/mirabox-n4-cn-independent.hga)를 UTF-8 텍스트 편집기로 연다. 고유한 `id`와 Stream Deck에 표시할 `name`을 지정한다. `vendorId`와 `productId`에는 실기기의 USB VID/PID를 10진수로 넣는다. 예제의 `26114:4097`은 `6602:1001`에 해당한다. 파일을 `.hga`로 저장하고 **어댑터 관리 → .hga 추가**에서 가져온다.
 
-`driver`가 `mirabox-n4-compatible`이고 `layout`을 생략하면 내장 워커가 기본 N4 키·노브·터치 매핑을 사용한다. 예제는 N4 CN을 내장 N4 Pro와 별도 모델로 등록하고 가상 USB 제품 ID를 자동 할당한다. 어댑터를 업데이트할 때는 `id`를 유지하고 `version`을 올린다. 내장 10키 모델을 공유하려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 장치별 연결 시리얼은 별도로 유지된다.
+`driver`가 `mirabox`이고 `layout`을 생략하면 내장 워커가 기본 N4 키·노브·터치 매핑을 사용한다. 예제는 N4 CN을 내장 N4 Pro와 별도 모델로 등록하고 가상 USB 제품 ID를 자동 할당한다. 어댑터를 업데이트할 때는 `id`를 유지하고 `version`을 올린다. 내장 10키 모델을 공유하려면 `"hostTargetRef": "hellgato/mirabox-ten-key"`를 지정한다. 장치별 연결 시리얼은 별도로 유지된다.
 
 ![Stream Deck 편집기의 공식 N4 Pro](images/stream-deck-n4-pro.png)
 
@@ -17,9 +17,9 @@ Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 
 ### SDK에서 확인할 항목
 
 - 키 행·열, 키 이미지 해상도, 화면 크기와 키 배치를 확인한다. 전송할 키 이미지 크기와 합성 화면에 그릴 키 사각형 크기는 별도로 기록한다.
-- 키 순서와 입력 코드, 출력 영역 번호를 확인한다. 노브와 터치가 있으면 입력 순서와 터치 영역 크기도 확인한다.
+- 키 순서와 입력 코드를 확인한다. 노브와 터치가 있으면 입력 순서와 터치 영역 크기도 확인한다.
 
-[미라박스 3×3 매핑 예제](examples/mirabox-grid.hga)의 `keyInputs`와 `keyRegions`는 키별 입력 코드와 출력 영역 번호다. `dialInputs`의 각 항목은 반시계 회전·시계 회전·클릭 코드 순서다. 이 매핑은 최대 800×480의 키 영역과 노브 4개를 지원한다. 예제의 USB ID와 매핑은 시험값이다. 기기의 통신 방식이 다르면 아래 워커 작성 절차를 따른다.
+[미라박스 3×3 매핑 예제](examples/mirabox-grid.hga)의 `keyInputs`는 키별 입력 코드다. 화면은 레이아웃 크기의 JPEG 한 장으로 전송한다. `dialInputs`의 각 항목은 반시계 회전·시계 회전·클릭 코드 순서다. 키는 기본적으로 행 순서로 배치한다. 화면 크기나 실제 위치가 다르면 같은 `layout`에 `width`, `height`, `keys`, `dials`를 지정한다. 스트립이 있으면 논리 크기 `touchWidth`, `touchHeight`와 화면상의 `strip` 사각형을 지정한다. 예제의 USB ID와 매핑은 시험값이다. 기기의 통신 방식이 다르면 아래 워커 작성 절차를 따른다.
 
 ## 가상 배치 합성하기
 
