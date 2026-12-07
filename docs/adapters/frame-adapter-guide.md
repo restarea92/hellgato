@@ -11,6 +11,18 @@ supported. A manufacturer SDK is optional; a documented USB protocol can be
 implemented directly. Bundled DLLs need redistribution permission and all runtime
 dependencies. Do not depend on a developer's absolute paths.
 
+## Custom layouts in the Windows beta
+
+In 0.6.0-beta.1 an adapter can register a device name and layout in the Stream Deck editor. Its geometry declares the key rows and columns, key image size, encoder count, and touch strip dimensions. A button-only profile sets the encoder count and both touch dimensions to zero. The worker or compatible driver handles the device’s USB input and display mapping.
+
+The 4×4 example below uses a numbered test action. Pressing a key fills its background in the composed frame.
+
+| Before input | After all 16 keys |
+| --- | --- |
+| ![Numbered outlines on the 4×4 keypad](images/five-models/coexist-square-initial-composite.jpg) | ![The same 16 keys with filled backgrounds](images/five-models/coexist-square-all-pressed-composite.jpg) |
+
+[Example adapter profiles](https://github.com/restarea92/hellgato/tree/v0.6.0-beta.1/docs/adapters/examples) · [View all five adapter layouts (20 captures)](layout-examples.md) · [Windows verification](https://github.com/restarea92/hellgato/actions/runs/47388410883)
+
 ## Protocol
 
 Emit one UTF-8 JSONL `ready` event at startup. Read requests from stdin and write
