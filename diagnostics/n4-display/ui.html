@@ -54,10 +54,10 @@ async function showRates(){
  line.textContent=(m.Mode==='slots'?'테스트 1':'테스트 2')+' · refresh '+(m.SkipRefresh?'생략':'호출')+' · '+m.Target+' FPS · 목표 '+m.Target*(m.Mode==='slots'?14:1)+'장/초 · '+unit+' '+perSecond(m.Images)+'장/초 · 프레임 '+perSecond(m.Batches)+'/초 · refresh '+perSecond(m.RefreshCalls)+'회/초 · JPEG '+perSecond(m.Bytes/1024)+' KiB/초 · '+(m.Images?Math.round(m.Bytes/m.Images):0)+' B/장'+(m.Complete?' · 완료':'');box.append(line)}
 }
 let answering=false,numberPhase='';
-function question(name,text){
+function question(name,text,options=[['yes','예'],['no','아니오'],['unsure','확인 어려움']]){
  const group=document.createElement('fieldset'),legend=document.createElement('legend'),choices=document.createElement('div');
  legend.textContent=text;choices.className='choices';group.append(legend,choices);
- for(const [value,caption] of [['yes','예'],['no','아니오'],['unsure','확인 어려움']]){
+ for(const [value,caption] of options){
   const label=document.createElement('label'),radio=document.createElement('input'),span=document.createElement('span');
   radio.type='radio';radio.name=name;radio.required=true;radio.value=value;span.textContent=caption;
   label.append(radio,span);choices.append(label);
@@ -82,15 +82,23 @@ function observe(title,trial,error,last){
  }
  const keys=numeric?pair('버튼','버튼에서 중간 숫자(1~9)가 보였나요?'):null;
  const strip=numeric?pair('스트립','스트립에서 중간 숫자(1~9)가 보였나요?'):null;
- const speed=numeric?null:question('sameSpeed','모든 지구 이미지가 같은 속도로 이동했나요?');
- if(speed){const hint=document.createElement('small');hint.textContent='지구가 버튼이나 스트립 경계에서 두 조각으로 어긋나 보이면 아니오를 누르세요.';speed.append(hint)}
+ let motionAnswers;
+ el('note').parentElement.hidden=!numeric;
+ if(!numeric){
+ const visible=question('visible','지구 영상이 보였나요?');
+ const torn=question('torn','지구가 찢어져 보였나요?');
+ const location=question('location','어디에서 찢어져 보였나요?',[['buttons','버튼'],['strip','스트립'],['both','둘 다']]);
+ const update=()=>{applicable(torn,answer(visible)==='yes');applicable(location,answer(torn)==='yes')};
+ visible.onchange=torn.onchange=update;update();
+ motionAnswers=()=>({Visible:answer(visible),Torn:answer(torn)||'unobserved',Location:answer(location)})
+ }
  el('feedback').scrollIntoView({block:'center'});
  return new Promise(resolve=>{
  async function save(){
  if(!el('answers').reportValidity())return;
  let result;
  if(numeric){const [Visible,Detail]=keys(),[StripVisible,StripDetail]=strip();result={Visible,Detail,StripVisible,StripDetail}}
- else{result={SameSpeed:answer(speed)}}
+ else{result=motionAnswers()}
  el('answers').inert=true;
  try{await post('observation',{...trial,...result,Note:el('note').value});el('feedback').hidden=true;answering=false;resolve()}
  catch(e){message('응답 저장 실패 · 다시 시도하세요. '+e.message)}

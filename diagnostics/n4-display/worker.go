@@ -11,11 +11,11 @@ import (
 )
 
 type operation struct {
-	Action, Model, Mode                                               string
-	Layout                                                            settings
-	Rate                                                              int
-	SkipRefresh                                                       bool
-	Step, Visible, Detail, StripVisible, StripDetail, SameSpeed, Note string
+	Action, Model, Mode                                                    string
+	Layout                                                                 settings
+	Rate                                                                   int
+	SkipRefresh                                                            bool
+	Step, Visible, Detail, StripVisible, StripDetail, Torn, Location, Note string
 }
 
 func preview(d display, s settings, mode string) error {

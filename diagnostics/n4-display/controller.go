@@ -213,10 +213,19 @@ func (c *controller) handle(op operation) (err error) {
 			record["keysIntermediateDigits"] = op.Detail
 			record["stripIntermediateDigits"] = op.StripDetail
 		} else {
-			if !validAnswer(op.SameSpeed) {
+			if !validPair(op.Visible, op.Torn) {
 				return errors.New("invalid motion observation")
 			}
-			record["allEarthImagesSameSpeed"] = op.SameSpeed
+			if op.Torn == "yes" {
+				if op.Location != "buttons" && op.Location != "strip" && op.Location != "both" {
+					return errors.New("invalid tear location")
+				}
+				record["tearLocation"] = op.Location
+			} else if op.Location != "" {
+				return errors.New("unexpected tear location")
+			}
+			record["videoVisible"] = op.Visible
+			record["earthTorn"] = op.Torn
 		}
 		b, _ := json.Marshal(record)
 		c.log.Printf("USER_OBSERVATION %s", b)
