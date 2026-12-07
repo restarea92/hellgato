@@ -2,7 +2,9 @@
 
 프로필을 지원하는 USB/IP용 Windows x64 빌드를 사용한다. 직접 개발한 워커를 패키징할 때는 Node.js 24가 필요하다.
 
-## 미라박스 N4 호환 기기 추가하기
+## N4 CN 예제로 가상 기기 등록하기
+
+이 예제에서는 Stream Deck 편집기에 가상 기기를 등록한다. 내장 미라박스 워커는 프레임마다 전체 화면 JPEG 한 장을 보내며, N4 CN 실기기는 이 전송을 지원하지 않아 테스트에서 검은 화면이 표시됐다. 실기 화면 출력을 사용할 기기는 USB ID로 확인한다. [MiraBox 지원 기기 목록](https://github.com/restarea92/hellgato#compatibility) · [N4 CN 실기기 테스트](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
 [독립 N4 CN 예제](examples/mirabox-n4-cn-independent.hga)를 UTF-8 텍스트 편집기로 연다. 고유한 `id`와 Stream Deck에 표시할 `name`을 지정한다. `vendorId`와 `productId`에는 실기기의 USB VID/PID를 10진수로 넣는다. 예제의 `26114:4097`은 `6602:1001`에 해당한다. 파일을 `.hga`로 저장하고 **어댑터 관리 → .hga 추가**에서 가져온다.
 
@@ -14,7 +16,7 @@
 
 Stream Deck 7.6.0에서 가상 N4 Pro와 N4 CN을 각각 선택했다. N4 CN의 오른쪽 위·아래 키에 지정한 폴더가 가상 입력으로 각각 열리고 이전 화면으로 돌아오는 것을 확인했다. [Windows 검증](https://github.com/restarea92/hellgato/actions/runs/47329314317)
 
-내장 미라박스 워커는 기기마다 한 프레임을 전체 화면 JPEG 한 장으로 보낸다. N4 CN은 SDK에서 이 전송 방식을 지원하지 않으며, 실기기 테스트에서는 검은 화면이 표시됐다. 키와 터치바에 이미지를 나눠 보내는 대체 경로는 없다. N4 CN 실기기의 입력과 재연결은 별도 검증이 필요하다. [N4 CN 실기기 테스트](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
+N4 CN 실기기의 입력과 재연결은 별도 검증이 필요하다.
 
 ### SDK에서 확인할 항목
 

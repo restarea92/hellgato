@@ -375,6 +375,23 @@ mod tests {
         );
     }
     #[test]
+    fn help_opens_mirabox_support_before_device_discovery() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(false);
+        state.value["devices"] = json!([]);
+        for _ in 0..3 {
+            draw(&context, &mut view, &state, vec![]);
+        }
+        assert!(!view.hitboxes.contains_key("check-adapters"));
+        assert!(click(&context, &mut view, &state, "menu:help").is_empty());
+        draw(&context, &mut view, &state, vec![]);
+        assert!(click(&context, &mut view, &state, "menu:mirabox-support").is_empty());
+        draw(&context, &mut view, &state, vec![]);
+        assert!(view.hitboxes.contains_key("check-adapters"));
+    }
+    #[test]
     fn virtual_use_is_independent_of_visibility_and_offline_retention() {
         let context = egui::Context::default();
         chrome::configure(&context);

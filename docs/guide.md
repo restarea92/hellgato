@@ -50,16 +50,7 @@ An `.hga` is a ZIP package containing an adapter executable, dependencies and a 
 
 ## Compatibility and limitations
 
-The shared Mirabox worker sends each connected device one full-screen JPEG per frame. It uses the layout in that device's adapter. There is no per-key or per-strip fallback.
-
-| Model | Physical display support |
-| --- | --- |
-| N4 Pro E | Verified at 800×480 on USB `5548:1021`, firmware `V4.N4 Pro E.02.010`. Controls, screensaver restoration and knob brightness were also verified on this device. |
-| Other SDK-listed N4 Pro variants, XL and M3 | The SDK supports full-frame streaming. Physical output is expected with a matching HGA and awaits hardware verification. |
-| N4 CN | The SDK lacks full-frame streaming. The full-screen JPEG test produced a black screen on USB `6602:1001`, firmware `V3.293N4.01.006`. |
-| Other N4 variants (including EN), N1, N3, the 293 and 293s families, M18, K1 Pro, H1 Pro and the Mini family | The pinned SDK lacks full-frame streaming for these devices. |
-
-[Mirabox SDK streaming support](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/README.md#L243-L262) · [SDK model list](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/src/StreamDock/ProductIDs.py#L100-L178) · [N4 CN hardware test](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
+The shared MiraBox worker requires full-screen JPEG streaming. Each device receives one frame composed from its adapter layout. Physical output is verified on N4 Pro E and expected on other SDK-listed N4 Pro variants, XL and M3 with a matching adapter. Find your device’s USB ID in the [MiraBox compatibility table](https://github.com/restarea92/hellgato#compatibility).
 
 - The tested host is **Stream Deck 7.6.0.23012 / Qt 6.11.1**. Other host builds and device firmware are allowed with warnings. Optional native UI attachment can fail without stopping the base core. Private automatic rescan only runs on verified host structures.
 - Startup support registers the adapter's model at Stream Deck launch without changing `StreamDeck.exe` on disk. The genuine Stream Deck + keeps its own model definition. The reviewed installer currently supports one added Plus-protocol lineup with two rows, four or five columns, four dials and an 800×100 touch strip.

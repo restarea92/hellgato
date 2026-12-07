@@ -37,13 +37,15 @@
 </ol>
 <p>Closing the window keeps the core running in the tray. Use Quit to disconnect. Stream Deck continues to own your actions, profiles and plugins.</p>
 </section>
-<section id="devices"><h2>Included device adapter</h2>
-<div class="table-scroll" role="region" aria-label="Device support" tabindex="0"><table>
-<thead><tr><th>Device</th><th>Output</th><th>Verification</th></tr></thead>
+<section id="devices"><h2>MiraBox device compatibility</h2>
+<div class="table-scroll" role="region" aria-label="MiraBox device support" tabindex="0"><table>
+<thead><tr><th>Device</th><th>Adapter</th><th>Physical display output</th></tr></thead>
 <tbody>
-<tr><td>Mirabox N4 Pro E</td><td>Complete 800 × 480 USB frame</td><td>Display, controls, screensaver and knob brightness verified on hardware</td></tr>
+<tr><td>N4 Pro E</td><td>Included in Windows setup</td><td>Verified on hardware at 800 × 480</td></tr>
+<tr><td>Other SDK-listed N4 Pro variants, XL and M3</td><td>Matching <code>.hga</code> required</td><td>Full-frame streaming supported by the SDK, awaiting hardware verification</td></tr>
 </tbody></table></div>
-<p>Tested with Stream Deck <strong>7.6.0.23012</strong> and N4 Pro E firmware <strong>V4.N4 Pro E.02.010</strong>. Untested builds and firmware show warnings; native extensions still need compatible host structures.</p>
+<p>Check your USB ID against the <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a>.</p>
+<p>N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck <strong>7.6.0.23012</strong> and firmware <strong>V4.N4 Pro E.02.010</strong>. Untested versions show warnings.</p>
 <p>Independent sessions are tested in simulation. Multiple physical devices and automatic reconnect after initial manual pairing remain unverified. Each Mirabox session sends frames to its selected USB device.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
