@@ -129,6 +129,22 @@ test('management runtime encodes only the wire frame when preview is disabled', 
   } finally { await client.close(); }
 });
 
+test('the N4 Pro strip has the same six-row margins in preview and rotated wire JPEGs', async () => {
+  const client = renderer({ layout: { ...layout, strip: { ...layout.strip, contentFit: 'contain' } } });
+  try {
+    await client.ready;
+    const white = [255, 255, 255];
+    await client.request('touch', { data: await jpeg(800, 100, white) });
+    const result = await client.request('render');
+    const [preview, wire] = await Promise.all([decode(result.frameJpeg), decode(result.wireJpeg)]);
+    for (let y = 353; y < 465; y++) {
+      const expected = y >= 359 && y < 459 ? white : black;
+      near(preview, 0, y, expected);
+      near(wire, 799, 479 - y, expected);
+    }
+  } finally { await client.close(); }
+});
+
 test('bad bounds, mismatched JPEG dimensions, and decode failures leave the canvas intact and recoverable', { timeout: 10000 }, async () => {
   const client = renderer();
   try {

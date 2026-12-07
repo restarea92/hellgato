@@ -73,6 +73,10 @@ fn describe_runs_without_a_vendor_runtime() {
     let descriptor: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(descriptor["capabilities"]["fullFrameOnly"], true);
     assert_eq!(descriptor["layout"]["stripRect"], json!([0, 353, 800, 112]));
+    assert_eq!(
+        descriptor["layout"]["strip"],
+        json!({"x":0,"y":353,"width":800,"height":112,"logicalWidth":800,"logicalHeight":100,"contentFit":"contain"})
+    );
 }
 
 #[test]
@@ -106,6 +110,7 @@ fn cn_submits_complete_frames() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(messages[0]["hardwareVerified"], false);
+    assert!(messages[0]["layout"]["strip"].get("contentFit").is_none());
     let first_key = &messages[0]["layout"]["keys"][0];
     assert_eq!(first_key["rect"], json!([7, 5, 112, 112]));
     assert_eq!(messages[0]["capabilities"]["hardwareFullFrame"], true);

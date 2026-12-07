@@ -52,6 +52,11 @@ that do not exit. Reject requests for stale sessions or other devices.
 must not overlap. `sourceWidth` and `sourceHeight` describe logical host images.
 For a continuous touch strip, add `layout.strip` with
 `x,y,width,height,logicalWidth,logicalHeight`; omit it when absent.
+By default, strip content fills the declared rectangle. A worker can set
+`layout.strip.contentFit` to `"contain"` to center the logical image at its
+original aspect ratio. The remaining pixels show the canvas background.
+The bundled N4 Pro adapter uses this to place its 800×100 image in the middle
+of the 800×112 touch area, with six background rows above and below.
 
 The native virtual device is generated from this layout, with no model-specific
 GUI code. Optional `layout.dials` lists `[x,y]` dial centers in zero-based input

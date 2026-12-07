@@ -44,8 +44,18 @@ function assertDecoded(decoded, width, height) {
   }
 }
 
+function stripContentRect(strip) {
+  const { x, y, width, height, logicalWidth, logicalHeight, contentFit = 'fill' } = strip;
+  if (contentFit === 'fill') return [x, y, width, height];
+  if (contentFit !== 'contain') throw new TypeError('Invalid strip content fit');
+  const scale = Math.min(width / logicalWidth, height / logicalHeight);
+  const contentWidth = Math.max(1, Math.round(logicalWidth * scale));
+  const contentHeight = Math.max(1, Math.round(logicalHeight * scale));
+  return [x + Math.floor((width - contentWidth) / 2), y + Math.floor((height - contentHeight) / 2), contentWidth, contentHeight];
+}
+
 export class FullFrameCompositor {
-  #layout; #decode; #strip; #keys = new Map(); #background = [0, 0, 0]; #revision = 0; #overlay = null; #streamDeckKeyImages;
+  #layout; #decode; #strip; #stripContentRect; #keys = new Map(); #background = [0, 0, 0]; #revision = 0; #overlay = null; #streamDeckKeyImages;
   constructor({ layout, decodeImage, streamDeckKeyImages = false }) {
     this.#streamDeckKeyImages = streamDeckKeyImages;
     const value = structuredClone(layout);
@@ -56,6 +66,7 @@ export class FullFrameCompositor {
       dimension(strip.logicalWidth, 'logical strip width'); dimension(strip.logicalHeight, 'logical strip height');
       if (![strip.x, strip.y].every(number => Number.isSafeInteger(number) && number >= 0) ||
           strip.x + strip.width > value.width || strip.y + strip.height > value.height) throw new TypeError('Invalid display layout or decoder');
+      this.#stripContentRect = stripContentRect(strip);
     }
     if (value.width * value.height > 16_777_216 || typeof decodeImage !== 'function') throw new TypeError('Invalid display layout or decoder');
     if (value.keys !== undefined && (!Array.isArray(value.keys) || value.keys.length > 256)) throw new TypeError('Invalid key layout');
@@ -182,7 +193,7 @@ export class FullFrameCompositor {
       fillRgb(data, this.#background);
       for (const key of this.#keys.values()) paintSurface(data, width, key.data, key.sourceWidth, key.sourceHeight, key.rect);
       // The adapter declares physical placement; host pixels remain one continuous logical strip.
-      if (strip) paintSurface(data, width, this.#strip, strip.logicalWidth, strip.logicalHeight, [strip.x, strip.y, strip.width, strip.height]);
+      if (strip) paintSurface(data, width, this.#strip, strip.logicalWidth, strip.logicalHeight, this.#stripContentRect);
     }
     return { revision: this.#revision, width, height, data, overlayActive: this.overlayActive,
       strip: strip ? { width: strip.logicalWidth, height: strip.logicalHeight, data: Buffer.from(this.#strip) } : null };
