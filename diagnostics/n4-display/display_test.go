@@ -73,3 +73,18 @@ func TestLayoutAndCalibration(t *testing.T) {
 		t.Fatal("overflow accepted")
 	}
 }
+
+func TestMovingLines(t *testing.T) {
+	for frame := 0; frame <= 16; frame++ {
+		im := pattern(frame)
+		for x := 0; x < width; x++ {
+			want := (x-frame*4+64)%64 < 4
+			for _, y := range []int{0, 119, 175, 353, height - 1} {
+				white := im.RGBAAt(x, y) == (color.RGBA{255, 255, 255, 255})
+				if white != want {
+					t.Fatalf("unexpected line at frame %d, x=%d, y=%d", frame, x, y)
+				}
+			}
+		}
+	}
+}

@@ -91,12 +91,10 @@ func calibration(s settings) *image.RGBA {
 func pattern(frame int) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(im, im.Bounds(), image.NewUniform(color.RGBA{10, 16, 26, 255}), image.Point{}, draw.Src)
-	for i := 0; i < 20; i++ {
-		phase := float64(i) * 2.399963
-		t := float64(frame) / fps
-		x := int((0.5 + 0.485*math.Sin(phase+t*(0.58+0.08*float64(i%8))+0.32*math.Sin(phase+t*1.43))) * float64(width-1))
-		c := color.RGBA{uint8(100 + (i*57)%156), uint8(140 + (i*37)%116), uint8(120 + (i*71)%136), 255}
-		draw.Draw(im, image.Rect(x, 0, x+4+i%3, height), image.NewUniform(c), image.Point{}, draw.Src)
+	const spacing, lineWidth, step = 64, 4, 4
+	offset := frame * step % spacing
+	for x := offset - spacing; x < width; x += spacing {
+		draw.Draw(im, image.Rect(x, 0, x+lineWidth, height), image.White, image.Point{}, draw.Src)
 	}
 	return im
 }
