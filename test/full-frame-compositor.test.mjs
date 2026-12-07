@@ -211,7 +211,7 @@ test('disjoint and overlapping touch patches compose into one complete retained 
   assert.equal(Object.hasOwn(frame, 'region'), false);
 });
 
-test('the whole host strip maps to the calibrated physical strip without rotating the snapshot', async () => {
+test('strip content fills the declared physical rectangle by default', async () => {
   const display = compositor();
   await display.applyTouch(image(800, 100, (x, y) => y === 0 ? red : y === 99 ? green : x < 400 ? blue : black));
   const frame = display.snapshot();
@@ -224,6 +224,31 @@ test('the whole host strip maps to the calibrated physical strip without rotatin
   assert.deepEqual(pixel(frame, 200, 352), black);
   assert.deepEqual(pixel(frame, 200, 465), black);
   assert.deepEqual(pixel(frame, 0, 0), black);
+});
+
+test('the N4 Pro strip retains all 100 rows with six background rows on each side', async () => {
+  const pro = { ...layout, strip: { ...layout.strip, contentFit: 'contain' } };
+  const display = new FullFrameCompositor({ layout: pro, decodeImage });
+  display.setBackground(green);
+  const source = image(800, 100, (x, y) => [x % 256, y, (x + y) % 256]);
+  await display.applyTouch(source);
+  const frame = display.snapshot();
+  const rowBytes = frame.width * 3;
+  const rows = (first, end) => frame.data.subarray(first * rowBytes, end * rowBytes);
+  const margin = Buffer.alloc(6 * rowBytes, Buffer.from(green));
+  assert.deepEqual(rows(353, 359), margin);
+  assert.deepEqual(rows(359, 459), source.subarray(8));
+  assert.deepEqual(rows(459, 465), margin);
+
+  await display.applyOverlay(image(800, 480, blue));
+  const overlay = display.snapshot();
+  assert.deepEqual(pixel(overlay, 0, 353), blue);
+  assert.deepEqual(pixel(overlay, 799, 464), blue);
+  await display.applyTouch(image(1, 1, red), { x: 799, y: 99, width: 1, height: 1 });
+  display.dismissOverlay();
+  const restored = display.snapshot();
+  assert.deepEqual(pixel(restored, 799, 458), red);
+  assert.deepEqual(pixel(restored, 799, 459), green);
 });
 
 test('snapshots cannot be changed by later patches or mutation of returned buffers', async () => {

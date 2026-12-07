@@ -371,6 +371,12 @@ impl View {
                     self.hitboxes.insert("menu:view".into(), view.response.rect);
                     let help = ui.menu_button("도움말", |ui| {
                         menu_style(ui);
+                        let support = menu_item(ui, "MiraBox 지원 기기", "", true);
+                        self.hitboxes.insert("menu:mirabox-support".into(), support.rect);
+                        if support.clicked() {
+                            self.page = Page::Adapters;
+                            ui.close();
+                        }
                         if menu_item(ui, "Stream Dog 정보", "", true).clicked() {
                             self.about = true;
                             ui.close();
@@ -574,6 +580,12 @@ impl View {
                     Page::Adapters=>{
                         ui.heading("어댑터 관리");ui.add_space(16.0);ui.horizontal(|ui|{if self.button(ui,"check-adapters","설치 상태 검사",available){actions.push(Action::Api("check-adapters",json!({})));}
 if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Register);}});ui.add_space(12.0);
+                        card(ui, "MiraBox 지원 기기", |ui| {
+                            ui.label("N4 Pro E (5548:1021)는 기본 어댑터로 실기 화면 출력을 확인했습니다.");
+                            ui.label("SDK에 등록된 다른 N4 Pro 모델과 XL·M3는 기기에 맞는 .hga가 있으면 화면 출력이 예상됩니다. 실기 검증 전입니다.");
+                            ui.weak("전체 화면 JPEG를 전송할 수 없는 모델은 현재 실기 화면 출력을 지원하지 않습니다.");
+                        });
+                        ui.add_space(12.0);
                         for adapter in value["adapters"].as_array().into_iter().flatten().filter(|adapter|value["fake"]==true || string(adapter,"id")!="hellgato-simulator"){card(ui,string(adapter,"name"),|ui|{
                             ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
                             if let Some(model) = value["lineups"].as_array().into_iter().flatten().find(|model| model["adapterIds"].as_array().is_some_and(|ids| ids.contains(&adapter["id"]))) {
