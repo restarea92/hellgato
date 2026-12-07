@@ -62,16 +62,27 @@ func (s settings) validate() error {
 func calibration(s settings) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, s.Width, s.Height))
 	draw.Draw(im, im.Bounds(), image.Black, image.Point{}, draw.Src)
+	var strip image.Rectangle
+	var regions []image.Rectangle
 	for _, t := range s.Tiles {
 		x, y, w, h := t.Rect[0], t.Rect[1], t.Rect[2], t.Rect[3]
-		r := float64(min(w, h)) * 0.36
+		rect := image.Rect(x, y, x+w, y+h)
+		if t.Slot <= 4 {
+			strip = strip.Union(rect)
+		} else {
+			regions = append(regions, rect)
+		}
+	}
+	for _, rect := range append(regions, strip) {
+		w, h := rect.Dx(), rect.Dy()
+		radius := float64(min(w, h)) * 0.36
 		for j := 0; j < h; j++ {
 			for i := 0; i < w; i++ {
-				c := color.RGBA{255, 0, 0, 255}
-				if math.Abs(math.Hypot(float64(2*i+1-w)/2, float64(2*j+1-h)/2)-r) < 1.5 {
-					c = color.RGBA{255, 255, 255, 255}
+				edge := min(i, j, w-1-i, h-1-j) < 2
+				ring := math.Abs(math.Hypot(float64(2*i+1-w)/2, float64(2*j+1-h)/2)-radius) < 1.5
+				if edge || ring {
+					im.SetRGBA(rect.Min.X+i, rect.Min.Y+j, color.RGBA{255, 0, 0, 255})
 				}
-				im.SetRGBA(x+i, y+j, c)
 			}
 		}
 	}

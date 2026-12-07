@@ -48,6 +48,14 @@ func TestLayoutAndCalibration(t *testing.T) {
 			t.Fatal(p)
 		}
 	}
+	for _, p := range [][2]int{{14, 14}, {199, 375}, {200, 375}, {600, 375}} {
+		if im.RGBAAt(p[0], p[1]) != (color.RGBA{0, 0, 0, 255}) {
+			t.Fatalf("unexpected fill or seam at %v", p)
+		}
+	}
+	if im.RGBAAt(399, 369) != (color.RGBA{255, 0, 0, 255}) {
+		t.Fatal("missing strip ring")
+	}
 	if im.RGBAAt(123, 122) != (color.RGBA{0, 0, 0, 255}) {
 		t.Fatal("margin")
 	}
