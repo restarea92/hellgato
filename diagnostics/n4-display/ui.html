@@ -82,7 +82,7 @@ function observe(title,trial,error,last){
  }
  const keys=pair('버튼',numeric?'버튼에서 중간 숫자(1~9)가 보였나요?':'위아래 줄의 지구 사진이 서로 다른 가로 위치에 보였나요?');
  const strip=pair('스트립',numeric?'스트립에서 중간 숫자(1~9)가 보였나요?':'지구 사진이 스트립의 구역 경계를 지날 때 두 조각으로 어긋나 보였나요?');
- const lag=numeric?null:question('버튼 간 시간차','한 버튼에서 지구 사진이 먼저 움직이고, 옆 버튼은 한 박자 늦게 따라오는 순간이 있었나요?');
+ const lag=numeric?null:question('버튼 간 시간차','다른 버튼의 지구는 움직이는데, 한 버튼의 지구만 잠깐 멈춰 보였나요?');
  const border=numeric?null:question('경계','스트립의 지구 사진이 위쪽 버튼의 사진보다 앞서거나 뒤처져 보였나요?');
  function updateBorder(){if(lag)applicable(lag,keys()[0]==='yes');if(border){applicable(border,keys()[0]==='yes'&&strip()[0]==='yes')}}
  el('questions').onchange=updateBorder;updateBorder();
