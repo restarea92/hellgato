@@ -7,11 +7,15 @@ import (
 	"image"
 	"image/draw"
 	"os"
+	"time"
 )
 
 type operation struct {
-	Action, Model, Mode string
-	Layout              settings
+	Action, Model, Mode                                              string
+	Layout                                                           settings
+	Rate                                                             int
+	SkipRefresh                                                      bool
+	Step, Visible, Detail, StripVisible, StripDetail, Boundary, Note string
 }
 
 func preview(d display, s settings, mode string) error {
@@ -55,22 +59,25 @@ func worker(model string) error {
 				switch op.Action {
 				case "preview":
 					e = preview(d, op.Layout, op.Mode)
-				case "test":
-					blank := image.NewRGBA(image.Rect(0, 0, width, height))
-					draw.Draw(blank, blank.Bounds(), image.Black, image.Point{}, draw.Src)
-					e = sendCanvas(d, op.Layout, op.Mode, blank)
-					if e == nil {
-						e = numberTest(d, op.Layout.Tiles)
-					}
-					if e == nil && op.Mode == "full" {
+				case "numbers", "motion":
+					if op.Mode == "full" {
 						e = d.clear()
-						if e == nil {
-							e = d.refresh()
-						}
 					}
 					if e == nil {
-						fmt.Println("MOTION: preparing JPEG frames")
-						e = playback(d, op.Layout.Tiles, op.Mode)
+						blank := image.NewRGBA(image.Rect(0, 0, width, height))
+						draw.Draw(blank, blank.Bounds(), image.Black, image.Point{}, draw.Src)
+						e = sendCanvas(d, op.Layout, op.Mode, blank)
+					}
+					if e == nil {
+						if op.Action == "numbers" {
+							e = numberTest(d, op.Layout.Tiles)
+						} else {
+							var all []sample
+							all, e = prepare(op.Layout.Tiles, op.Mode, op.Rate)
+							if e == nil {
+								e = stage(d, op.Layout.Tiles, all, op.Mode, op.Rate, op.SkipRefresh, 8*time.Second, time.Now, time.Sleep, report)
+							}
+						}
 					}
 				default:
 					e = fmt.Errorf("unknown operation")

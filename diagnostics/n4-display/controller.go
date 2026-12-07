@@ -135,7 +135,7 @@ func (c *controller) start(model string) error {
 			case strings.HasPrefix(line, "RATE "):
 				var m measurement
 				if json.Unmarshal([]byte(strings.TrimPrefix(line, "RATE ")), &m) == nil {
-					c.rates.Store(m.Target, m)
+					c.rates.Store(rateKey{m.Mode, m.Target, m.SkipRefresh}, m)
 					c.phase.Store(fmt.Sprintf("%d FPS 전송 측정 중", m.Target))
 				}
 			case strings.HasPrefix(line, "BASELINE"):
@@ -154,6 +154,23 @@ func (c *controller) start(model string) error {
 	}()
 	return c.ack(20 * time.Second)
 }
+
+type rateKey struct {
+	Mode string
+	Rate int
+	Skip bool
+}
+
+func validTrial(op operation) bool {
+	switch op.Step {
+	case "numbers":
+		return op.Mode == "slots" && op.Rate == 0 && !op.SkipRefresh
+	case "motion":
+		return (op.Rate == 10 || op.Rate == 20 || op.Rate == 30 || op.Rate == 60) && (!op.SkipRefresh || op.Mode == "slots")
+	}
+	return false
+}
+func validAnswer(s string) bool { return s == "yes" || s == "no" || s == "unsure" }
 func (c *controller) handle(op operation) (err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -167,6 +184,35 @@ func (c *controller) handle(op operation) (err error) {
 	if op.Model != "cn" && op.Model != "pro" || op.Mode != "full" && op.Mode != "slots" {
 		return errors.New("invalid model or mode")
 	}
+	if op.Action == "observation" {
+		validPair := func(v, d string) bool {
+			return validAnswer(v) && (v == "yes" && validAnswer(d) || v != "yes" && d == "unobserved")
+		}
+		canCompare := op.Step == "motion" && op.Visible == "yes" && op.StripVisible == "yes"
+		if !(canCompare && validAnswer(op.Boundary) || !canCompare && op.Boundary == "unobserved") || !validTrial(op) || len([]rune(op.Note)) > 300 || !validPair(op.Visible, op.Detail) || !validPair(op.StripVisible, op.StripDetail) {
+			return errors.New("invalid observation")
+		}
+		record := map[string]any{"model": op.Model, "mode": op.Mode, "step": op.Step, "fps": op.Rate, "skipRefresh": op.SkipRefresh, "keysVisible": op.Visible, "stripVisible": op.StripVisible, "note": op.Note}
+		if op.Step == "numbers" {
+			record["keysIntermediateDigits"] = op.Detail
+			record["stripIntermediateDigits"] = op.StripDetail
+		} else {
+			record["keyRowsTorn"] = op.Detail
+			record["stripSegmentsTorn"] = op.StripDetail
+			record["keyStripBoundaryTorn"] = op.Boundary
+		}
+		b, _ := json.Marshal(record)
+		c.log.Printf("USER_OBSERVATION %s", b)
+		return nil
+	}
+	if op.Action == "begin" {
+		c.rates.Clear()
+		c.log.Printf("TRIAL_BEGIN model=%s plan=%q", op.Model, op.Note)
+		return nil
+	}
+	if (op.Action == "motion" || op.Action == "numbers") && (op.Step != op.Action || !validTrial(op)) {
+		return errors.New("invalid trial")
+	}
 	if e := op.Layout.validate(); e != nil {
 		return e
 	}
@@ -175,28 +221,29 @@ func (c *controller) handle(op operation) (err error) {
 		return e
 	}
 	c.log.Print(string(b))
-	if op.Action == "start" {
+	if op.Action == "start" || op.Action == "open" {
 		if c.child != nil || c.pair != nil {
 			return errors.New("finish the current session first")
 		}
 		if e = c.start(op.Model); e != nil {
 			return errors.Join(e, c.stop())
 		}
+		if op.Action == "open" {
+			return nil
+		}
 		op.Action = "preview"
 		b, _ = json.Marshal(op)
-	} else if op.Action != "preview" && op.Action != "test" {
+	} else if op.Action != "preview" && op.Action != "numbers" && op.Action != "motion" {
 		return errors.New("unsupported operation")
 	}
 	if c.child == nil || c.model != op.Model {
 		return errors.New("open the device preview first")
 	}
-	if op.Action == "test" {
-		c.rates.Clear()
-	}
+
 	if _, e = c.pipe.Write(append(b, '\n')); e == nil {
 		e = c.ack(90 * time.Second)
 	}
-	if e != nil || op.Action == "test" {
+	if e != nil {
 		e = errors.Join(e, c.stop())
 	}
 	return e
@@ -245,9 +292,13 @@ func serve() error {
 			json.NewEncoder(w).Encode(defaults())
 		case r.Method == "GET" && r.URL.Path == route+"/rates":
 			rows := []measurement{}
-			for _, rate := range []int{10, 20, 30, 60} {
-				if m, ok := c.rates.Load(rate); ok {
-					rows = append(rows, m.(measurement))
+			for _, mode := range []string{"slots", "full"} {
+				for _, rate := range []int{10, 20, 30, 60} {
+					for _, skip := range []bool{false, true} {
+						if m, ok := c.rates.Load(rateKey{mode, rate, skip}); ok {
+							rows = append(rows, m.(measurement))
+						}
+					}
 				}
 			}
 			json.NewEncoder(w).Encode(rows)

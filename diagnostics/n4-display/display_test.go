@@ -114,7 +114,7 @@ func TestBenchmarkRates(t *testing.T) {
 				s.slots[i] = []byte{1, 2}
 			}
 			var last measurement
-			err := stage(d, tiles, []sample{s}, mode, rate, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
+			err := stage(d, tiles, []sample{s}, mode, rate, false, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
 			want := rate
 			if mode == "slots" {
 				want *= 14
@@ -126,7 +126,7 @@ func TestBenchmarkRates(t *testing.T) {
 	}
 	d := &timedDisplay{latency: 4 * time.Millisecond}
 	var last measurement
-	err := stage(d, tiles, []sample{{slots: make([][]byte, 14)}}, "slots", 60, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
+	err := stage(d, tiles, []sample{{slots: make([][]byte, 14)}}, "slots", 60, false, time.Second, func() time.Time { return d.current }, func(v time.Duration) { d.current = d.current.Add(v) }, func(m measurement) { last = m })
 	if err != nil || last.Images != d.writes || last.Images >= 840 || last.Seconds < 1 || last.Images != 14*last.Batches {
 		t.Fatal(last, err)
 	}
@@ -159,4 +159,30 @@ func TestCompressedMotion(t *testing.T) {
 		}
 	}
 	t.Logf("Default layout: %.0f JPEG bytes per slot image over %d images", float64(total)/float64(count), count)
+}
+
+func TestOptionalRefresh(t *testing.T) {
+	tiles := defaults().Tiles
+	data, e := wire(numeral(1, 16, 16), tile{Slot: 11, Rect: [4]int{0, 0, 16, 16}, Output: [2]int{16, 16}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := sample{}
+	for range tiles {
+		s.slots = append(s.slots, data)
+	}
+	for _, skip := range []bool{false, true} {
+		d := new(recorder)
+		m := measurement{Mode: "slots", SkipRefresh: skip}
+		if e := sendSample(d, tiles, s, &m); e != nil {
+			t.Fatal(e)
+		}
+		calls := 1
+		if skip {
+			calls = 0
+		}
+		if m.Images != 14 || m.Batches != 1 || m.RefreshCalls != calls || len(d.refreshAt) != calls {
+			t.Fatal(m, d.refreshAt)
+		}
+	}
 }

@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"time"
 )
@@ -16,11 +16,12 @@ type display interface {
 }
 
 type measurement struct {
-	Target                 int
-	Mode                   string
-	Images, Batches, Bytes int
-	Seconds                float64
-	Complete               bool
+	Target                               int
+	Mode                                 string
+	Images, Batches, Bytes, RefreshCalls int
+	SkipRefresh                          bool
+	Seconds                              float64
+	Complete                             bool
 }
 
 func sendSample(d display, tiles []tile, s sample, m *measurement) error {
@@ -40,30 +41,18 @@ func sendSample(d display, tiles []tile, s sample, m *measurement) error {
 		m.Images++
 		m.Bytes += len(s.full)
 	}
-	if err := d.refresh(); err != nil {
-		return err
+	if !m.SkipRefresh {
+		if err := d.refresh(); err != nil {
+			return err
+		}
+		m.RefreshCalls++
 	}
 	m.Batches++
 	return nil
 }
 func report(m measurement) { b, _ := json.Marshal(m); fmt.Println("RATE", string(b)) }
-func playback(d display, tiles []tile, mode string) error {
-	if mode != "slots" && mode != "full" {
-		return errors.New("unknown mode")
-	}
-	for _, rate := range []int{10, 20, 30, 60} {
-		all, err := prepare(tiles, mode, rate)
-		if err != nil {
-			return err
-		}
-		if err := stage(d, tiles, all, mode, rate, 8*time.Second, time.Now, time.Sleep, report); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func stage(d display, tiles []tile, all []sample, mode string, rate int, duration time.Duration, now func() time.Time, sleep func(time.Duration), publish func(measurement)) error {
-	m := measurement{Target: rate, Mode: mode}
+func stage(d display, tiles []tile, all []sample, mode string, rate int, skipRefresh bool, duration time.Duration, now func() time.Time, sleep func(time.Duration), publish func(measurement)) error {
+	m := measurement{Target: rate, Mode: mode, SkipRefresh: skipRefresh}
 	start := now()
 	publish(m)
 	nextReport := start.Add(time.Second)
