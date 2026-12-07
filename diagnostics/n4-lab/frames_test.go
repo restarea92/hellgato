@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -13,11 +14,11 @@ import (
 func TestMotionCropsMatchFullStream(t *testing.T) {
 	layout := defaults("pro")
 	const rate = 10
-	full, err := prepare(layout, "full", rate)
+	full, err := motionFrames(context.Background(), layout, "full", rate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	slots, err := prepare(layout, "slots", rate)
+	slots, err := motionFrames(context.Background(), layout, "slots", rate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,25 +53,41 @@ func TestMotionCropsMatchFullStream(t *testing.T) {
 	}
 }
 
-func TestEarthFrameBackgroundAndMotion(t *testing.T) {
+func TestMotionBackgroundAndDirection(t *testing.T) {
+	photo, err := png.Decode(bytes.NewReader(earthPhoto))
+	if err != nil || photo.Bounds() != image.Rect(0, 0, 480, 480) {
+		t.Fatal("invalid source", err)
+	}
 	layout := defaults("pro")
-	photo, err := png.Decode(bytes.NewReader(earthPNG))
+	frames, err := motionFrames(context.Background(), layout, "full", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if photo.Bounds() != image.Rect(0, 0, 480, 480) {
-		t.Fatal(photo.Bounds())
+	decode := func(i int) image.Image {
+		im, err := jpeg.Decode(bytes.NewReader(frames[i].full))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return im
 	}
-	first := earthFrame(photo, layout, 0, 120)
-	later := earthFrame(photo, layout, 30, 120)
-	if first.RGBAAt(0, 0) != (color.RGBA{0, 0, 0, 255}) {
-		t.Fatal("missing opaque black sky")
+	first, later := decode(0), decode(5)
+	// Inspect panel-oriented JPEGs with the inverse rotation.
+	brightness := func(im image.Image, x, y int) int {
+		return int(color.GrayModel.Convert(im.At(layout.Width-1-x, layout.Height-1-y)).(color.Gray).Y)
 	}
-	for x := 0; x < layout.Width-120; x++ {
-		for _, y := range []int{63, 235, 409} {
-			if first.RGBAAt(x, y) != later.RGBAAt(x+120, y) {
-				t.Fatalf("motion mismatch at %d,%d", x, y)
+	if brightness(first, 0, 0) > 5 {
+		t.Fatal("background is not black")
+	}
+	for x := 100; x < 600; x += 8 {
+		for _, y := range []int{60, 230, 400} {
+			if math.Abs(float64(brightness(first, x, y)-brightness(later, x+120, y))) > 25 {
+				t.Fatalf("wrong motion direction at %d,%d", x, y)
 			}
 		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := motionFrames(ctx, layout, "slots", 10); err != context.Canceled {
+		t.Fatal(err)
 	}
 }
