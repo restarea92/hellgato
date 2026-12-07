@@ -66,6 +66,7 @@ english.UsbIpRestartLater=USBip is ready to use and has requested a Windows rest
 korean.UsbIpRestartLater=USBip를 사용할 수 있으며 설치 프로그램이 Windows 재시작을 요청했습니다. Hellgato 설치가 끝나면 작업을 저장하고 Windows를 재시작해 주세요.
 
 [Files]
+Source: "{#BundleDir}\runtime.json"; DestName: "new-runtime.json"; Flags: dontcopy
 Source: "setup-user.ps1"; Flags: dontcopy
 Source: "setup-rust-user.ps1"; Flags: dontcopy
 Source: "{#BundleDir}\HellgatoStreamDog.exe"; Flags: dontcopy
@@ -74,28 +75,6 @@ Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "..\app\assets\icons\hellgato-app.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [InstallDelete]
-; Remove only the files shipped by the retired bundled adapters.
-#sub RemoveRetiredAdapterFiles
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\adapter.json"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\HellgatoMiraboxRustWorker.exe"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\MSVCP140.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\VCRUNTIME140.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\VCRUNTIME140_1.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-convert-l1-1-0.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-heap-l1-1-0.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-runtime-l1-1-0.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-stdio-l1-1-0.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\api-ms-win-crt-string-l1-1-0.dll"
-Type: files; Name: "{app}\adapters\{#RetiredAdapter}\vendor\transport.dll"
-Type: dirifempty; Name: "{app}\adapters\{#RetiredAdapter}\vendor"
-Type: dirifempty; Name: "{app}\adapters\{#RetiredAdapter}"
-#endsub
-#define RetiredAdapter "mirabox-n4-beta"
-#expr RemoveRetiredAdapterFiles
-#undef RetiredAdapter
-#define RetiredAdapter "mirabox-293s-beta"
-#expr RemoveRetiredAdapterFiles
-#undef RetiredAdapter
 Type: filesandordirs; Name: "{app}\_internal"; Check: LegacyCleanup
 Type: files; Name: "{app}\Hellgato.exe"; Check: LegacyCleanup
 Type: files; Name: "{app}\HellgatoWorker.exe"; Check: LegacyCleanup
@@ -286,15 +265,23 @@ begin
     end;
   end;
   if not UserSetup('Prepare') then Result := '실행 중인 앱의 자동 종료 또는 설치 준비에 실패했습니다. 설치 로그: %LOCALAPPDATA%\Hellgato\setup.log';
+  if (Result = '') and FileExists(ExpandConstant('{app}\runtime.json')) then begin
+    ExtractTemporaryFile('new-runtime.json');
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
+      '" -Mode PruneBundle -InstallDir "' + ExpandConstant('{app}') + '"', ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
+      Result := 'Could not clean up obsolete bundled adapter files.';
+      exit;
+    end;
+  end;
   StartupShortcut := GetIniString('User','StartupShortcut','',UserContext);
   if (ExtractFileName(StartupShortcut) <> 'Hellgato Stream Dog.lnk') or (Pos(':\',StartupShortcut) <> 2) then Result := '자동 실행 바로가기 경로를 확인하지 못했습니다.';
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
-var Code: Integer;
 begin
   if Step = ssPostInstall then begin
-    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\tools\setup-rust-user.ps1') + '" -Mode PrepareHost -InstallDir "' + ExpandConstant('{app}') + '"',ExpandConstant('{app}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then SuppressibleMsgBox('Stream Deck 시작 지원 준비에 실패했습니다. 앱의 설정에서 Stream Deck 준비를 실행해 주세요.',mbError,MB_OK,IDOK);
     if not UserSetup('MigrateProfiles') then SuppressibleMsgBox('기존 네트워크 프로필을 새 USB 모델로 복사하지 못했습니다. 기존 프로필은 보존됩니다.',mbError,MB_OK,IDOK);
     if not UserSetup('Configure') then SuppressibleMsgBox('자동 실행 바로가기 설정에 실패했습니다. 앱은 설치되었습니다.',mbError,MB_OK,IDOK);
   end;

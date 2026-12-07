@@ -44,7 +44,7 @@
 <tr><td>Mirabox N4 Pro E</td><td>Complete 800 × 480 USB frame</td><td>Display, controls, screensaver and knob brightness verified on hardware</td></tr>
 </tbody></table></div>
 <p>Tested with Stream Deck <strong>7.6.0.23012</strong> and N4 Pro E firmware <strong>V4.N4 Pro E.02.010</strong>. Untested builds and firmware show warnings; native extensions still need compatible host structures.</p>
-<p>Independent sessions are tested in simulation. Multiple physical devices and automatic reconnect after initial manual pairing remain unverified. Current Mirabox adapters allow one device per model family.</p>
+<p>Independent sessions are tested in simulation. Multiple physical devices and automatic reconnect after initial manual pairing remain unverified. Each Mirabox session sends frames to its selected USB device.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
 <p>Device input travels through an independent Rust adapter and the Node core to Stream Deck. Returning key images, the continuous touch strip and screensavers compose into one retained canvas. The included Mirabox N4 Pro adapter sends complete USB frames.</p>

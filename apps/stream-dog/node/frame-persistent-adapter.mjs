@@ -109,3 +109,20 @@ export function virtualFrameDevice(adapterId, target, metadata = {}, id = `virtu
         ...(geometry.touchWidth ? [{ id: 'touch', width: geometry.touchWidth, height: geometry.touchHeight, format: 'jpeg', partial: true }] : []),
         ...target.displays], features: { brightness: { status: 'native' }, sleep: { status: 'native' }, wake: { status: 'native' } } } };
 }
+
+export class VirtualProfileAdapter extends EventEmitter {
+  constructor(profile) {
+    super();
+    this.profile = profile;
+    this.device = virtualFrameDevice(profile.id, profile.target);
+  }
+  start() { return { adapterId: this.profile.id, modelId: this.profile.id, simulation: true, layout: this.profile.layout }; }
+  status() { return { pid: null }; }
+  async request(method, params) {
+    if (method === 'discover') return [this.device];
+    if (method === 'open' && params.deviceId === this.device.id) return { layout: this.profile.layout };
+    if (method === 'frame' || method === 'control') return { virtual: true };
+    throw new Error('Unsupported virtual device request');
+  }
+  async close() { this.removeAllListeners(); }
+}

@@ -89,3 +89,33 @@ test('missing USB/IP client fails and releases its temporary listener', async ()
   await bridge.stop();
   await assert.rejects(bridge.start(), /USB session stopped/);
 });
+
+test('declared matrices route every key image and each encoder independently', () => {
+  for (const [rows, columns, touchWidth] of [[3, 3, 0], [2, 5, 800]]) {
+    const keyCount = rows * columns;
+    const device = new UsbPlusDevice({ target: { ...target, geometry: { ...geometry, rows, columns,
+      keyCount, touchWidth, touchHeight: touchWidth ? 100 : 0 } }, serialNumber: 'HGTEST', extendedKeys: true });
+    assert.deepEqual([...device.control(getFeature(8)).subarray(1, 3)], [rows, columns]);
+    let input, frame;
+    device.on('input', value => { input = value; });
+    device.on('output', value => { frame = value; });
+    for (let index = 0; index < keyCount; index++) {
+      assert.ok(device.submitInput({ type: 'key', index, state: 'down' }));
+      assert.equal(input[4 + index], 1);
+      assert.ok(device.submitInput({ type: 'key', index, state: 'up' }));
+      assert.equal(input[4 + index], 0);
+      device.output(Buffer.from([2, 7, index, 1, 1, 0, 0, 0, index]));
+      assert.equal(frame.surfaceId, 'key:' + index);
+      assert.equal(Buffer.from(frame.data, 'base64')[0], index);
+    }
+    for (let index = 0; index < 4; index++) {
+      for (const delta of [-2, 1]) {
+        assert.ok(device.submitInput({ type: 'dial', index, kind: 'rotate', delta }));
+        assert.equal(input.readInt8(5 + index), delta);
+      }
+      assert.ok(device.submitInput({ type: 'dial', index, kind: 'pulse' }));
+      assert.deepEqual([...input.subarray(5, 9)], [0, 0, 0, 0]);
+    }
+    assert.equal(device.submitInput({ type: 'touch', gesture: 'tap', x: 0, y: 0 }), Boolean(touchWidth));
+  }
+});

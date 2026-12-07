@@ -7,7 +7,7 @@ sharp.cache({ memory: 16, files: 0, items: 16 });
 sharp.concurrency(1);
 const metrics = { patches: 0, changedPatches: 0, keyUpdates: 0, changedKeyUpdates: 0, overlayUpdates: 0, overlayRestores: 0, renders: 0, decodeMs: 0, renderMs: 0 };
 let sourceReceivedAt = null;
-const compositor = new FullFrameCompositor({ layout: workerData.layout, decodeImage: async bytes => {
+const compositor = new FullFrameCompositor({ layout: workerData.layout, streamDeckKeyImages: workerData.streamDeckKeyImages, decodeImage: async bytes => {
   const started = performance.now();
   const { data, info } = await sharp(Buffer.from(bytes), { limitInputPixels: 16_777_216, failOn: 'warning' })
     .toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -31,7 +31,10 @@ async function handle({ id, method, params = {} }) {
   if (method === 'key') {
     if (params.region !== undefined) throw new TypeError('Key images must contain a complete logical key');
     metrics.keyUpdates++;
-    const result = await compositor.applyKey(params.surface, Buffer.from(params.data));
+    let data = Buffer.from(params.data);
+    // XL USB key images arrive upside down; normalize each key before composition.
+    if (workerData.keyImageRotation === 180) data = await sharp(data, { limitInputPixels: 16_777_216, failOn: 'warning' }).rotate(180).png().toBuffer();
+    const result = await compositor.applyKey(params.surface, data);
     if (result.changed) metrics.changedKeyUpdates++;
     if (result.visibleChanged) sourceReceivedAt = params.receivedAt ?? null;
     return result;

@@ -612,3 +612,168 @@ test('native virtual input uses the selected session and rejects out-of-range ke
   for(const input of [{type:'key',index:10,state:'down'},{type:'dial',index:4,kind:'pulse'},{type:'touch',gesture:'tap',x:800,y:0}])await assert.rejects(f.manager.command('virtual-input',{...params,input}),/Invalid virtual/);
   assert.equal(f.inputs.length,4);
 });
+
+test('only a bundled replacement may take over a matching individual device', async t => {
+  const original = await adapterFixture(t, 'community-device');
+  const official = await adapterFixture(t, 'maintained-device');
+  official.manifest.replacesAdapters = [original.manifest.id];
+  await official.save();
+  const registry = new FrameAdapterRegistry();
+  registry.register(original.path);
+  registry.register(official.path, { source: 'official' });
+  let available = false;
+  const manager = new FrameRuntimeManager({ fake: true, hostTransport: 'usb', stateDir: original.root,
+    settingsPath: join(original.root, 'settings.json') }, { adapterRegistry: registry,
+    discover: async adapter => (adapter.id === original.manifest.id || available ? ['first', 'second'] : [])
+      .map(id => ({ id, adapterId: adapter.id, capabilities: {} })),
+    createSession: async ({ deviceId }, { onState }) => {
+      const lifetime = deferred();
+      onState({ deviceConnected: true, physicalDeviceId: deviceId });
+      return { stop: lifetime.resolve, completion: lifetime.promise };
+    },
+  });
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: original.manifest.id });
+  const selected = { adapterId: original.manifest.id, deviceId: 'first' };
+  await manager.command('connect-device', selected);
+  await manager.command('connect-device', { ...selected, deviceId: 'second' });
+  const serial = manager.getState().settings.identity.childSerial;
+  const change = { ...selected, officialAdapterId: official.manifest.id };
+  await assert.rejects(manager.command('switch-official', change), /unique device/);
+  assert.equal(manager.getState().settings.selectedAdapterId, original.manifest.id);
+  available = true;
+  await manager.command('switch-official', change);
+  const state = manager.getState();
+  assert.equal(state.settings.selectedAdapterId, official.manifest.id);
+  assert.equal(state.settings.identity.childSerial, serial);
+  assert.equal(state.sessions[0].settings.selectedAdapterId, original.manifest.id);
+  assert.equal(state.runtime.state, 'running');
+});
+
+test('upgrading removes withdrawn bundled adapters and retains user registrations', async t => {
+  const retired = await adapterFixture(t, 'retired-bundle');
+  const personal = await adapterFixture(t, 'personal-device');
+  const config = { stateDir: retired.root, settingsPath: join(retired.root, 'settings.json') };
+  const previous = new FrameRuntimeManager({ ...config, builtInAdapters: [retired.path] });
+  await previous.command('register', { path: personal.path });
+  await previous.close();
+  const upgraded = new FrameRuntimeManager({ ...config, builtInAdapters: [] });
+  t.after(() => upgraded.close());
+  assert.deepEqual(upgraded.getState().adapters.map(adapter => adapter.id), [personal.manifest.id]);
+});
+
+test('a future bundle with the same ID preserves the existing personal adapter', async t => {
+  const user = await adapterFixture(t, 'shared-id');
+  const bundled = await adapterFixture(t, 'shared-id');
+  const config = { fake: true, stateDir: user.root, settingsPath: join(user.root, 'settings.json') };
+  const first = new FrameRuntimeManager(config);
+  await first.command('register', { path: user.path });
+  await first.close();
+  const upgraded = new FrameRuntimeManager({ ...config, builtInAdapters: [bundled.path] });
+  t.after(() => upgraded.close());
+  const [adapter] = upgraded.getState().adapters;
+  assert.equal(adapter.manifestPath, user.path);
+  assert.equal(adapter.source, 'user');
+});
+
+test('model registration prepares all lineups and restores the registry when preparation fails', async t => {
+  const first = await adapterFixture(t, 'first-lineup');
+  const second = await adapterFixture(t, 'second-lineup');
+  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
+  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
+  second.manifest.hostTarget.config.productId++;
+  await first.save(); await second.save();
+  const preparations = [];
+  let fail = true, rejectRemoval = false;
+  const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
+    builtInAdapters: [first.path], hostTransport: 'usb', fake: true }, {
+    prepareHost: async (_config, adapters) => {
+      preparations.push(adapters.map(adapter => adapter.id));
+      if (fail && adapters.length === 2) throw new Error('Host rejected new model');
+      if (rejectRemoval && adapters.length === 1) throw new Error('Host rejected removal');
+    },
+  });
+  t.after(() => manager.close());
+  await assert.rejects(manager.command('register', { path: second.path }), /Host rejected/);
+  assert.deepEqual(preparations, [['first-lineup', 'second-lineup'], ['first-lineup']]);
+  assert.equal(manager.getState().adapters.length, 1);
+  fail = false;
+  await manager.command('register', { path: second.path });
+  assert.equal(manager.getState().adapters.length, 2);
+  const count = preparations.length;
+  await manager.command('register', { path: second.path });
+  assert.equal(preparations.length, count);
+  rejectRemoval = true;
+  await assert.rejects(manager.command('unregister', { adapterId: 'second-lineup' }), /Host rejected removal/);
+  assert.equal(manager.getState().adapters.length, 2);
+  assert.deepEqual(preparations.at(-1), ['first-lineup', 'second-lineup']);
+  rejectRemoval = false;
+  await manager.command('unregister', { adapterId: 'second-lineup' });
+  assert.deepEqual(preparations.at(-1), ['first-lineup']);
+  assert.equal(manager.getState().adapters.length, 1);
+});
+
+test('USB pairings can exceed the network session limit and retain separate serials', async t => {
+  const fixture = await adapterFixture(t);
+  const adapterId = fixture.manifest.id;
+  const devices = Array.from({ length: 18 }, (_, index) => ({ adapterId, id: `usb-${index}` }));
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
+    builtInAdapters: [fixture.path], hostTransport: 'usb', fake: true };
+  const dependencies = { discover: async () => devices, createSession: async () => {
+    const done = deferred();
+    return { completion: done.promise, stop: done.resolve };
+  } };
+  const manager = new FrameRuntimeManager(config, dependencies);
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId });
+  for (const { id: deviceId } of devices) await manager.command('connect-device', { adapterId, deviceId });
+  const state = manager.getState();
+  assert.equal(new Set([state, ...state.sessions].map(({ settings }) => settings.identity.childSerial)).size, 18);
+  await manager.close();
+  const restored = new FrameRuntimeManager(config, dependencies);
+  t.after(() => restored.close());
+  assert.equal(restored.getState().sessions.length, 17);
+});
+
+test('adding a USB model detaches all readers and restores their pairings after preparation or rollback', async t => {
+  const first = await adapterFixture(t, 'shared-host-first');
+  const second = await adapterFixture(t, 'shared-host-second');
+  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
+  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
+  second.manifest.hostTarget.config.productId++;
+  await first.save(); await second.save();
+  const active = new Map(), serials = new Map();
+  let reject = true, prepared = false, preparations = 0;
+  const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
+    builtInAdapters: [first.path], hostTransport: 'usb', hostPreparation: {}, fake: true }, {
+    discover: async () => ['one', 'two'].map(id => ({ id, adapterId: first.manifest.id })),
+    syncHost: async adapters => {
+      if (adapters.length !== 2 || prepared) return;
+      preparations++;
+      assert.equal(active.size, 0, 'no existing USB session may remain attached during host preparation');
+      if (reject) throw new Error('Rejected model');
+      prepared = true;
+    },
+    createSession: async config => {
+      const done = deferred();
+      const serial = config.target.config.childSerialNumber;
+      if (serials.has(config.deviceId)) assert.equal(serial, serials.get(config.deviceId));
+      serials.set(config.deviceId, serial);
+      active.set(config.deviceId, serial);
+      return { stop: async () => { active.delete(config.deviceId); done.resolve(); }, completion: done.promise };
+    },
+  });
+  t.after(() => manager.close());
+  await manager.command('discover', { adapterId: first.manifest.id });
+  for (const deviceId of ['one', 'two']) await manager.command('connect-device', { adapterId: first.manifest.id, deviceId });
+  await until(() => active.size === 2);
+  await assert.rejects(manager.command('register', { path: second.path }), /Rejected model/);
+  assert.equal(active.size, 2);
+  assert.equal(manager.getState().adapters.length, 1);
+  reject = false;
+  await manager.command('register', { path: second.path });
+  assert.equal(active.size, 2);
+  assert.equal(new Set(serials.values()).size, 2);
+  assert.equal(preparations, 2);
+  assert.equal(manager.getState().adapters.length, 2);
+});

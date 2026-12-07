@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
 import { LatestFrameScheduler } from './full-frame-compositor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
-import { PersistentFrameAdapter, virtualFrameDevice } from './frame-persistent-adapter.mjs';
+import { PersistentFrameAdapter, VirtualProfileAdapter, virtualFrameDevice } from './frame-persistent-adapter.mjs';
 import { FullFrameScreensaver } from './full-frame-screensaver.mjs';
 import { createTraceWriter } from './trace-log.mjs';
 
@@ -34,8 +34,8 @@ export async function startFullFrameSession(config, options = {}) {
 
 class RenderWorker {
   #worker; #pending = new Map(); #next = 0; #bytes = 0; #closed = false;
-  constructor(layout, includePreview = true) {
-    this.#worker = new Worker(new URL('./full-frame-render-worker.mjs', import.meta.url), { workerData: { layout, includePreview } });
+  constructor(layout, includePreview = true, streamDeckKeyImages = false, keyImageRotation = 0) {
+    this.#worker = new Worker(new URL('./full-frame-render-worker.mjs', import.meta.url), { workerData: { layout, includePreview, streamDeckKeyImages, keyImageRotation } });
     this.#worker.on('message', value => {
       const pending = this.#pending.get(value.id);
       if (!pending) return;
@@ -67,7 +67,7 @@ class RenderWorker {
 async function runFrameSession(config, { fake = false, sharedPreview: preview,
   onState = () => {}, onFrame = () => {}, onReady = () => {}, getVibrationSetting = () => null,
   fakeDemo = fake, signal: abortSignal } = {}) {
-  if (!isAbsolute(config.adapter?.command) || !config.target) {
+  if (!config.target || (config.adapter?.driver !== 'virtual-usb' && !isAbsolute(config.adapter?.command ?? ''))) {
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
   const sessionId = randomUUID(), generation = config.generation ?? 1;
@@ -134,7 +134,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   }
   const finished = new Promise(resolveFinished => { stoppedResolve = resolveFinished; });
   const Adapter = config.keepConnected ? PersistentFrameAdapter : FrameAdapterProcess;
-  const adapter = new Adapter({ command: config.adapter.command,
+  const adapter = config.adapter.driver === 'virtual-usb' ? new VirtualProfileAdapter(config.adapter) : new Adapter({ command: config.adapter.command,
     args: fake ? config.adapter.fakeArgs ?? ['--fake'] : config.adapter.args ?? [], cwd: config.adapter.cwd });
   const publish = () => {
     onState(structuredClone(state));
@@ -373,7 +373,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     state.firmware = device.firmware;
     state.warnings = [...hostWarnings, ...(opened.warnings ?? [])];
     state.knobBrightnessSupported = device.capabilities?.features?.knobBrightness?.status === 'native';
-    if (!config.keepConnected) {
+    if (!config.keepConnected && config.adapter.driver !== 'virtual-usb') {
       state.deviceConnected = true; state.physicalDeviceId = device.id;
       state.vibrationSupported = opened.capabilities?.features?.vibration?.status === 'native';
     }
@@ -382,7 +382,9 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     layout = opened.layout ?? metadata.layout;
     state.layout = structuredClone(layout);
-    renderer = new RenderWorker(layout, Boolean(preview));
+    const geometry = config.target?.geometry;
+    const keyOnlyUsb = usb && geometry?.encoderCount === 0 && geometry.touchWidth === 0 && geometry.touchHeight === 0;
+    renderer = new RenderWorker(layout, Boolean(preview), usb, keyOnlyUsb ? 180 : 0);
     await renderer.request('stats');
     checkpoint();
     state.display = { width: layout.width, height: layout.height };
@@ -461,7 +463,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     if (!fake) {
       const { virtual: virtualTransport, ...bridgeDevice } = device;
       if (usb) {
-        bridge = await usbHost.createUsbHostBridge(config.target, usbClient, config.target.geometry.keyCount === 10);
+        bridge = await usbHost.createUsbHostBridge(config.target, usbClient);
         bridge.on('transportLost', fail);
       } else {
         const { createDeviceBridge } = await import('hellgato');

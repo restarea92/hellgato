@@ -63,6 +63,26 @@ function near(frame, x, y, expected) {
     `Expected RGB near ${expected} at ${x},${y}, received ${actual}`);
 }
 
+test('XL key orientation is normalized without rotating Plus icons or key positions', async () => {
+  const keyLayout = { width: 240, height: 120, rotation: 0,
+    keys: [0, 1].map(index => ({ id: `key:${index}`, rect: [index * 120, 0, 120, 120], sourceWidth: 120, sourceHeight: 120 })) };
+  const top = await jpeg(120, 60, red);
+  const upright = await sharp({ create: { width: 120, height: 120, channels: 3, background: { r: blue[0], g: blue[1], b: blue[2] } } })
+    .composite([{ input: top, left: 0, top: 0 }]).png().toBuffer();
+  for (const rotation of [0, 180]) {
+    const client = renderer({ layout: keyLayout, streamDeckKeyImages: true, keyImageRotation: rotation });
+    try {
+      await client.ready;
+      const input = await sharp(upright).rotate(rotation).jpeg({ quality: 100 }).toBuffer();
+      await client.request('key', { surface: 'key:1', data: input });
+      const frame = await decode((await client.request('render')).frameJpeg);
+      near(frame, 60, 30, black);
+      near(frame, 180, 30, red);
+      near(frame, 180, 90, blue);
+    } finally { await client.close(); }
+  }
+});
+
 test('queued real JPEG patches render a complete preview and one correctly rotated wire frame', { timeout: 10000 }, async () => {
   const client = renderer();
   try {

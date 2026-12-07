@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 3,
+  "kind": "hellgato-device-profile",
+  "driver": "virtual-usb",
+  "id": "mini-six-key",
+  "name": "Mini Six Key",
+  "version": "1.0.0",
+  "geometry": {
+    "rows": 2,
+    "columns": 3,
+    "keyWidth": 96,
+    "keyHeight": 96,
+    "encoderCount": 0,
+    "touchWidth": 0,
+    "touchHeight": 0
+  },
+  "layout": {
+    "width": 288,
+    "height": 192
+  }
+}

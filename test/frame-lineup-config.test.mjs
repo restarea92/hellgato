@@ -21,9 +21,20 @@ test('adapter lineup encodes distinct identity and Plus geometry for the host', 
 
 test('lineup rejects host identity conflicts and unsupported layouts', () => {
   const repeated = { id: 'second', target: target() };
-  assert.throws(() => encodeLineups([{ id: 'n4', target: target() }, repeated]), /one additional/);
+  assert.throws(() => encodeLineups([{ id: 'n4', target: target() }, repeated]), /Conflicting/);
   const elgato = target(); elgato.lineup.vendorId = 0x0fd9;
   assert.throws(() => encodeLineups([{ id: 'n4', target: elgato }]), /Conflicting/);
-  const unsupported = target(); unsupported.geometry.encoderCount = 0;
+  const unsupported = target(); unsupported.geometry.encoderCount = 5;
   assert.throws(() => encodeLineups([{ id: 'n4', target: unsupported }]), /Unsupported/);
+});
+
+test('lineup encoding retains both distinct models in registration order', () => {
+  const first = target(), second = target();
+  second.config.productId = 2;
+  second.lineup.modelId = 'SDOG00002';
+  const bytes = encodeLineups([{ id: 'first', target: first }, { id: 'second', target: second }]);
+  assert.equal(bytes.readUInt32LE(8), 2);
+  assert.equal(bytes.length, 268);
+  assert.equal(bytes.subarray(140, 149).toString('ascii'), 'SDOG00002');
+  assert.equal(bytes.readUInt16LE(222), 2);
 });

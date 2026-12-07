@@ -75,7 +75,7 @@ or starts the app. When testing with an elevated application in focus, check
 that a held gesture lasts until the controller window receives mouse-up.
 
 Native fixture cases `virtual-2d`, `virtual-hover`, `virtual-knob`,
-`virtual-knob-hover`, `virtual-knob-pressed`, `virtual-293s` and `virtual-custom`
+`virtual-knob-hover`, `virtual-knob-pressed` and `virtual-custom`
 can be rendered with the existing `--ui-qa` command. They do not send host input.
 
 ```powershell

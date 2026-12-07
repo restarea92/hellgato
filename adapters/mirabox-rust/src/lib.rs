@@ -1,8 +1,8 @@
-pub mod compatibility;
 pub mod frame;
 pub mod input;
 pub mod model;
 pub mod native;
+mod profile_layout;
 pub mod protocol;
 
 use serde::Serialize;
@@ -79,13 +79,28 @@ pub fn device_descriptor(id: &str, simulation: bool) -> Value {
     if model::current() != model::Model::Pro {
         let model = model::current();
         let descriptor = model::descriptor();
-        let displays:Vec<Value>=descriptor["layout"]["keys"].as_array().unwrap().iter().map(|key|json!({"id":key["id"],"width":key["sourceWidth"],"height":key["sourceHeight"],"format":"jpeg","partial":false})).chain(if model == model::Model::N4 {vec![json!({"id":"touch","width":800,"height":100,"format":"jpeg","partial":true})]}else{vec![]}).chain(vec![json!({"id":"lcd","width":model.canvas().0,"height":model.canvas().1,"format":"jpeg","partial":false})]).collect();
-        let mut value = json!({"id":id,"adapterId":model.id(),"modelId":if model == model::Model::N4 {"n4"}else{"293s"},"displayName":if model == model::Model::N4 {"N4 / TS10N4 · 호환 베타"}else{"293S / TS115 · 호환 베타"},"firmware":if simulation {model.firmware()}else{""},"capabilities":{"keys":descriptor["capabilities"]["keys"],"dials":descriptor["capabilities"]["dials"],"displays":displays,"dialPress":"pulse","dialRelease":"unavailable","features":{"brightness":{"status":"native"},"sleep":{"status":"native"},"wake":{"status":"native"}}}});
-        if model == model::Model::N4 {
-            value["capabilities"]["touch"] = json!({"width":800,"height":100});
+        let strip = &descriptor["layout"]["strip"];
+        let mut displays: Vec<_> = descriptor["layout"]["keys"].as_array().unwrap().iter().map(|key|
+            json!({"id":key["id"],"width":key["sourceWidth"],"height":key["sourceHeight"],"format":"jpeg","partial":false})).collect();
+        if !strip.is_null() {
+            displays.push(json!({"id":"touch","width":strip["logicalWidth"],"height":strip["logicalHeight"],"format":"jpeg","partial":true}));
         }
-        value["capabilities"]["features"]["keyRelease"] =
-            json!({"status":if model==model::Model::S293 {"emulated"}else{"native"}});
+        let (width, height) = model.canvas();
+        displays.push(
+            json!({"id":"lcd","width":width,"height":height,"format":"jpeg","partial":false}),
+        );
+        let mut value = json!({"id":id,"adapterId":model.id(),"modelId":descriptor["modelId"],"displayName":"N4 CN",
+            "firmware":if simulation {model.firmware()}else{""},"capabilities":{
+                "keys":descriptor["capabilities"]["keys"],"dials":descriptor["capabilities"]["dials"],"displays":displays,
+                "dialPress":"pulse","dialRelease":"unavailable","features":{"brightness":{"status":"native"},
+                "sleep":{"status":"native"},"wake":{"status":"native"},"keyRelease":{"status":"native"}}}});
+        if let model::Model::N4Profile(profile) = model {
+            value["displayName"] = json!(profile.name);
+        }
+        if descriptor["capabilities"]["touch"] == true {
+            value["capabilities"]["touch"] =
+                json!({"width":strip["logicalWidth"],"height":strip["logicalHeight"]});
+        }
         return value;
     }
     let mut displays: Vec<Value> = (0..10).map(|index| json!({
