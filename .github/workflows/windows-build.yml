@@ -168,3 +168,53 @@ jobs:
             dist/build-manifest.json
           if-no-files-found: error
           retention-days: 14
+  verify-install:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        installation: [fresh, upgrade]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Install prerequisites and verify the installed candidate
+        shell: pwsh
+        env:
+          EXPECTED_PRODUCT_SHA: ${{ needs.build.outputs.source-sha }}
+          INSTALLATION: ${{ matrix.installation }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
+          Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+          foreach ($phase in @('official', 'usbip')) {
+            ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase $phase
+          }
+          $installed = Join-Path $env:ProgramFiles 'Hellgato'
+          if (Test-Path $installed) { throw 'Expected a fresh runner' }
+          if ($env:INSTALLATION -eq 'upgrade') {
+            $baseline = Join-Path $env:RUNNER_TEMP 'baseline.exe'
+            Invoke-WebRequest 'https://github.com/restarea92/hellgato/releases/download/v0.6.1/Hellgato-0.6.1-Setup.exe' -OutFile $baseline
+            if ((Get-FileHash $baseline).Hash -ne 'F855C14CFCFC6CD8C6880D2250CDE653D96B255F047772456F71E6AD3630ADC2') { throw 'Invalid baseline installer' }
+            $setup = Start-Process $baseline -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+            if ($setup.ExitCode -notin @(0,3010)) { throw "Baseline installation failed: $($setup.ExitCode)" }
+          }
+          ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase hellgato
+          $files = (Get-Content -Raw "$installed/bundle-manifest.json" | ConvertFrom-Json -AsHashtable).files
+          foreach ($entry in $files.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Key)).Hash -ne $entry.Value) {
+              throw "Installed file differs from the bundle manifest: $($entry.Key)"
+            }
+          }
+          $descriptor = & "$installed/adapters/mirabox/HellgatoMiraboxRustWorker.exe" --describe | ConvertFrom-Json
+          if ($descriptor.verifiedFirmware -notcontains 'V4.N4 Pro_HJDF.02.015') { throw 'Installed worker did not report the candidate firmware list' }
