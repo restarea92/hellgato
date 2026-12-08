@@ -15,17 +15,22 @@ export async function hasPreparedHostLineups(config, lineups) {
   const file = 'HellgatoLineup.bin';
   try {
     const manifest = JSON.parse(await readFile(join(directory, 'HellgatoStartup.json'), 'utf8'));
-    if (manifest.owner !== 'Hellgato.Startup.VERSION/1' ||
-        manifest.executableSha256 !== config.host.executableSha256.toLowerCase()) return false;
+    if (manifest.owner !== 'Hellgato.Startup.VERSION/1') return false;
+    const { proxy, plan } = config.hostPreparation;
+    const hostDigest = plan ? digest(await readFile(config.host.executable)) : config.host.executableSha256.toLowerCase();
+    if (manifest.executableSha256 !== hostDigest) return false;
     const installed = await readFile(join(directory, file));
     if (!installed.subarray(0, lineups.length).equals(lineups) || manifest.files?.[file] !== digest(installed))
       return false;
-    const { proxy, plan } = config.hostPreparation;
     return (await Promise.all([['version.dll', proxy], ['HellgatoStartup.plan', plan]]
       .filter(([, bundled]) => bundled)
       .map(async ([name, bundled]) => {
         const [expected, actual] = await Promise.all([readFile(bundled), readFile(join(directory, name))]);
-        return expected.equals(actual) && manifest.files[name] === digest(actual);
+        if (manifest.files[name] !== digest(actual)) return false;
+        if (name === 'HellgatoStartup.plan' && manifest.sourcePlanSha256) {
+          return manifest.sourcePlanSha256 === digest(expected);
+        }
+        return expected.equals(actual);
       }))).every(Boolean);
   } catch (error) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
@@ -56,15 +61,26 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
     const argumentsList = ['--prepare', '--exe', executable, '--sha256', executableSha256,
       '--proxy', proxy, '--plan', plan, '--lineup', lineup];
+    async function prepare() {
+      let stdout;
+      try {
+        ({ stdout } = await run(command, argumentsList, { windowsHide: true }));
+      } catch (error) {
+        if (!error.stdout) throw error;
+        stdout = error.stdout;
+      }
+      const response = JSON.parse(stdout);
+      if (response.prepared === true) return response;
+      if (response.discoveryError) throw new Error(`Could not determine the Stream Deck layout: ${response.discoveryError}`);
+      throw new Error(response.error ?? 'Stream Deck model preparation failed');
+    }
     if (status.running === true) {
       // The worker compares the plan for the installed host before it requests a shutdown.
       try {
-        const { stdout } = await run(command, argumentsList, { windowsHide: true });
-        const response = JSON.parse(stdout);
-        if (response.prepared !== true) throw new Error(response.error ?? 'Stream Deck model preparation failed');
+        const response = await prepare();
         return response.changed !== false;
       } catch (error) {
-        if (!JSON.parse(error.stdout || '{}').error?.startsWith('HOST_RUNNING:')) throw error;
+        if (!error.message.startsWith('HOST_RUNNING:')) throw error;
       }
       try {
         await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
@@ -78,20 +94,15 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
       }
       restart = true;
     }
-    let result;
     try {
-      result = await run(command, argumentsList, { windowsHide: true });
+      await prepare();
     } catch (error) {
-      const response = JSON.parse(error.stdout || '{}');
-      if (!/HOST_PERMISSIONS/.test(response.error ?? '')) throw error;
+      if (!error.message.startsWith('HOST_PERMISSIONS:')) throw error;
       const quotedArguments = argumentsList.map(value => '"' + value.replaceAll('"', '\\"') + '"').join(' ');
       await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         "$ErrorActionPreference='Stop'; $worker=Start-Process -FilePath $env:HELLGATO_HOST_WORKER -ArgumentList $env:HELLGATO_HOST_ARGUMENTS -Verb RunAs -PassThru; $worker.WaitForExit(); if($worker.ExitCode -ne 0){throw 'Host preparation failed'}"],
       { env: { ...process.env, HELLGATO_HOST_WORKER: command, HELLGATO_HOST_ARGUMENTS: quotedArguments }, windowsHide: true });
-      result = { stdout: '{"prepared":true}' };
     }
-    const response = JSON.parse(result.stdout);
-    if (response.prepared !== true) throw new Error(response.error ?? 'Stream Deck model preparation failed');
   } finally {
     try { await rm(directory, { recursive: true, force: true }); }
     finally { if (restart) await start(executable); }

@@ -169,6 +169,7 @@ pub fn prepare_bundled_layout(
         read(proxy)?,
         discovered,
         lineup_bytes,
+        Some(digest(&bundled)),
     )
 }
 
@@ -193,7 +194,7 @@ pub fn prepare_with_lineup(
     }
     let (proxy, plan) = (read(proxy)?, read(plan)?);
     let lineup = lineup.map(read).transpose()?;
-    prepare_bytes(executable, expected, proxy, plan, lineup)
+    prepare_bytes(executable, expected, proxy, plan, lineup, None)
 }
 
 fn prepare_bytes(
@@ -202,6 +203,7 @@ fn prepare_bytes(
     proxy: Vec<u8>,
     plan: Vec<u8>,
     lineup: Option<Vec<u8>>,
+    source_plan_digest: Option<String>,
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
@@ -237,6 +239,9 @@ fn prepare_bytes(
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
     let mut record = json!({"owner":OWNER,"executableSha256":expected.to_ascii_lowercase(),"files":{"version.dll":digest(&proxy),"HellgatoStartup.plan":digest(&plan)}});
+    if let Some(source) = source_plan_digest {
+        record["sourcePlanSha256"] = json!(source);
+    }
     if let Some(bytes) = &lineup {
         record["files"][LINEUP] = json!(digest(bytes));
     }

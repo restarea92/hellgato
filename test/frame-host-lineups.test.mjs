@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
+import { hasPreparedHostLineups, prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
 
 test('host preparation passes the generated lineup to the installed worker and cleans staging files', async t => {
   const stateDir = await mkdtemp(join(tmpdir(), 'host-lineup-test-'));
@@ -85,4 +86,41 @@ test('reconnecting leaves a running host with its matching generated plan open',
     return { stdout: '{"prepared":true,"changed":false}' };
   };
   assert.equal(await prepareHostLineups(config, [], { run, start: assert.fail }), false);
+  const incompatible = async (command, args) => {
+    if (args[0] === '--probe') return run(command, args);
+    assert.equal(command, 'worker.exe');
+    throw Object.assign(new Error('Exit 3'), { stdout: '{"prepared":false,"discoveryError":"unknown layout"}' });
+  };
+  await assert.rejects(prepareHostLineups(config, [], { run: incompatible, start: assert.fail }),
+    /Could not determine the Stream Deck layout: unknown layout/);
+});
+
+test('a fresh session recognizes the saved host-specific plan and invalidates changed inputs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'persisted-host-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const executable = join(directory, 'host.exe');
+  const plan = join(directory, 'bundled.plan');
+  const proxy = join(directory, 'version.dll');
+  const lineup = Buffer.from('lineup');
+  const files = { 'HellgatoStartup.plan': 'generated', 'version.dll': 'proxy', 'HellgatoLineup.bin': lineup };
+  const hash = data => createHash('sha256').update(data).digest('hex');
+  const manifest = { owner: 'Hellgato.Startup.VERSION/1', executableSha256: hash('installed host'),
+    sourcePlanSha256: hash('reference'), files: {} };
+  for (const [name, contents] of Object.entries(files)) {
+    await writeFile(join(directory, name), contents);
+    manifest.files[name] = hash(contents);
+  }
+  await writeFile(join(directory, 'HellgatoStartup.json'), JSON.stringify(manifest));
+  await writeFile(plan, 'reference');
+  await writeFile(executable, 'installed host');
+  const config = { host: { executable, executableSha256: hash('reference host') }, hostPreparation: { proxy, plan } };
+  assert.equal(await hasPreparedHostLineups(config, lineup), true);
+  await writeFile(plan, 'new reference');
+  assert.equal(await hasPreparedHostLineups(config, lineup), false);
+  await writeFile(plan, 'reference');
+  await writeFile(executable, 'updated host');
+  assert.equal(await hasPreparedHostLineups(config, lineup), false);
+  await writeFile(executable, 'installed host');
+  await writeFile(join(directory, 'HellgatoStartup.plan'), 'modified');
+  assert.equal(await hasPreparedHostLineups(config, lineup), false);
 });
