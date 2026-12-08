@@ -23,13 +23,23 @@ test('device snapshots include matching profiles and shared data, preserve order
     await mkdir(join(source, name)); await writeFile(join(source, name, 'file'), name);
   }
   await writeFile(settings, JSON.stringify({ identity: 'preserved' }));
+  const marketplace = join(source, 'Marketplace');
+  await mkdir(marketplace);
+  const storeId = '6bbeb0b0-fe47-4920-b544-d358d90102a5';
+  await writeFile(join(marketplace, 'cache.json'), JSON.stringify({ product_mapping: [
+    { Type: 'Plugin', UUID: 'store.example', ProductID: storeId },
+    { Type: 'Plugin', UUID: 'linked', ProductID: storeId },
+  ] }));
+  const installed = join(source, 'Plugins/store.example.sdPlugin');
+  await mkdir(installed);
+  await writeFile(join(installed, 'manifest.json'), JSON.stringify({ Name: 'Store example', Version: '1.2.3' }));
   const linked = join(temporary, 'plugin-source'); await mkdir(linked);
   await writeFile(join(linked, 'plugin.js'), 'linked plugin');
   await symlink(linked, join(source, 'Plugins/linked.sdPlugin'), process.platform === 'win32' ? 'junction' : 'dir');
   await symlink(join(temporary, 'removed-plugin'), join(source, 'Plugins/removed.sdPlugin'), process.platform === 'win32' ? 'junction' : 'dir');
   const device = { serial: 'HGMOCK000003', id: 'one', adapterId: 'fixture', modelId: 'test' };
   const params = { root, device, streamDeckRoot: source, settingsPath: settings, includeRegistry: false };
-  const first = await createDeviceBackup(params), second = await createDeviceBackup(params);
+  const first = await createDeviceBackup({ ...params, includePluginFiles: true }), second = await createDeviceBackup(params);
   assert.equal(first.profiles, 1);
   assert.equal(await readFile(join(first.path, 'StreamDeck/Plugins/file'), 'utf8'), 'Plugins');
   assert.equal(await readFile(join(first.path, 'StreamDeck/Plugins/linked.sdPlugin/plugin.js'), 'utf8'), 'linked plugin');
@@ -42,6 +52,18 @@ test('device snapshots include matching profiles and shared data, preserve order
   const { files, skippedLinks } = JSON.parse(await readFile(join(first.path, 'backup.json'), 'utf8'));
   assert.deepEqual(skippedLinks, first.skippedLinks);
   assert.ok(files.every(file => /^[0-9a-f]{64}$/.test(file.sha256)));
+  const standard = JSON.parse(await readFile(join(second.path, 'backup.json'), 'utf8'));
+  assert.equal(standard.includePluginFiles, false);
+  await assert.rejects(access(join(second.path, 'StreamDeck/Plugins')), { code: 'ENOENT' });
+  assert.deepEqual(standard.plugins, [
+    { id: 'linked', source: 'local', path: join(source, 'Plugins/linked.sdPlugin'), linked: true,
+      targetPath: await fsPromises.realpath(linked), available: true },
+    { id: 'removed', source: 'local', path: join(source, 'Plugins/removed.sdPlugin'), linked: true,
+      targetPath: join(temporary, 'removed-plugin'), available: false },
+    { id: 'store.example', source: 'marketplace', name: 'Store example', version: '1.2.3',
+      marketplaceUrl: `https://marketplace.elgato.com/product/${storeId}` },
+  ]);
+  assert.ok(second.bytes < first.bytes);
   assert.deepEqual((await listDeviceBackups(root, device.serial)).entries.map(item => item.id), [second.id, first.id]);
   await manageDeviceBackup({ root, serial: device.serial, id: first.id, action: 'rename', name: 'Before update' });
   await manageDeviceBackup({ root, serial: device.serial, id: first.id, action: 'move', offset: -1 });

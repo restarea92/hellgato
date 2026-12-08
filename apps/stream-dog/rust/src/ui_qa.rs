@@ -514,6 +514,10 @@ mod tests {
         draw(&context,&mut view,&state,vec![]);
         assert_eq!(click(&context,&mut view,&state,"backup-create"),vec![Action::Api("backup-create",json!({"adapterId":"mirabox","deviceId":"n4-test"}))]);
         assert_eq!(click(&context,&mut view,&state,"backup-external"),vec![Action::BackupElsewhere(json!({"adapterId":"mirabox","deviceId":"n4-test"}))]);
+        assert!(click(&context, &mut view, &state, "backup-full").is_empty());
+        let full = json!({"adapterId":"mirabox","deviceId":"n4-test","includePluginFiles":true});
+        assert_eq!(click(&context, &mut view, &state, "backup-create"), vec![Action::Api("backup-create", full.clone())]);
+        assert_eq!(click(&context, &mut view, &state, "backup-external"), vec![Action::BackupElsewhere(full)]);
     }
     #[test]
     fn connect_disconnect_and_settings_use_the_rendered_controls() {

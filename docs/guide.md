@@ -38,7 +38,11 @@ Select a paired device and open **Backups**. Save to the default location or cho
 
 Default snapshots live in `%USERPROFILE%\AppData\Local\Hellgato\stream-dog-rust\backups\<virtual-serial>`. The app can rename, manually reorder and delete them individually. Deleting a snapshot does not delete current Stream Deck data. External backups are not listed in the app.
 
-A snapshot includes the selected device's profiles and Hellgato identity/settings, plus shared Stream Deck plugins, icons, assets and settings. Shared resources are not exclusive to that device. Linked development plugins with existing targets are copied as regular files. Other devices' profiles, existing backup archives, logs, dumps and bundled Node files are excluded. `backup.json` records files, their SHA-256 digests and any skipped shared links with missing targets.
+Standard backups include the selected device's profiles and Hellgato identity and settings, shared Stream Deck icons, assets and settings, and an inventory of installed plugins in `backup.json`. To recover a missing Marketplace plugin, use its recorded Marketplace link or search by plugin ID. For a local plugin, use the saved installation or link target path to reinstall or relink it. Version information is recorded when the installed manifest exposes it.
+
+Select **Full Backup (Include Plugin Files)** to copy plugin files using the previous backup behavior. Linked development plugins with existing targets are copied as regular files. Use this option when you need to recover plugin files on another PC or when their original installers or source folders may be unavailable. Existing backups remain full backups.
+
+Other devices' profiles, existing backup archives, logs, dumps and bundled Node files are excluded. `backup.json` records files, their SHA-256 digests and any skipped shared links with missing targets.
 
 You can back up while Stream Deck is running. If a source file changes while Hellgato copies it, wait for the edit to finish and retry. Keep an untouched copy of the backup folder before recovering files manually.
 
