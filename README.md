@@ -4,7 +4,7 @@
 
 **Unofficial hardware. Official software.** Use compatible controllers with the official Elgato Stream Deck app. Stream Dog manages the connection; Stream Deck runs your profiles, actions and plugins. No StreamDock app is required.
 
-[Windows x64 installer, release notes and SHA-256](https://github.com/restarea92/hellgato/releases/latest) · [Compatible MiraBox devices](#compatibility) · [Website](https://hellgato-streamdog.vercel.app)
+[Windows x64 installer, release notes and SHA-256](https://github.com/restarea92/hellgato/releases/latest) · [Supported Stream Deck versions and MiraBox devices](#compatibility) · [Website](https://hellgato-streamdog.vercel.app)
 
 ## Get started
 
@@ -18,20 +18,28 @@ Stream Dog keeps the paired device connected to Stream Deck when USB is unplugge
 
 ## Compatibility
 
-Hellgato sends one full-screen JPEG per frame to each MiraBox controller. Windows setup includes the N4 Pro E adapter. For the other models below, supply an `.hga` adapter with the device's USB ID and display layout.
+### Supported Stream Deck versions
 
-| MiraBox model | USB ID (VID:PID) | Physical display output |
-| --- | --- | --- |
-| **N4 Pro E** | `5548:1021` | Verified at 800×480 on firmware `V4.N4 Pro E.02.010` |
-| N4 Pro (other SDK variants) | `5548:1008`, `5548:1023` | Expected with a matching adapter |
-| XL | `5548:1028`, `5548:1031` | Expected with a matching adapter |
-| M3 | `5548:1020`, `5548:1032` | Expected with a matching adapter |
+Hellgato officially supports Elgato Stream Deck **7.6.0** (build `7.6.0.23012`) and **7.6.1** (build `7.6.1.23033`) on Windows. The 7.6.0 tests covered a physical N4 Pro E. The 7.6.1 editor tests exercised all 58 keys across five connected virtual devices. [N4 Pro E hardware checks](docs/releases/0.2.0.md) · [7.6.1 editor checks](docs/adapters/layout-examples.md#what-the-test-covered)
 
-“Expected” means the MiraBox SDK supports full-frame streaming for the model and Hellgato still needs hardware verification. Registering a layout in the Stream Deck editor tests the virtual device separately. [SDK streaming support](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/README.md#L243-L262) · [SDK USB IDs](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/src/StreamDock/ProductIDs.py#L19-L75)
+### Supported MiraBox devices
+
+| Device | Verified firmware |
+| --- | --- |
+| **MiraBox N4 Pro E** ![Official adapter](apps/site/assets/official-adapter.svg) | `V4.N4 Pro E.02.010` |
+| **MiraBox N4 Pro CN** ![Official adapter](apps/site/assets/official-adapter.svg) | `V4.N4 Pro_HJDF.02.015` |
+
+Both models use the N4 Pro adapter included in Hellgato for Windows. An N4 Pro CN owner confirmed automatic detection and operation on the firmware shown above.
+
+### USB IDs and other MiraBox models
+
+The bundled adapter in v0.6.1 looks for USB ID `5548:1021`. The N4 Pro CN owner's report did not include a USB ID. The SDK also lists N4 Pro USB IDs `5548:1008` and `5548:1023`. [Bundled adapter USB ID](adapters/mirabox-rust/src/model.rs) · [SDK USB IDs](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/src/StreamDock/ProductIDs.py#L19-L75)
+
+The SDK supports full-screen JPEG streaming on XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`). Hellgato expects these devices to work with a matching `.hga` and is awaiting hardware verification. [SDK streaming support](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/README.md#L243-L262)
 
 Models without full-frame streaming cannot display Hellgato's output. For example, N4 CN (`6602:1001`) showed a black screen in the full-screen JPEG test. Hellgato has no per-key or per-strip fallback. [N4 CN hardware test](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
-N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck **7.6.0.23012**. Untested versions show compatibility warnings. Multiple physical devices remain unverified. Simultaneous use with a genuine Stream Deck +, physical dial holds and standby-image upload are unsupported.
+Untested versions can show compatibility warnings. Concurrent use of multiple physical devices remains unverified. Simultaneous use with a genuine Stream Deck +, physical dial holds and standby-image upload are unsupported.
 
 Startup support adjusts Stream Deck process memory on launch and leaves `StreamDeck.exe` intact. Choose **File → Check for updates** to check for a newer release.
 
