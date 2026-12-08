@@ -114,10 +114,19 @@ jobs:
           $hostWorker = Join-Path $pwd 'host-integrations/streamdeck/windows/rust/target/release/HellgatoHostWorker.exe'
           & $hostWorker --prepare --exe $executable --sha256 '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3' --proxy (Join-Path $pwd 'work/build-native-startup/version.dll') --plan $plan
           if($LASTEXITCODE){throw 'Reference layout preparation failed'}
+          node scripts/stream-dog/pack-windows-runtime.mjs
+          if($LASTEXITCODE){throw 'Windows runtime packaging failed'}
           node scripts/stream-dog/stage.mjs --destination work/rust-release --startup-directory $reference --usbip
           if($LASTEXITCODE){throw 'Runtime staging failed'}
           ./scripts/stream-dog/build-installer.ps1 -Bundle work/rust-release -Iscc (Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe') -Version $env:RELEASE_VERSION
           if($LASTEXITCODE){throw 'Installer build failed'}
+      - name: Save verified native npm package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-runtime-package-${{ github.run_id }}-${{ github.run_attempt }}
+          path: work/windows-runtime/*.tgz
+          if-no-files-found: error
+          retention-days: 14
       - name: Record build provenance
         env:
           RELEASE_VERSION: ${{ steps.metadata.outputs.version }}

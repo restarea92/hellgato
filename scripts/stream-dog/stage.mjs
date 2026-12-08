@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
 
+import { installedRuntime, packageName, runtimeVersion } from './pack-windows-runtime.mjs';
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
@@ -42,15 +44,16 @@ function copyPackage(name, caller, destination, copied) {
 }
 
 export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stream-dog-sdk'), withGui = true, usbip = false,
-  vendor = resolve(root, 'work/references/mirabox-native/Python-SDK/src/StreamDock/Transport/TransportDLL'),
+  vendor = resolve(installedRuntime, 'mirabox/vendor'),
   startupDirectory = 'C:/Program Files/Elgato/StreamDeck',
-  lineupProxy = resolve(root, 'work/build-native-startup-lineup/version.dll'),
   nativeUi = resolve(root, 'work/build-native-ui-package/HellgatoNativeUiV2.dll'),
   node = resolve(root, 'work/build-runtime/node.exe') } = {}) {
   requireValue(process.platform === 'win32' && process.arch === 'x64', 'The current bundle targets Windows x64');
   requireValue(destination, 'Use an explicit fresh destination for the runtime bundle');
   destination = resolve(destination);
   requireValue(!existsSync(destination), 'Bundle destination already exists; use a fresh directory');
+  const runtimePackage = json(resolve(installedRuntime, 'package.json'));
+  requireValue(runtimePackage.name === packageName && runtimePackage.version === runtimeVersion, 'Windows runtime package version mismatch');
   verifyWindowsSdkStage(sdk);
   requireValue(/^v24\./.test(execFileSync(node, ['--version'], { encoding: 'utf8' }).trim()), 'Node 24 is required');
   for (const path of ['runtime', 'node', 'licenses', 'native/startup', 'adapters/mirabox/vendor', 'adapters/simulator']) mkdirSync(resolve(destination, path), { recursive: true });
@@ -62,7 +65,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     if (/^(full-frame-|frame-).*\.mjs$/.test(entry) || entry === 'frame-profile-schema.mts' || entry === 'trace-log.mjs') cpSync(resolve(root, 'apps/stream-dog/node', entry), resolve(destination, 'runtime', entry));
   }
   const adapterRoot = resolve(destination, 'adapters/mirabox');
-  cpSync(resolve(root, 'adapters/mirabox-rust/target/release/HellgatoMiraboxRustWorker.exe'), resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'));
+  cpSync(resolve(installedRuntime, 'mirabox/HellgatoMiraboxRustWorker.exe'), resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'));
   for (const entry of readdirSync(vendor)) if (/\.dll$/i.test(entry)) cpSync(resolve(vendor, entry), resolve(adapterRoot, 'vendor', entry));
   const target = { id: 'streamdeck-plus-ten-key', displays: [{ id: 'lcd', width: 800, height: 480, format: 'jpeg', partial: false }],
     geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4, touchWidth: 800, touchHeight: 100, productName: usbip ? 'Stream Dog N4 Pro' : 'Stream Deck +' },
@@ -117,7 +120,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     requireValue(startup.files[name] === hash(readFileSync(source)), 'Startup support file changed outside its owner');
     cpSync(source, resolve(destination, 'native/startup', name));
   }
-  const proxy = usbip ? lineupProxy : resolve(startupDirectory, 'version.dll');
+  const proxy = resolve(installedRuntime, usbip ? 'lineup/version.dll' : 'startup/version.dll');
   if (!usbip) requireValue(startup.files['version.dll'] === hash(readFileSync(proxy)), 'Startup proxy changed outside its owner');
   cpSync(proxy, resolve(destination, 'native/startup/version.dll'));
   runtime.startupProxy = 'native/startup/version.dll';
