@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasPreparedHostLineups, prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
+import { createHostLineupVerifier, hasPreparedHostLineups, prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
 
 test('host preparation passes the generated lineup to the installed worker and cleans staging files', async t => {
   const stateDir = await mkdtemp(join(tmpdir(), 'host-lineup-test-'));
@@ -114,13 +114,51 @@ test('a fresh session recognizes the saved host-specific plan and invalidates ch
   await writeFile(plan, 'reference');
   await writeFile(executable, 'installed host');
   const config = { host: { executable, executableSha256: hash('reference host') }, hostPreparation: { proxy, plan } };
-  assert.equal(await hasPreparedHostLineups(config, lineup), true);
+  let fullChecks = 0;
+  const check = createHostLineupVerifier(config, async (...args) => {
+    fullChecks++;
+    return hasPreparedHostLineups(...args);
+  });
+  assert.equal(await check(lineup), true);
+  assert.equal(await check(Buffer.from(lineup)), true);
+  assert.equal(fullChecks, 1);
+  assert.equal(await check(Buffer.from('other model')), false);
+  assert.equal(await check(lineup), true);
+  assert.equal(fullChecks, 3);
   await writeFile(plan, 'new reference');
-  assert.equal(await hasPreparedHostLineups(config, lineup), false);
+  assert.equal(await check(lineup), false);
   await writeFile(plan, 'reference');
   await writeFile(executable, 'updated host');
-  assert.equal(await hasPreparedHostLineups(config, lineup), false);
+  assert.equal(await check(lineup), false);
   await writeFile(executable, 'installed host');
   await writeFile(join(directory, 'HellgatoStartup.plan'), 'modified');
-  assert.equal(await hasPreparedHostLineups(config, lineup), false);
+  assert.equal(await check(lineup), false);
+});
+
+test('a cold launch uses a persisted receipt until a prepared file is removed or replaced', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'host-cold-start-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const paths = Object.fromEntries(['host', 'sourcePlan', 'sourceProxy', 'bundle', 'version.dll',
+    'HellgatoStartup.plan', 'HellgatoLineup.bin'].map(name => [name, join(directory, name)]));
+  const files = {};
+  for (const [name, path] of Object.entries(paths)) {
+    await writeFile(path, name);
+    const s = await stat(path, { bigint: true });
+    files[name] = [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.birthtimeNs].map(String);
+  }
+  const lineup = Buffer.from('registered models');
+  const manifest = { owner: 'Hellgato.Startup.VERSION/1', verifiedInputs: { schema: 1,
+    lineup: createHash('sha256').update(lineup).digest('hex'), files } };
+  await writeFile(join(directory, 'HellgatoStartup.json'), JSON.stringify(manifest));
+  const config = { host: { executable: paths.host, executableSha256: 'reference' },
+    hostPreparation: { proxy: paths.sourceProxy, plan: paths.sourcePlan, bundleManifest: paths.bundle, command: 'worker' } };
+  const coldStart = () => createHostLineupVerifier(config, assert.fail);
+  const first = coldStart();
+  assert.equal(await first(lineup), true);
+  assert.equal(await coldStart()(lineup), true);
+  assert.equal(await coldStart()(Buffer.from('new model')), false);
+  await rm(paths['version.dll']);
+  assert.equal(await first(lineup), false);
+  await writeFile(paths['version.dll'], 'version.dll');
+  assert.equal(await coldStart()(lineup), false);
 });

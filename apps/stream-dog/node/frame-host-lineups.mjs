@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -38,6 +38,54 @@ export async function hasPreparedHostLineups(config, lineups) {
   }
 }
 
+export function createHostLineupVerifier(config, verify = hasPreparedHostLineups) {
+  let cached;
+  return async lineups => {
+    const { executable, executableSha256 } = config.host;
+    const { command, proxy, plan } = config.hostPreparation;
+    const directory = dirname(executable);
+    const manifestPath = join(directory, 'HellgatoStartup.json');
+    const files = { manifest: manifestPath, 'HellgatoLineup.bin': join(directory, 'HellgatoLineup.bin') };
+    if (plan) Object.assign(files, { host: executable, sourcePlan: plan,
+      'HellgatoStartup.plan': join(directory, 'HellgatoStartup.plan') });
+    if (proxy) Object.assign(files, { sourceProxy: proxy, 'version.dll': join(directory, 'version.dll') });
+    if (config.hostPreparation.bundleManifest) files.bundle = config.hostPreparation.bundleManifest;
+    const entries = Object.entries(files);
+    async function snapshot() {
+      return Object.fromEntries(await Promise.all(entries.map(async ([name, path]) => {
+        const f = await stat(path, { bigint: true });
+        return [name, [f.dev, f.ino, f.size, f.mtimeNs, f.ctimeNs, f.birthtimeNs].map(String)];
+      })));
+    }
+    try {
+      const stamps = await snapshot();
+      const key = JSON.stringify([executableSha256, entries, stamps]);
+      if (cached?.key === key && cached.lineups.equals(lineups)) return true;
+      cached = undefined;
+      if (files.bundle && command && plan && proxy) {
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+        const receipt = manifest.verifiedInputs;
+        if (manifest.owner === 'Hellgato.Startup.VERSION/1' && receipt?.schema === 1 &&
+            receipt.lineup === digest(lineups) && entries.every(([name]) => name === 'manifest' ||
+              JSON.stringify(receipt.files?.[name]) === JSON.stringify(stamps[name]))) {
+          cached = { key, lineups: Buffer.from(lineups) };
+          return true;
+        }
+        // The worker can update an old receipt without restarting an already prepared host.
+        return false;
+      }
+      if (!await verify(config, lineups)) return false;
+      if (JSON.stringify(stamps) !== JSON.stringify(await snapshot())) return false;
+      cached = { key, lineups: Buffer.from(lineups) };
+      return true;
+    } catch (error) {
+      cached = undefined;
+      if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+      throw error;
+    }
+  };
+}
+
 async function launchHost(executable) {
   const child = spawn(executable, [], { detached: true, stdio: 'ignore' });
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
@@ -74,14 +122,18 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
       if (response.discoveryError) throw new Error(`Could not determine the Stream Deck layout: ${response.discoveryError}`);
       throw new Error(response.error ?? 'Stream Deck model preparation failed');
     }
+    let needsClose = false;
     if (status.running === true) {
       // The worker compares the plan for the installed host before it requests a shutdown.
       try {
         const response = await prepare();
         return response.changed !== false;
       } catch (error) {
-        if (!error.message.startsWith('HOST_RUNNING:')) throw error;
+        needsClose = error.message.startsWith('HOST_RUNNING:');
+        if (!needsClose && !error.message.startsWith('HOST_PERMISSIONS:')) throw error;
       }
+    }
+    if (needsClose) {
       try {
         await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
           { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });

@@ -1,3 +1,4 @@
+mod prepare_stamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fmt, path::Path};

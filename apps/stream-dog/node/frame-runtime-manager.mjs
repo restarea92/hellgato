@@ -1,4 +1,4 @@
-import { hasPreparedHostLineups, prepareHostLineups } from './frame-host-lineups.mjs';
+import { createHostLineupVerifier, prepareHostLineups } from './frame-host-lineups.mjs';
 import { encodeLineups } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -105,11 +105,12 @@ export class FrameRuntimeManager {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     this.#checkUsbClient = checkUsbClient;
+    const hasPreparedLineups = createHostLineupVerifier(config);
     let hostOperation = Promise.resolve();
     this.#syncHost = syncHost ?? ((adapters, before) => {
       const operation = hostOperation.then(async () => {
         const desired = encodeLineups(adapters);
-        if (config.hostPreparation ? await hasPreparedHostLineups(config, desired)
+        if (config.hostPreparation ? await hasPreparedLineups(desired)
           : before && desired.equals(encodeLineups(before))) return false;
         const changed = await prepareHost(config, adapters);
         return Boolean(config.hostPreparation) && changed !== false;
