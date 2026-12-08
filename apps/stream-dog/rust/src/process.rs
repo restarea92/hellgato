@@ -99,6 +99,7 @@ impl CoreProcess {
             if config["hostTransport"] == "usb" {
                 config["hostPreparation"] = serde_json::json!({
                     "command": bundle.join(template["hostWorker"].as_str().ok_or("Missing host worker")?),
+                    "bundleManifest": bundle.join("bundle-manifest.json"),
                     "proxy": bundle.join(template["startupProxy"].as_str().ok_or("Missing startup proxy")?),
                     "plan": bundle.join(template["startupPlan"].as_str().ok_or("Missing startup plan")?)
                 });

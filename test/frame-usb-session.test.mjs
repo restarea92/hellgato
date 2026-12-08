@@ -56,7 +56,7 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
   const usbClient = resolve('fixture-usbip.exe');
   const { spawn, execFile } = childProcess;
   const frames = [];
-  let adapter, host;
+  let adapter, host, setHostRunning;
   childProcess.spawn = (exe, args, options) => {
     assert.deepEqual([exe, ...args], [process.execPath, adapterScript]);
     adapter = spawn(exe, args, { ...options, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
@@ -72,11 +72,14 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
   syncBuiltinESMExports();
   t.after(() => { childProcess.spawn = spawn; childProcess.execFile = execFile; syncBuiltinESMExports(); });
   const listen = t.mock.method(Server.prototype, 'listen');
-  const session = await startFullFrameSession({ hostTransport: 'usb', usbClient,
+  const session = await startFullFrameSession({ hostTransport: 'usb', usbClient, host: { executable: resolve('StreamDeck.exe') },
     adapter: { command: process.execPath, args: [adapterScript] },
     target: { config: { childSerialNumber: 'HGMOCK123456', productId: 0x84 },
       geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4 } },
-  });
+  }, { async observeHost(_executable, signal, update) {
+    setHostRunning = update;
+    await once(signal, 'abort');
+  } });
   t.after(() => session.stop());
   assert.equal(session.getState().networkListening, false);
   const unit = await host.transfer(0, 1, 32, { setup: Buffer.from([0xa1, 1, 8, 3, 0, 0, 32, 0]) });
@@ -108,6 +111,17 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
   assert.ok(sample(112, 48).every(channel => channel < 20));
   assert.equal(session.getState().keyInputForwarded, 1);
   assert.deepEqual(listen.mock.calls.map(call => call.arguments[0]), [{ host: '127.0.0.1', port: 0 }]);
+  const initialWorker = adapter;
+  await setHostRunning(false);
+  assert.equal(initialWorker.exitCode, 0);
+  assert.equal(session.getState().deviceConnected, false);
+  assert.equal(session.getState().usbAttached, true);
+  await setHostRunning(true);
+  assert.equal(session.getState().deviceConnected, true);
+  assert.notEqual(adapter.pid, initialWorker.pid);
+  assert.equal(session.getState().usbAttached, true);
+  const reopenedUnit = await host.transfer(0, 1, 32, { setup: Buffer.from([0xa1, 1, 8, 3, 0, 0, 32, 0]) });
+  assert.deepEqual(reopenedUnit, unit);
   const failed = assert.rejects(session.completion, /Virtual USB device disconnected/);
   host.socket.destroy();
   await failed;

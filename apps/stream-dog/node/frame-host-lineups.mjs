@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -15,22 +15,75 @@ export async function hasPreparedHostLineups(config, lineups) {
   const file = 'HellgatoLineup.bin';
   try {
     const manifest = JSON.parse(await readFile(join(directory, 'HellgatoStartup.json'), 'utf8'));
-    if (manifest.owner !== 'Hellgato.Startup.VERSION/1' ||
-        manifest.executableSha256 !== config.host.executableSha256.toLowerCase()) return false;
+    if (manifest.owner !== 'Hellgato.Startup.VERSION/1') return false;
+    const { proxy, plan } = config.hostPreparation;
+    const hostDigest = plan ? digest(await readFile(config.host.executable)) : config.host.executableSha256.toLowerCase();
+    if (manifest.executableSha256 !== hostDigest) return false;
     const installed = await readFile(join(directory, file));
     if (!installed.subarray(0, lineups.length).equals(lineups) || manifest.files?.[file] !== digest(installed))
       return false;
-    const { proxy, plan } = config.hostPreparation;
     return (await Promise.all([['version.dll', proxy], ['HellgatoStartup.plan', plan]]
       .filter(([, bundled]) => bundled)
       .map(async ([name, bundled]) => {
         const [expected, actual] = await Promise.all([readFile(bundled), readFile(join(directory, name))]);
-        return expected.equals(actual) && manifest.files[name] === digest(actual);
+        if (manifest.files[name] !== digest(actual)) return false;
+        if (name === 'HellgatoStartup.plan' && manifest.sourcePlanSha256) {
+          return manifest.sourcePlanSha256 === digest(expected);
+        }
+        return expected.equals(actual);
       }))).every(Boolean);
   } catch (error) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
     throw error;
   }
+}
+
+export function createHostLineupVerifier(config, verify = hasPreparedHostLineups) {
+  let cached;
+  return async lineups => {
+    const { executable, executableSha256 } = config.host;
+    const { command, proxy, plan } = config.hostPreparation;
+    const directory = dirname(executable);
+    const manifestPath = join(directory, 'HellgatoStartup.json');
+    const files = { manifest: manifestPath, 'HellgatoLineup.bin': join(directory, 'HellgatoLineup.bin') };
+    if (plan) Object.assign(files, { host: executable, sourcePlan: plan,
+      'HellgatoStartup.plan': join(directory, 'HellgatoStartup.plan') });
+    if (proxy) Object.assign(files, { sourceProxy: proxy, 'version.dll': join(directory, 'version.dll') });
+    if (config.hostPreparation.bundleManifest) files.bundle = config.hostPreparation.bundleManifest;
+    const entries = Object.entries(files);
+    async function snapshot() {
+      return Object.fromEntries(await Promise.all(entries.map(async ([name, path]) => {
+        const f = await stat(path, { bigint: true });
+        return [name, [f.dev, f.ino, f.size, f.mtimeNs, f.ctimeNs, f.birthtimeNs].map(String)];
+      })));
+    }
+    try {
+      const stamps = await snapshot();
+      const key = JSON.stringify([executableSha256, entries, stamps]);
+      if (cached?.key === key && cached.lineups.equals(lineups)) return true;
+      cached = undefined;
+      if (files.bundle && command && plan && proxy) {
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+        const receipt = manifest.verifiedInputs;
+        if (manifest.owner === 'Hellgato.Startup.VERSION/1' && receipt?.schema === 1 &&
+            receipt.lineup === digest(lineups) && entries.every(([name]) => name === 'manifest' ||
+              JSON.stringify(receipt.files?.[name]) === JSON.stringify(stamps[name]))) {
+          cached = { key, lineups: Buffer.from(lineups) };
+          return true;
+        }
+        // The worker can update an old receipt without restarting an already prepared host.
+        return false;
+      }
+      if (!await verify(config, lineups)) return false;
+      if (JSON.stringify(stamps) !== JSON.stringify(await snapshot())) return false;
+      cached = { key, lineups: Buffer.from(lineups) };
+      return true;
+    } catch (error) {
+      cached = undefined;
+      if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+      throw error;
+    }
+  };
 }
 
 async function launchHost(executable) {
@@ -54,27 +107,54 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     await writeFile(lineup, encodeLineups(adapters));
     const status = await probe();
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
-    if (status.running === true) {
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
-      { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
-    }
-    restart = status.running === true;
     const argumentsList = ['--prepare', '--exe', executable, '--sha256', executableSha256,
       '--proxy', proxy, '--plan', plan, '--lineup', lineup];
-    let result;
+    async function prepare() {
+      let stdout;
+      try {
+        ({ stdout } = await run(command, argumentsList, { windowsHide: true }));
+      } catch (error) {
+        if (!error.stdout) throw error;
+        stdout = error.stdout;
+      }
+      const response = JSON.parse(stdout);
+      if (response.prepared === true) return response;
+      if (response.discoveryError) throw new Error(`Could not determine the Stream Deck layout: ${response.discoveryError}`);
+      throw new Error(response.error ?? 'Stream Deck model preparation failed');
+    }
+    let needsClose = false;
+    if (status.running === true) {
+      // The worker compares the plan for the installed host before it requests a shutdown.
+      try {
+        const response = await prepare();
+        return response.changed !== false;
+      } catch (error) {
+        needsClose = error.message.startsWith('HOST_RUNNING:');
+        if (!needsClose && !error.message.startsWith('HOST_PERMISSIONS:')) throw error;
+      }
+    }
+    if (needsClose) {
+      try {
+        await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
+          { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
+      } catch (error) {
+        const afterClose = await probe();
+        if (afterClose.reason === 'multiple-host-processes' || afterClose.running !== false) {
+          const code = /Restart Manager error (\d+)/.exec(error.stderr ?? '')?.[1];
+          throw new Error(`Could not close Stream Deck${code ? ` (Windows error ${code})` : ''}. Close it and reconnect.`, { cause: error });
+        }
+      }
+      restart = true;
+    }
     try {
-      result = await run(command, argumentsList, { windowsHide: true });
+      await prepare();
     } catch (error) {
-      const response = JSON.parse(error.stdout || '{}');
-      if (!/HOST_PERMISSIONS/.test(response.error ?? '')) throw error;
+      if (!error.message.startsWith('HOST_PERMISSIONS:')) throw error;
       const quotedArguments = argumentsList.map(value => '"' + value.replaceAll('"', '\\"') + '"').join(' ');
       await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         "$ErrorActionPreference='Stop'; $worker=Start-Process -FilePath $env:HELLGATO_HOST_WORKER -ArgumentList $env:HELLGATO_HOST_ARGUMENTS -Verb RunAs -PassThru; $worker.WaitForExit(); if($worker.ExitCode -ne 0){throw 'Host preparation failed'}"],
       { env: { ...process.env, HELLGATO_HOST_WORKER: command, HELLGATO_HOST_ARGUMENTS: quotedArguments }, windowsHide: true });
-      result = { stdout: '{"prepared":true}' };
     }
-    const response = JSON.parse(result.stdout);
-    if (response.prepared !== true) throw new Error(response.error ?? 'Stream Deck model preparation failed');
   } finally {
     try { await rm(directory, { recursive: true, force: true }); }
     finally { if (restart) await start(executable); }

@@ -4,10 +4,11 @@ import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 // USB can disappear without destroying the host identity or retained canvas.
 export class PersistentFrameAdapter extends EventEmitter {
   #create; #worker; #metadata; #device; #open; #frame; #power; #controls = new Map();
+  #suspended = false;
   #restoring = false;
   #online = false; #closed = false; #retry; #connecting; #failure;
-  constructor(options, { create = value => new FrameAdapterProcess(value), retryMs = 1500 } = {}) {
-    super(); this.#create = () => create(options); this.retryMs = retryMs;
+  constructor(options, { create = value => new FrameAdapterProcess(value), retryMs = 1500, keepConnected = true } = {}) {
+    super(); this.#create = () => create(options); this.retryMs = retryMs; this.keepConnected = keepConnected;
   }
   status() { return { ...this.#worker?.status(), physicalConnected: this.#online, error: this.#failure ?? null }; }
   async #launch() {
@@ -24,20 +25,21 @@ export class PersistentFrameAdapter extends EventEmitter {
       capabilities: opened?.capabilities, firmware: opened?.firmware || device?.firmware, warnings: opened?.warnings ?? [] });
   }
   async #offline(error) {
-    if (this.#closed) return;
+    if (this.#closed || this.#suspended) return;
+    if (!this.keepConnected) { this.emit('failure', error); return; }
     this.#online = false; this.#failure = error?.message ?? 'USB device unavailable'; this.#publish();
     this.#schedule();
   }
   #schedule() {
-    if (this.#closed || this.#online || this.#retry || this.#connecting || !this.#open) return;
+    if (this.#closed || this.#suspended || this.#online || this.#retry || this.#connecting || !this.#open) return;
     this.#retry = setTimeout(() => { this.#retry = null; void this.#reconnect(); }, this.retryMs);
     this.#retry.unref?.();
   }
   async #reconnect() {
-    if (this.#closed || this.#online || this.#connecting) return;
+    if (this.#closed || this.#suspended || this.#online || this.#connecting) return;
     this.#connecting = (async () => {
       await this.#worker?.close().catch(error => { if (this.#worker.status().pid) throw error; });
-      if (this.#closed) return;
+      if (this.#closed || this.#suspended) return;
       await this.#launch();
       const result = await this.#worker.request('discover');
       const devices = Array.isArray(result) ? result : result.devices;
@@ -50,7 +52,7 @@ export class PersistentFrameAdapter extends EventEmitter {
       for (const params of this.#controls.values()) await this.#worker.request('control', params);
       if (this.#frame) await this.#worker.request('frame', this.#frame);
       if (this.#power?.control === 'sleep') await this.#worker.request('control', this.#power);
-      if (this.#closed) { await this.#worker.close(); return; }
+      if (this.#closed || this.#suspended) return;
       this.#online = true; this.#failure = null; this.#publish(opened, device);
     })().catch(error => this.#offline(error)).finally(() => { this.#restoring = false; this.#connecting = null; this.#schedule(); });
     await this.#connecting;
@@ -69,6 +71,7 @@ export class PersistentFrameAdapter extends EventEmitter {
         const result = await this.#worker.request(method, params);
         this.#online = true; this.#failure = null; this.#publish(result, this.#device); return result;
       } catch (error) {
+        if (!this.keepConnected) throw error;
         await this.#offline(error);
         return { layout: this.#metadata.layout, warnings: [] };
       }
@@ -93,6 +96,19 @@ export class PersistentFrameAdapter extends EventEmitter {
       catch (error) { await this.#offline(error); }
     }
     return { submitMs: 0, virtual: true };
+  }
+  async setHostRunning(running) {
+    if (this.#closed || this.#suspended === !running) return;
+    this.#suspended = !running;
+    if (running) {
+      await this.#reconnect();
+      return;
+    }
+    clearTimeout(this.#retry); this.#retry = null;
+    this.#online = false; this.#failure = null; this.#publish();
+    await this.#connecting;
+    await this.#worker?.close();
+    this.#worker = undefined;
   }
   async close() {
     this.#closed = true; clearTimeout(this.#retry); this.#retry = null;

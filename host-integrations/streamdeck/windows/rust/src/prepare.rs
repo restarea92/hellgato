@@ -163,13 +163,89 @@ pub fn prepare_bundled_layout(
             Ok(bytes)
         })
         .transpose()?;
-    prepare_bytes(
+    let result = prepare_bytes(
         executable,
         &host_digest,
         read(proxy)?,
         discovered,
         lineup_bytes,
-    )
+        Some(digest(&bundled)),
+    )?;
+    if let Some(lineup) = lineup {
+        if let Some(result) = save_verified_stamps(executable, proxy, plan, lineup) {
+            result?;
+        }
+    }
+    Ok(result)
+}
+
+// File systems without stable file identities fall back to content verification.
+fn save_verified_stamps(
+    executable: &Path,
+    proxy: &Path,
+    plan: &Path,
+    lineup: &Path,
+) -> Option<Result<()>> {
+    use std::io::Read;
+    let folder = executable.parent()?;
+    let manifest_path = folder.join(MANIFEST);
+    let original = fs::read(&manifest_path).ok()?;
+    let mut manifest = parse_owned_manifest(&original).ok()?;
+    let mut stamps = serde_json::Map::new();
+    for (name, path, expected) in [
+        (
+            "host",
+            executable.to_owned(),
+            manifest["executableSha256"].as_str()?,
+        ),
+        (
+            "sourceProxy",
+            proxy.to_owned(),
+            manifest["files"][DLL].as_str()?,
+        ),
+        (
+            "sourcePlan",
+            plan.to_owned(),
+            manifest["sourcePlanSha256"].as_str()?,
+        ),
+        (DLL, folder.join(DLL), manifest["files"][DLL].as_str()?),
+        (PLAN, folder.join(PLAN), manifest["files"][PLAN].as_str()?),
+        (
+            LINEUP,
+            folder.join(LINEUP),
+            manifest["files"][LINEUP].as_str()?,
+        ),
+    ] {
+        let mut file = fs::File::open(path).ok()?;
+        let before = crate::prepare_stamp::stamp(&file)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        if before != crate::prepare_stamp::stamp(&file)? || digest(&bytes) != expected {
+            return None;
+        }
+        stamps.insert(name.to_owned(), before);
+    }
+    let desired = fs::read(lineup).ok()?;
+    let installed = fs::read(folder.join(LINEUP)).ok()?;
+    if !installed.starts_with(&desired)
+        || digest(&installed) != manifest["files"][LINEUP].as_str()?
+    {
+        return None;
+    }
+    let worker = std::env::current_exe().ok()?;
+    let bundle = worker.parent()?.parent()?.join("bundle-manifest.json");
+    stamps.insert(
+        "bundle".to_owned(),
+        crate::prepare_stamp::stamp(&fs::File::open(bundle).ok()?)?,
+    );
+    let receipt = json!({"schema":1, "lineup":digest(&desired), "files":stamps});
+    if manifest["verifiedInputs"] != receipt && fs::read(&manifest_path).ok()? == original {
+        manifest["verifiedInputs"] = receipt;
+        let mut update = BTreeMap::new();
+        update.insert(MANIFEST, serde_json::to_vec_pretty(&manifest).ok()?);
+        return Some(replace_files(folder, &update));
+    }
+    Some(Ok(()))
 }
 
 pub fn prepare_with_lineup(
@@ -193,7 +269,7 @@ pub fn prepare_with_lineup(
     }
     let (proxy, plan) = (read(proxy)?, read(plan)?);
     let lineup = lineup.map(read).transpose()?;
-    prepare_bytes(executable, expected, proxy, plan, lineup)
+    prepare_bytes(executable, expected, proxy, plan, lineup, None)
 }
 
 fn prepare_bytes(
@@ -202,6 +278,7 @@ fn prepare_bytes(
     proxy: Vec<u8>,
     plan: Vec<u8>,
     lineup: Option<Vec<u8>>,
+    source_plan_digest: Option<String>,
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
@@ -237,10 +314,17 @@ fn prepare_bytes(
         .parent()
         .ok_or_else(|| HostError::new("HOST_PATH", "Missing host directory"))?;
     let mut record = json!({"owner":OWNER,"executableSha256":expected.to_ascii_lowercase(),"files":{"version.dll":digest(&proxy),"HellgatoStartup.plan":digest(&plan)}});
+    if let Some(source) = source_plan_digest {
+        record["sourcePlanSha256"] = json!(source);
+    }
     if let Some(bytes) = &lineup {
         record["files"][LINEUP] = json!(digest(bytes));
     }
-    if validate_owned(folder)?.as_ref() == Some(&record) {
+    let mut existing = validate_owned(folder)?;
+    if let Some(fields) = existing.as_mut().and_then(Value::as_object_mut) {
+        fields.remove("verifiedInputs");
+    }
+    if existing.as_ref() == Some(&record) {
         return Ok(json!({"prepared":true,"changed":false}));
     }
     #[cfg(windows)]
