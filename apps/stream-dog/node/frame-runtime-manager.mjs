@@ -539,7 +539,8 @@ export class FrameRuntimeManager {
           id: params.id, name: params.name, offset: params.offset,
           ...(action === 'backup-create' ? { device: { id: device.id, adapterId: device.adapterId, modelId: device.modelId,
             name: device.displayName, serial }, streamDeckRoot: this.#config.streamDeckDataRoot ?? resolve(process.env.APPDATA, 'Elgato/StreamDeck'),
-            settingsPath: owner.#config.settingsPath, destination: params.destination } : {}) };
+            settingsPath: owner.#config.settingsPath, destination: params.destination,
+            includePluginFiles: params.includePluginFiles } : {}) };
         this.#backups = { ...this.#backups, serial, busy: true, error: null, lastPath: null, skippedLinks: [] };
         const worker = new Worker(new URL('./frame-device-backup-worker.mjs', import.meta.url), { workerData: task });
         this.#backupTask = new Promise((yes, no) => {

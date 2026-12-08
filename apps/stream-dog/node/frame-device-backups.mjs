@@ -142,7 +142,62 @@ async function copyTree(source, target, backup, ancestors = new Set()) {
   return true;
 }
 
-export async function createDeviceBackup({ root, device, streamDeckRoot, settingsPath, destination, includeRegistry = true }) {
+const marketplaceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function optionalMetadata(path, observations) {
+  try {
+    const info = await sourceStat(path, observations);
+    if (info.isFile() && info.size <= 4n * 1024n * 1024n) return await json(path);
+  } catch (error) {
+    if (!missing(error) && !(error instanceof SyntaxError)) throw error;
+  }
+  return null;
+}
+
+async function pluginInventory(source, backup) {
+  const folder = join(source, 'Plugins');
+  const names = await sourceEntries(folder, backup.directories).catch(error => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  if (!names.length) return [];
+  const marketplace = await optionalMetadata(join(source, 'Marketplace/cache.json'), backup.observations);
+  const products = new Map();
+  for (const item of Array.isArray(marketplace?.product_mapping) ? marketplace.product_mapping : []) {
+    if (item?.Type !== 'Plugin' || typeof item.UUID !== 'string' ||
+        typeof item.ProductID !== 'string' || !marketplaceId.test(item.ProductID)) continue;
+    const id = item.UUID.toLowerCase(), product = item.ProductID.toLowerCase();
+    products.set(id, !products.has(id) || products.get(id) === product ? product : null);
+  }
+  const plugins = [];
+  for (const name of names) {
+    if (!name.toLowerCase().endsWith('.sdplugin')) continue;
+    const id = name.slice(0, -'.sdPlugin'.length);
+    const path = join(folder, name), entry = await lstat(path);
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    const linked = entry.isSymbolicLink();
+    const resolved = await realpath(path).catch(error => { if (linked && missing(error)) return null; throw error; });
+    if (!resolved) {
+      backup.brokenLinks.push(path);
+      plugins.push({ id, source: 'local', path, linked, targetPath: null, available: false });
+      continue;
+    }
+    if (!(await sourceStat(path, backup.observations)).isDirectory()) continue;
+    const manifest = await optionalMetadata(join(path, 'manifest.json'), backup.observations);
+    const product = linked ? null : products.get(id.toLowerCase());
+    const details = {
+      ...(typeof manifest?.Name === 'string' ? { name: manifest.Name } : {}),
+      ...(typeof manifest?.Version === 'string' ? { version: manifest.Version } : {}),
+    };
+    plugins.push(product ? { id, source: 'marketplace', ...details,
+      marketplaceUrl: `https://marketplace.elgato.com/product/${product}` }
+      : { id, source: 'local', ...details, path, linked, ...(linked ? { targetPath: resolved } : {}), available: true });
+  }
+  return plugins;
+}
+
+export async function createDeviceBackup({ root, device, streamDeckRoot, settingsPath, destination, includeRegistry = true, includePluginFiles = false }) {
+  requireValue(typeof includePluginFiles === 'boolean', 'Invalid plugin file option');
   const folder = await directory(root, device.serial);
   const entries = await index(folder), id = randomUUID(), createdAt = new Date().toISOString();
   const parent = destination ? resolve(destination) : folder;
@@ -180,10 +235,12 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       }
     }
     requireValue(profiles > 0, 'No Stream Deck profiles belong to the selected device');
+    const plugins = await pluginInventory(source, backup);
     const shared = [];
     const excluded = new Set(['ProfilesV3', 'BackupV3', 'logs', 'Dumps', 'Sentry', 'NodeJS']);
     for (const name of await sourceEntries(source, backup.directories)) {
       if (excluded.has(name)) continue;
+      if (name.toLowerCase() === 'plugins' && !includePluginFiles) continue;
       if (await copyTree(join(source, name), join(staging, 'StreamDeck', name), { ...backup, skippedLinks })) shared.push(name);
     }
     await copyTree(settingsPath, join(staging, 'Hellgato/settings.json'), backup);
@@ -203,9 +260,9 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       throw new Error(changedSource);
     }
     const createdLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt));
-    const entry = { id, name: createdLabel, createdAt, createdLabel, device,
+    const entry = { id, name: createdLabel, createdAt, createdLabel, device, includePluginFiles,
       profiles, shared, skippedLinks, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
-    await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, files });
+    await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, plugins, files });
     await rename(staging, target);
     cleanupWorkspace = false;
     if (!destination) {

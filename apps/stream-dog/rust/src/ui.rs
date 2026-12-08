@@ -44,6 +44,7 @@ pub struct View {
     samples: BTreeMap<String, (Instant, u64, f64)>,
     error_seen: Option<(String, Instant)>,
     backup_serial: String,
+    include_plugin_files: bool,
     rename_backup: Option<(String, String)>,
     delete_backup: Option<(String, String)>,
     remove_adapter: Option<String>,
@@ -186,6 +187,7 @@ impl View {
             samples: BTreeMap::new(),
             error_seen: None,
             backup_serial: String::new(),
+            include_plugin_files: false,
             rename_backup: None,
             delete_backup: None,
             remove_adapter: None,
@@ -541,7 +543,7 @@ impl View {
                     Page::Backups=>{
                         ui.heading("기기 백업");ui.add_space(8.0);
                         ui.label(selected.map(|device|string(device,"displayName")).unwrap_or("기기를 선택하세요."));
-                        ui.weak("선택한 기기의 프로필과 공용 플러그인·아이콘·설정을 함께 백업합니다.");
+                        ui.weak("기본 백업에는 프로필, 아이콘, 설정과 플러그인 목록이 포함됩니다.");
                         ui.weak("Stream Deck가 실행 중이어도 백업할 수 있습니다.");
                         let serial=string(&session["settings"]["identity"],"childSerial");
                         let params = device_params(device, json!({}));
@@ -551,9 +553,16 @@ impl View {
                             self.backup_serial=serial.into();self.rename_backup=None;self.delete_backup=None;
                             actions.push(Action::Api("backup-list",params.clone()));
                         }
-                        ui.add_space(12.0);ui.horizontal_wrapped(|ui|{
-                            if self.button(ui,"backup-create","기본 위치에 백업",enabled){actions.push(Action::Api("backup-create",params.clone()));}
-                            if self.button(ui,"backup-external","다른 위치에 백업…",enabled){actions.push(Action::BackupElsewhere(params.clone()));}
+                        ui.add_space(12.0);
+                        let full = ui.add_enabled(enabled, egui::Checkbox::new(&mut self.include_plugin_files, "전체 백업 (플러그인 파일 포함)"));
+                        self.hitboxes.insert("backup-full".into(), full.rect);
+                        let mut create_params = params.clone();
+                        if self.include_plugin_files {
+                            create_params["includePluginFiles"] = json!(true);
+                        }
+                        ui.horizontal_wrapped(|ui|{
+                            if self.button(ui,"backup-create","기본 위치에 백업",enabled){actions.push(Action::Api("backup-create",create_params.clone()));}
+                            if self.button(ui,"backup-external","다른 위치에 백업…",enabled){actions.push(Action::BackupElsewhere(create_params.clone()));}
                             if self.button(ui,"backup-refresh","새로고침",enabled){actions.push(Action::Api("backup-list",params.clone()));}
                         });
                         if busy{ui.horizontal(|ui|{ui.spinner();ui.label("백업 처리 중…");});}
@@ -565,6 +574,7 @@ impl View {
                         if string(backups,"serial")==serial {
                             if let Some(path)=backups["directory"].as_str(){ui.add_space(8.0);ui.weak(format!("기본 위치  {path}"));}
                             for (index,entry) in backups["entries"].as_array().into_iter().flatten().enumerate(){ui.add_space(10.0);card(ui,string(entry,"name"),|ui|{
+                                ui.weak(if entry["includePluginFiles"] == false { "기본 백업" } else { "전체 백업" });
                                 ui.weak(format!("{} · 프로필 {}개 · 파일 {}개 · {:.1} MB",string(entry,"createdLabel"),entry["profiles"].as_u64().unwrap_or(0),entry["fileCount"].as_u64().unwrap_or(0),entry["bytes"].as_f64().unwrap_or(0.0)/1048576.0));
                                 let id=string(entry,"id");let mut command=params.clone();command["id"]=json!(id);
                                 ui.horizontal_wrapped(|ui|{
