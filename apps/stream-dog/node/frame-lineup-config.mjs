@@ -6,6 +6,11 @@ const RECORD_BYTES = 128;
 const MODEL_ID = /^[A-Z0-9]{9}$/;
 const integer = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high;
 
+export function hostKnobBrightness(adapter) {
+  // Older bundled N4 Pro packages predate declarative host controls.
+  return adapter.hostControls?.knobBrightness ?? (adapter.id === 'mirabox' && !adapter.driver);
+}
+
 export function lineupFromAdapter(adapter) {
   const { target } = adapter;
   const lineup = target.lineup;
@@ -22,7 +27,7 @@ export function lineupFromAdapter(adapter) {
       !integer(geometry.keyWidth, 1, 8192) || !integer(geometry.keyHeight, 1, 8192)) {
     throw new TypeError(`Unsupported Stream Deck Plus lineup: ${adapter.id}`);
   }
-  return { adapterId: adapter.id, modelId: lineup.modelId, name, vendorId: lineup.vendorId,
+  return { adapterId: adapter.id, knobBrightness: hostKnobBrightness(adapter), modelId: lineup.modelId, name, vendorId: lineup.vendorId,
     productId: target.config.productId, rows: geometry.rows, columns: geometry.columns,
     keyWidth: geometry.keyWidth, keyHeight: geometry.keyHeight,
     encoders: geometry.encoderCount, touchWidth: geometry.touchWidth, touchHeight: geometry.touchHeight };
@@ -48,7 +53,7 @@ export function collectDeviceLineups(adapters) {
     if (target.protocol === 'virtual-usb') {
       const geometry = target.geometry;
       const physicalModel = miraboxModelKey(adapter);
-      records.push({ adapterId: adapter.id, ...(physicalModel && { physicalModel }), modelId: modelIdForProduct(target.config.productId), name: geometry.productName,
+      records.push({ adapterId: adapter.id, knobBrightness: hostKnobBrightness(adapter), ...(physicalModel && { physicalModel }), modelId: modelIdForProduct(target.config.productId), name: geometry.productName,
         vendorId: 0x1209, productId: target.config.productId, rows: geometry.rows, columns: geometry.columns,
         keyWidth: geometry.keyWidth, keyHeight: geometry.keyHeight, encoders: geometry.encoderCount,
         touchWidth: geometry.touchWidth, touchHeight: geometry.touchHeight });
@@ -62,7 +67,7 @@ export function collectDeviceLineups(adapters) {
   for (const item of records) {
     const shared = item.physicalModel && physicalModels.get(item.physicalModel);
     if (shared) {
-      const fields = ['modelId', 'vendorId', 'productId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'encoders', 'touchWidth', 'touchHeight'];
+      const fields = ['modelId', 'vendorId', 'productId', 'rows', 'columns', 'keyWidth', 'keyHeight', 'encoders', 'touchWidth', 'touchHeight', 'knobBrightness'];
       if (!fields.every(key => shared[key] === item[key])) throw new TypeError('Conflicting host geometry for the same Mirabox USB model');
       shared.adapterIds.push(item.adapterId);
       continue;
@@ -91,6 +96,7 @@ export function encodeLineups(adapters) {
     bytes.writeUInt8(item.columns, at + 84);
     bytes.writeUInt8(item.rows, at + 85);
     bytes.writeUInt8(item.encoders, at + 86);
+    bytes.writeUInt8(item.knobBrightness ? 1 : 0, at + 87);
     bytes.writeUInt16LE(item.keyWidth, at + 88);
     bytes.writeUInt16LE(item.keyHeight, at + 90);
     bytes.writeUInt16LE(item.touchWidth, at + 92);

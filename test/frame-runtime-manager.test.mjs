@@ -9,6 +9,8 @@ import { adapterFixture, deferred, until } from './helpers/frame-runtime-fixture
 
 async function managerFixture(t, { knobBrightness = false, vibration = false, physicalConnected = true, writeVibration = () => {}, streamLatency } = {}) {
   const fixture = await adapterFixture(t);
+  fixture.manifest.hostControls = { knobBrightness };
+  await fixture.save();
   const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
     builtInAdapters: [fixture.path], fake: true, retryMs: () => 5,
     legacyIdentityPath: join(fixture.root, 'legacy.json') };
@@ -188,6 +190,12 @@ test('native knob controls authenticate, save only final values and restore the 
   assert.equal(f.starts.length, 1);
   await f.manager.command('disconnect');
   assert.equal(f.manager.nativeState().available, false);
+  assert.equal(f.manager.nativeState().knobBrightnessSupported, true);
+  const offline = await (await fetch(api.url + '/state?serial=' + f.identity.childSerial, { headers })).json();
+  assert.equal(offline.knobBrightnessSupported, true);
+  assert.equal(offline.knobBrightness, 44);
+  const unknown = await (await fetch(api.url + '/state?serial=HGMOCK999999', { headers })).json();
+  assert.equal(unknown.available, false);
   assert.equal((await post({})).status, 400);
   const restarted = new FrameRuntimeManager(f.config, { createSession: f.createSession });
   t.after(() => restarted.close());

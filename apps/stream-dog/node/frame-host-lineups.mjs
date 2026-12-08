@@ -19,6 +19,14 @@ export async function hasPreparedHostLineups(config, lineups) {
     const { proxy, plan } = config.hostPreparation;
     const hostDigest = plan ? digest(await readFile(config.host.executable)) : config.host.executableSha256.toLowerCase();
     if (manifest.executableSha256 !== hostDigest) return false;
+    if (config.nativeUi) {
+      const ui = await readFile(join(directory, 'HellgatoNativeUiV2.dll'));
+      const descriptor = await readFile(join(directory, 'HellgatoNativeUi.json'));
+      if (digest(ui) !== manifest.files?.['HellgatoNativeUiV2.dll'] ||
+          digest(descriptor) !== manifest.files?.['HellgatoNativeUi.json'] ||
+          !ui.equals(await readFile(config.nativeUi.dllPath)) ||
+          JSON.parse(descriptor).runtimeConfig !== config.nativeUi.configPath) return false;
+    }
     const installed = await readFile(join(directory, file));
     if (!installed.subarray(0, lineups.length).equals(lineups) || manifest.files?.[file] !== digest(installed))
       return false;
@@ -49,6 +57,9 @@ export function createHostLineupVerifier(config, verify = hasPreparedHostLineups
     if (plan) Object.assign(files, { host: executable, sourcePlan: plan,
       'HellgatoStartup.plan': join(directory, 'HellgatoStartup.plan') });
     if (proxy) Object.assign(files, { sourceProxy: proxy, 'version.dll': join(directory, 'version.dll') });
+    if (config.nativeUi) Object.assign(files, { sourceUi: config.nativeUi.dllPath,
+      'HellgatoNativeUiV2.dll': join(directory, 'HellgatoNativeUiV2.dll'),
+      'HellgatoNativeUi.json': join(directory, 'HellgatoNativeUi.json') });
     if (config.hostPreparation.bundleManifest) files.bundle = config.hostPreparation.bundleManifest;
     const entries = Object.entries(files);
     async function snapshot() {
@@ -59,10 +70,10 @@ export function createHostLineupVerifier(config, verify = hasPreparedHostLineups
     }
     try {
       const stamps = await snapshot();
-      const key = JSON.stringify([executableSha256, entries, stamps]);
+      const key = JSON.stringify([executableSha256, config.nativeUi?.configPath, entries, stamps]);
       if (cached?.key === key && cached.lineups.equals(lineups)) return true;
       cached = undefined;
-      if (files.bundle && command && plan && proxy) {
+      if (!config.nativeUi && files.bundle && command && plan && proxy) {
         const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
         const receipt = manifest.verifiedInputs;
         if (manifest.owner === 'Hellgato.Startup.VERSION/1' && receipt?.schema === 1 &&
@@ -109,6 +120,8 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
     const argumentsList = ['--prepare', '--exe', executable, '--sha256', executableSha256,
       '--proxy', proxy, '--plan', plan, '--lineup', lineup];
+    if (config.nativeUi) argumentsList.push('--native-ui', config.nativeUi.dllPath,
+      '--native-config', config.nativeUi.configPath);
     async function prepare() {
       let stdout;
       try {

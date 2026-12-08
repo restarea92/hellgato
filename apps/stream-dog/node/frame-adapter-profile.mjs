@@ -8,7 +8,19 @@ export function inspectReplacementIds(ids, id) {
   return ids;
 }
 
+export function inspectHostControls(value) {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => key !== 'knobBrightness') ||
+      typeof value.knobBrightness !== 'boolean') throw new TypeError('Invalid host controls');
+  return { knobBrightness: value.knobBrightness };
+}
+
 export function inspectProfile(value) {
+  if (Object.hasOwn(value ?? {}, 'hostControls')) {
+    const { hostControls, ...definition } = value;
+    return { ...inspectProfile(definition), hostControls: inspectHostControls(hostControls) };
+  }
   if (Object.hasOwn(value ?? {}, 'replacesAdapters')) {
     const { replacesAdapters, ...definition } = value;
     const profile = inspectProfile(definition);

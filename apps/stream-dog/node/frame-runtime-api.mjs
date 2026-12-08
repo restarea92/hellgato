@@ -16,6 +16,9 @@ export async function createFrameRuntimeApi({ manager, token, port = 5345, onShu
       reply(403, { error: 'Runtime authentication required' }); return;
     }
     if (request.method === 'GET' && request.url === '/state') { reply(200, manager.nativeState()); return; }
+    if (request.method === 'GET' && /^\/state\?serial=HGMOCK[0-9]{6}$/.test(request.url)) {
+      reply(200, manager.nativeState(request.url.slice('/state?serial='.length))); return;
+    }
     if (request.method === 'GET' && request.url === '/api/state') { reply(200, manager.getState()); return; }
     if (request.method !== 'POST' || !['/api/command', '/control'].includes(request.url)) { reply(404, { error: 'Unknown runtime route' }); return; }
     try {

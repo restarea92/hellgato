@@ -14,6 +14,8 @@ const DLL: &str = "version.dll";
 const PLAN: &str = "HellgatoStartup.plan";
 const LINEUP: &str = "HellgatoLineup.bin";
 const MANIFEST: &str = "HellgatoStartup.json";
+const NATIVE_UI: &str = "HellgatoNativeUiV2.dll";
+const NATIVE_CONFIG: &str = "HellgatoNativeUi.json";
 fn lineup_needs_key_only(bytes: &[u8]) -> Result<bool> {
     let end = lineup_end(bytes, 0)?;
     Ok(bytes[12..end]
@@ -48,10 +50,12 @@ fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
         .as_object()
         .ok_or_else(|| HostError::new("HOST_OWNERSHIP", "Missing startup file inventory"))?;
     if value["owner"] != OWNER
-        || !(files.len() == 2 || files.len() == 3)
+        || !files
+            .keys()
+            .all(|name| [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG].contains(&name.as_str()))
         || !files.contains_key(DLL)
         || !files.contains_key(PLAN)
-        || (files.len() == 3 && !files.contains_key(LINEUP))
+        || (files.contains_key(NATIVE_UI) != files.contains_key(NATIVE_CONFIG))
         || !files.values().all(|hash| {
             hash.as_str()
                 .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -77,7 +81,7 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
         return Ok(None);
     }
     let value = parse_owned_manifest(&read(&path)?)?;
-    for name in [DLL, PLAN, LINEUP] {
+    for name in [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG] {
         if !value["files"].get(name).is_some() {
             continue;
         }
@@ -103,6 +107,49 @@ pub fn prepare_bundled_layout(
     plan: &Path,
     lineup: Option<&Path>,
 ) -> Result<Value> {
+    prepare_bundled_layout_with_ui(executable, expected, proxy, plan, lineup, None, None)
+}
+
+pub fn prepare_bundled_layout_with_ui(
+    executable: &Path,
+    expected: &str,
+    proxy: &Path,
+    plan: &Path,
+    lineup: Option<&Path>,
+    native_ui: Option<&Path>,
+    native_config: Option<&Path>,
+) -> Result<Value> {
+    let mut assets = BTreeMap::new();
+    match (native_ui, native_config) {
+        (Some(dll), Some(config))
+            if dll.is_absolute() && config.is_absolute() && lineup.is_some() =>
+        {
+            let bytes = read(dll)?;
+            if !bytes.starts_with(b"MZ")
+                || !bytes
+                    .windows(b"HellgatoInitializePrepared".len())
+                    .any(|part| part == b"HellgatoInitializePrepared")
+            {
+                return Err(HostError::new(
+                    "HOST_PLAN",
+                    "Native UI does not support prepared startup",
+                ));
+            }
+            assets.insert(NATIVE_UI, bytes);
+            assets.insert(
+                NATIVE_CONFIG,
+                serde_json::to_vec(&json!({"schemaVersion":1,"runtimeConfig":config}))
+                    .map_err(|error| HostError::new("HOST_PLAN", error.to_string()))?,
+            );
+        }
+        (None, None) => {}
+        _ => {
+            return Err(HostError::new(
+                "HOST_PATH",
+                "Prepared UI requires absolute DLL and runtime configuration paths and a lineup",
+            ))
+        }
+    }
     if !proxy.is_absolute() || !plan.is_absolute() || lineup.is_some_and(|p| !p.is_absolute()) {
         return Err(HostError::new(
             "HOST_PATH",
@@ -163,13 +210,14 @@ pub fn prepare_bundled_layout(
             Ok(bytes)
         })
         .transpose()?;
-    let result = prepare_bytes(
+    let result = prepare_bytes_with_assets(
         executable,
         &host_digest,
         read(proxy)?,
         discovered,
         lineup_bytes,
         Some(digest(&bundled)),
+        assets,
     )?;
     if let Some(lineup) = lineup {
         if let Some(result) = save_verified_stamps(executable, proxy, plan, lineup) {
@@ -280,6 +328,26 @@ fn prepare_bytes(
     lineup: Option<Vec<u8>>,
     source_plan_digest: Option<String>,
 ) -> Result<Value> {
+    prepare_bytes_with_assets(
+        executable,
+        expected,
+        proxy,
+        plan,
+        lineup,
+        source_plan_digest,
+        BTreeMap::new(),
+    )
+}
+
+fn prepare_bytes_with_assets(
+    executable: &Path,
+    expected: &str,
+    proxy: Vec<u8>,
+    plan: Vec<u8>,
+    lineup: Option<Vec<u8>>,
+    source_plan_digest: Option<String>,
+    assets: BTreeMap<&str, Vec<u8>>,
+) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
         let end = lineup_end(bytes, 112)?;
@@ -320,7 +388,23 @@ fn prepare_bytes(
     if let Some(bytes) = &lineup {
         record["files"][LINEUP] = json!(digest(bytes));
     }
+    for (name, bytes) in &assets {
+        record["files"][*name] = json!(digest(bytes));
+    }
     let mut existing = validate_owned(folder)?;
+    for name in assets.keys() {
+        if folder.join(name).exists()
+            && existing
+                .as_ref()
+                .and_then(|value| value["files"].get(*name))
+                .is_none()
+        {
+            return Err(HostError::new(
+                "HOST_OWNERSHIP",
+                format!("Existing startup file is not owned by Hellgato: {name}"),
+            ));
+        }
+    }
     if let Some(fields) = existing.as_mut().and_then(Value::as_object_mut) {
         fields.remove("verifiedInputs");
     }
@@ -334,7 +418,7 @@ fn prepare_bytes(
             "Close Stream Deck yourself before preparing startup support",
         ));
     }
-    let mut contents = BTreeMap::new();
+    let mut contents = assets;
     contents.insert(DLL, proxy);
     contents.insert(PLAN, plan);
     if let Some(bytes) = lineup {
@@ -381,7 +465,7 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
             file.write_all(bytes)?;
             file.sync_all()?;
         }
-        for name in [DLL, PLAN, LINEUP, MANIFEST] {
+        for name in [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG, MANIFEST] {
             if !contents.contains_key(name) {
                 continue;
             }
@@ -449,7 +533,7 @@ pub fn remove(executable: &Path) -> Result<Value> {
             "Close Stream Deck yourself before removing startup support",
         ));
     }
-    for name in [DLL, PLAN, LINEUP] {
+    for name in [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG] {
         if record["files"].get(name).is_none() {
             continue;
         }
@@ -472,6 +556,38 @@ pub fn remove(executable: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn prepared_ui_files_are_owned_and_removed_together() {
+        let folder = removal_fixture("native-ui");
+        let mut manifest = validate_owned(&folder).unwrap().unwrap();
+        let mut replacements = BTreeMap::new();
+        for (name, bytes) in [
+            (NATIVE_UI, b"ui".as_slice()),
+            (NATIVE_CONFIG, b"configuration".as_slice()),
+        ] {
+            replacements.insert(name, bytes.to_vec());
+            manifest["files"][name] = json!(digest(bytes));
+        }
+        replacements.insert(MANIFEST, serde_json::to_vec(&manifest).unwrap());
+        replace_files(&folder, &replacements).unwrap();
+        for (name, bytes) in &replacements {
+            assert_eq!(fs::read(folder.join(name)).unwrap(), *bytes);
+        }
+        assert!(validate_owned(&folder).unwrap().is_some());
+        let mut incomplete = manifest.clone();
+        incomplete["files"]
+            .as_object_mut()
+            .unwrap()
+            .remove(NATIVE_CONFIG);
+        assert!(parse_owned_manifest(&serde_json::to_vec(&incomplete).unwrap()).is_err());
+        fs::write(folder.join(NATIVE_CONFIG), b"foreign").unwrap();
+        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
+        remove(&folder.join("StreamDeck.exe")).unwrap();
+        assert!(!folder.join(NATIVE_UI).exists());
+        assert_eq!(fs::read(folder.join(NATIVE_CONFIG)).unwrap(), b"foreign");
+        clean_removal_fixture(folder);
+    }
 
     #[test]
     fn only_button_only_records_require_the_key_base() {

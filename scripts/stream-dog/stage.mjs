@@ -74,7 +74,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   writeJson(resolve(adapterRoot, 'adapter.json'), { schemaVersion: 1, kind: 'hellgato-frame-adapter', protocolVersion: 1,
     id: 'mirabox', name: 'Mirabox N4 Pro', version: '0.1.0', license: 'MIT', platforms: ['win32'], architectures: ['x64'],
     entry: { command: 'HellgatoMiraboxRustWorker.exe', args: ['--dll', '${root}/vendor/transport.dll', ...(usbip ? ['--usb-serial-identity'] : [])], fakeArgs: ['--fake'] },
-    files: inventory(adapterRoot), hostTarget: target });
+    files: inventory(adapterRoot), hostTarget: target, hostControls: { knobBrightness: true } });
   const simulator = resolve(destination, 'adapters/simulator');
   cpSync(resolve(root, 'adapters/simulator/worker.mjs'), resolve(simulator, 'worker.mjs'));
   const simulatorTarget = structuredClone(target);

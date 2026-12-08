@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeLineups } from '../apps/stream-dog/node/frame-lineup-config.mjs';
+import { inspectProfile } from '../apps/stream-dog/node/frame-adapter-profile.mjs';
+
+test('HGA host control support is explicit and travels in the prepared model record', () => {
+  const profile = { schemaVersion: 3, kind: 'hellgato-device-profile', driver: 'mirabox',
+    id: 'custom-n4', name: 'Custom N4', version: '1.0.0', vendorId: 0x5548, productId: 0x1021,
+    hostControls: { knobBrightness: true } };
+  const adapter = { ...inspectProfile(profile), target: target() };
+  delete adapter.target.lineup;
+  adapter.target.protocol = 'virtual-usb';
+  adapter.target.config.productId = 2;
+  assert.equal(encodeLineups([adapter])[12 + 87], 1);
+  adapter.hostControls.knobBrightness = false;
+  assert.equal(encodeLineups([adapter])[12 + 87], 0);
+  delete adapter.hostControls;
+  assert.equal(encodeLineups([adapter])[12 + 87], 0);
+  for (const controls of [true, [], { knobBrightness: 'yes' }, { knobBrightness: true, other: true }])
+    assert.throws(() => inspectProfile({ ...profile, hostControls: controls }), /host controls/);
+});
 
 const target = () => ({ lineup: { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 },
   geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120,

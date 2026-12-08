@@ -27,12 +27,14 @@ fn main() {
                 &PathBuf::from(values.get("--config").ok_or("--config is required")?),
             )
             .map_err(|error| error.to_string()),
-            "--prepare" => hellgato_windows_host::prepare::prepare_bundled_layout(
+            "--prepare" => hellgato_windows_host::prepare::prepare_bundled_layout_with_ui(
                 &exe,
                 digest,
                 &PathBuf::from(values.get("--proxy").ok_or("--proxy is required")?),
                 &PathBuf::from(values.get("--plan").ok_or("--plan is required")?),
                 values.get("--lineup").map(PathBuf::from).as_deref(),
+                values.get("--native-ui").map(PathBuf::from).as_deref(),
+                values.get("--native-config").map(PathBuf::from).as_deref(),
             )
             .map_err(|error| error.to_string()),
             _ => Err("Use --probe, --attach, or --prepare".into()),

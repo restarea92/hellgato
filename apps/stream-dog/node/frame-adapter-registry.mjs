@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { inspectProfile, inspectReplacementIds } from './frame-adapter-profile.mjs';
+import { inspectProfile, inspectReplacementIds, inspectHostControls } from './frame-adapter-profile.mjs';
 import { collectDeviceLineups, lineupFromAdapter, miraboxModelKey, modelIdForProduct, preferredUsbProductId } from './frame-lineup-config.mjs';
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -77,7 +77,7 @@ export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platfo
     validateTarget(value.id, target);
   }
   return { manifestPath: path, manifestHash, id: value.id, name: value.name, version: value.version,
-    replacesAdapters, target: structuredClone(target), ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
+    replacesAdapters, hostControls: inspectHostControls(value.hostControls), target: structuredClone(target), ...(value.hostTargetRef ? { hostTargetRef: value.hostTargetRef } : {}), command: value.entry.command === '@runtime/node' ? nodeCommand : files.get(value.entry.command), args: argumentsFor(value.entry.args ?? []),
     fakeArgs: value.entry.fakeArgs ? argumentsFor(value.entry.fakeArgs) : undefined, cwd: root,
     license: typeof value.license === 'string' ? value.license : '' };
 }
