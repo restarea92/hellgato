@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.6.3
+
+### Patch Changes
+
+- 8efb410: Save plugin information in standard device backups and offer Full Backup to include plugin files (release issue #93)
+
 ## 0.6.2
 
 ### Patch Changes
