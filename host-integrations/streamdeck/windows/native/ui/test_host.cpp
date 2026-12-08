@@ -1,4 +1,6 @@
+#define HELLGATO_NATIVE_UI_TEST
 #include "native_ui.cpp"
+#include <QTemporaryDir>
 
 #include <QEventLoop>
 #include <QTcpServer>
@@ -371,10 +373,61 @@ int main(int argc, char **argv) {
         const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
         results["newVibrationSessionHasUnknownState"] = on && off && on->isVisible() && off->isVisible() &&
             on->isEnabled() && off->isEnabled() && !on->isChecked() && !off->isChecked();
-        QTextStream(stdout) << QJsonDocument(results).toJson(QJsonDocument::Compact) << '\n';
-        bool passed = true;
-        for (const auto &value : results) if (!value.toBool()) passed = false;
-        app.exit(passed ? 0 : 1);
+        delete extension;
+        extension = nullptr;
+        state["serial"] = "HGMOCK000003";
+        state["hostModelId"] = "SDOG00001";
+        state["knobBrightnessSupported"] = true;
+        state["available"] = false;
+        state["connected"] = false;
+        state["knobBrightness"] = 42;
+        auto *temporary = new QTemporaryDir();
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, [temporary] { delete temporary; });
+        const auto save = [](const QString &path, const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const auto runtimePath = temporary->filePath("runtime.json");
+        save(runtimePath, QJsonDocument(QJsonObject{{"endpoint", endpoint}, {"token", token}}).toJson());
+        const auto preparedPath = temporary->filePath("HellgatoNativeUi.json");
+        save(preparedPath, QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"runtimeConfig", runtimePath}}).toJson());
+        QByteArray lineup(12 + 128 + 112, '\0');
+        std::memcpy(lineup.data(), "HGLINE1\0", 8);
+        lineup[8] = 1;
+        std::memcpy(lineup.data() + 12, "SDOG00001", 9);
+        lineup[12 + 87] = 1;
+        save(temporary->filePath("HellgatoLineup.bin"), lineup);
+        const auto path = preparedPath.toStdWString();
+        results["preparedInitializationQueued"] = HellgatoInitializePrepared(const_cast<wchar_t *>(path.c_str())) == 0;
+        QTimer::singleShot(1500, &app, [&, temporary, save, runtimePath, preparedPath] {
+            auto *row = window.findChild<QWidget *>("hellgatoKnobBrightnessRow");
+            auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
+            results["preparedUiRestoresWithoutPhysicalReconnect"] = row && row->isVisible() && slider &&
+                !slider->isEnabled() && slider->value() == 42;
+            state["hostModelId"] = "SDOG00002";
+            QTimer::singleShot(1200, &app, [&, save, runtimePath, preparedPath] {
+                auto *row = window.findChild<QWidget *>("hellgatoKnobBrightnessRow");
+                results["undeclaredModelHasNoSlider"] = row && !row->isVisible();
+                state["hostModelId"] = "SDOG00001";
+                state["available"] = true;
+                state["connected"] = true;
+                token = QString(40, 'z');
+                save(runtimePath, QJsonDocument(QJsonObject{{"endpoint", endpoint}, {"token", token}}).toJson());
+                QTimer::singleShot(1200, &app, [&, preparedPath] {
+                    auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
+                    results["preparedUiRefreshesRuntimeToken"] = slider && slider->isEnabled() && slider->value() == 42;
+                    const auto path = preparedPath.toStdWString();
+                    HellgatoInitializePrepared(const_cast<wchar_t *>(path.c_str()));
+                    QTimer::singleShot(1200, &app, [&] {
+                        results["preparedReinitializationKeepsOneRow"] = window.findChildren<QWidget *>("hellgatoKnobBrightnessRow").size() == 1;
+                        QTextStream(stdout) << QJsonDocument(results).toJson(QJsonDocument::Compact) << '\n';
+                        bool passed = true;
+                        for (const auto &value : results) if (!value.toBool()) passed = false;
+                        app.exit(passed ? 0 : 1);
+                    });
+                });
+            });
+        });
     });
     return app.exec();
 }

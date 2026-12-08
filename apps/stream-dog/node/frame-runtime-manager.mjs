@@ -1,5 +1,5 @@
 import { createHostLineupVerifier, prepareHostLineups } from './frame-host-lineups.mjs';
-import { encodeLineups } from './frame-lineup-config.mjs';
+import { encodeLineups, hostKnobBrightness, modelIdForProduct } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -298,12 +298,23 @@ export class FrameRuntimeManager {
   #nativeFastInputInterval() {
     return this.#closing || this.#config.fake || !this.#config.nativeUi ? null : this.#settings.fastInputIntervalMs;
   }
-  nativeState() {
+  nativeState(serial) {
+    if (serial && serial !== this.#settings.identity.childSerial) {
+      const owner = [...this.#children.values()].find(child => child.#settings.identity.childSerial === serial);
+      return owner?.nativeState() ?? { serial, available: false, connected: false };
+    }
     const session = this.#sessionState;
+    let hostModelId = '', knobBrightnessSupported = false;
+    try {
+      const adapter = this.#registry.resolve(this.#settings.selectedAdapterId);
+      hostModelId = adapter.target.lineup?.modelId ??
+        (adapter.target.protocol === 'virtual-usb' ? modelIdForProduct(adapter.target.config.productId) : '');
+      knobBrightnessSupported = hostKnobBrightness(adapter);
+    } catch { /* A removed package cannot declare host controls. */ }
     const physical = session?.deviceConnected === true && this.#supervisor.status().state === 'running';
     const available = physical && session.knobBrightnessSupported === true;
     const vibration = physical && session.vibrationSupported === true;
-    return { serial: this.#settings.identity.childSerial, model: session?.modelId ?? '',
+    return { serial: this.#settings.identity.childSerial, model: session?.modelId ?? '', hostModelId, knobBrightnessSupported,
       connected: session?.deviceConnected === true || this.#settings.keepConnected && session?.networkListening === true && this.#supervisor.status().state === 'running', hostConnected: session?.hostConnected === true,
       networkListening: session?.networkListening === true, connectionDesired: this.#supervisor.status().desired,
       fastInputIntervalMs: this.#nativeFastInputInterval(),

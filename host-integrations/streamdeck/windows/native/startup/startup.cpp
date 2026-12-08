@@ -968,6 +968,29 @@ void prepare_model() {
 #endif
 }
 
+DWORD WINAPI initialize_native_controls(void*) {
+    wchar_t path[32768]{};
+    const DWORD length = GetModuleFileNameW(gModule, path, static_cast<DWORD>(std::size(path)));
+    if (!length || length >= std::size(path)) return 1;
+    auto* name = wcsrchr(path, L'\\');
+    if (!name) return 1;
+    const size_t capacity = std::size(path) - (++name - path);
+    if (wcscpy_s(name, capacity, L"HellgatoNativeUiV2.dll")) return 1;
+    // The GUI registration gate runs after host identity and layout validation.
+    const auto module = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!module) return 1;
+    using Initialize = DWORD(WINAPI*)(void*);
+    const auto initialize = reinterpret_cast<Initialize>(GetProcAddress(module, "HellgatoInitializePrepared"));
+    if (!initialize || wcscpy_s(name, capacity, L"HellgatoNativeUi.json")) return 1;
+    const ULONGLONG deadline = GetTickCount64() + 30000;
+    do {
+        const DWORD result = initialize(path);
+        if (result != 1) return result;
+        Sleep(100);
+    } while (GetTickCount64() < deadline);
+    return 1;
+}
+
 LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
     if (!exception || exception->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT)
         return EXCEPTION_CONTINUE_SEARCH;
@@ -988,6 +1011,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
             construct(originalContext, originalRange);
             register_stream_dog_gui(stack);
             InterlockedExchange(&gGuiRegistered, 1);
+            QueueUserWorkItem(initialize_native_controls, nullptr, WT_EXECUTEDEFAULT);
             if (gUsbRegistered) publish(kReady);
         } catch (const Failure& failure) {
             InterlockedExchange(&gLineupFailure, 1);

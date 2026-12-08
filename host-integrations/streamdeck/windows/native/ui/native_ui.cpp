@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -27,6 +29,7 @@
 #include <QVBoxLayout>
 
 #include <memory>
+#include <cstring>
 #include <vector>
 
 #include "fast_input_interval.h"
@@ -188,6 +191,11 @@ private:
     }
 
     bool selected(QWidget *page) const { return selectedSerial(page) == config_["serial"].toString(); }
+    bool knobSupported() const {
+        if (!config_.contains("preparedModels")) return true;
+        return state_["serial"] == config_["serial"] && state_["knobBrightnessSupported"].toBool() &&
+            config_["preparedModels"].toObject()[state_["hostModelId"].toString()].toBool();
+    }
     bool ready() const {
         return state_["serial"].toString() == config_["serial"].toString() &&
                state_["available"].toBool() && state_["connected"].toBool();
@@ -234,7 +242,9 @@ private:
         statePending_ = true;
         const auto epoch = configEpoch_;
         const auto vibrationRevision = vibrationRevision_;
-        auto *reply = network_.get(request("/state"));
+        const auto route = config_.contains("preparedModels")
+            ? QStringLiteral("/state?serial=") + config_["serial"].toString() : QStringLiteral("/state");
+        auto *reply = network_.get(request(route));
         connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, vibrationRevision] {
             statePending_ = false;
             if (epoch != configEpoch_ || vibrationRevision != vibrationRevision_) {
@@ -298,14 +308,14 @@ private:
     }
 
     void queueControl(DeviceControls *entry, int value, bool persist) {
-        if (!entry->page || !selected(entry->page) || !ready()) return;
+        if (!entry->page || !selected(entry->page) || !knobSupported() || !ready()) return;
         entry->pendingValue = value;
         entry->pendingPersist = persist;
         entry->editing = true;
     }
 
     void flushControl() {
-        if (controlPending_ || !ready()) return;
+        if (controlPending_ || !knobSupported() || !ready()) return;
         for (const auto &controls : controls_) {
             auto *entry = controls.get();
             if (!entry->page || !selected(entry->page) || entry->pendingValue < 0) continue;
@@ -316,7 +326,13 @@ private:
             QJsonObject payload{{"serial", config_["serial"]}, {"action", "knobBrightness"},
                                 {"value", value}, {"persist", persist}};
             auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
-            connect(reply, &QNetworkReply::finished, this, [this, reply, entry, value, persist] {
+            const auto epoch = configEpoch_;
+            connect(reply, &QNetworkReply::finished, this, [this, reply, entry, value, persist, epoch] {
+                if (epoch != configEpoch_) {
+                    controlPending_ = false;
+                    reply->deleteLater();
+                    return;
+                }
                 const auto result = QJsonDocument::fromJson(reply->readAll()).object();
                 const bool success = reply->error() == QNetworkReply::NoError && result["ok"].toBool();
                 controlPending_ = false;
@@ -521,10 +537,10 @@ private:
             auto *entry = controls.get();
             if (!entry->page) continue;
             const bool matching = selected(entry->page);
-            entry->brightness->setVisible(matching);
-            entry->brightness->setEnabled(matching && ready());
+            entry->brightness->setVisible(matching && knobSupported());
+            entry->brightness->setEnabled(matching && knobSupported() && ready());
             entry->label->setText(labelText());
-            if (ready() && !entry->editing && entry->pendingValue < 0 && !entry->slider->isSliderDown()) {
+            if (state_["serial"] == config_["serial"] && !entry->editing && entry->pendingValue < 0 && !entry->slider->isSliderDown()) {
                 QSignalBlocker block(entry->slider);
                 entry->slider->setValue(state_["knobBrightness"].toInt(100));
             }
@@ -556,6 +572,44 @@ private:
     }
 
     void refresh() {
+        const auto runtimePath = config_["runtimeConfig"].toString();
+        if (!runtimePath.isEmpty()) {
+            QFile runtime(runtimePath);
+            QJsonObject next;
+            if (runtime.open(QIODevice::ReadOnly) && runtime.size() <= 65536)
+                next = QJsonDocument::fromJson(runtime.readAll()).object();
+            const QUrl endpoint(next["endpoint"].toString());
+            const auto token = next["token"].toString();
+            bool validEndpoint = endpoint == QUrl(QStringLiteral("http://127.0.0.1:5345"));
+#ifdef HELLGATO_NATIVE_UI_TEST
+            validEndpoint = endpoint.scheme() == "http" && endpoint.host() == "127.0.0.1" && endpoint.port() > 0;
+#endif
+            if (!validEndpoint || token.size() < 32 ||
+                token.contains(QRegularExpression("\\s"))) {
+                state_ = QJsonObject();
+                revokeFastInput();
+                syncControls();
+                return;
+            }
+            QString serial = config_["serial"].toString();
+            for (auto *window : QApplication::topLevelWidgets()) {
+                for (auto *row : window->findChildren<QWidget *>("brightnessRow")) {
+                    const auto selected = selectedSerial(row->parentWidget());
+                    if (row->isVisible() && QRegularExpression("^HGMOCK[0-9]{6}$").match(selected).hasMatch())
+                        serial = selected;
+                }
+            }
+            if (config_["token"].toString() != token || config_["serial"].toString() != serial) {
+                ++configEpoch_;
+                config_["token"] = token;
+                config_["endpoint"] = next["endpoint"];
+                config_["serial"] = serial;
+                state_ = QJsonObject();
+                revokeFastInput();
+                for (const auto &entry : controls_) { entry->pendingValue = -1; entry->editing = false; }
+                readState();
+            }
+        }
         if (clock_.elapsed() >= fastInputLeaseUntil_) revokeFastInput();
         const bool eligible = !config_["diagnosticsOnly"].toBool() && config_["autoReconnect"].toBool() &&
             state_["serial"].toString() == config_["serial"].toString() && state_["connected"].toBool() &&
@@ -641,6 +695,34 @@ extern "C" __declspec(dllexport) DWORD WINAPI HellgatoShutdown(void *) {
     return QMetaObject::invokeMethod(qApp, [] {
         if (auto *context = qApp->findChild<QObject *>("hellgatoNativeBrightnessRowV2", Qt::FindDirectChildrenOnly))
             context->deleteLater();
+    }, Qt::QueuedConnection) ? 0 : 4;
+}
+
+extern "C" __declspec(dllexport) DWORD WINAPI HellgatoInitializePrepared(void *argument) {
+    if (!qApp || !qobject_cast<QApplication *>(qApp)) return 1;
+    const QString path = QString::fromWCharArray(static_cast<const wchar_t *>(argument));
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 65536) return 2;
+    auto settings = QJsonDocument::fromJson(file.readAll()).object();
+    if (settings["schemaVersion"].toInt() != 1 || !QDir::isAbsolutePath(settings["runtimeConfig"].toString())) return 3;
+    QFile lineup(QFileInfo(path).dir().filePath("HellgatoLineup.bin"));
+    if (!lineup.open(QIODevice::ReadOnly) || lineup.size() > 12 + 65534 * 128 + 112) return 3;
+    const auto bytes = lineup.readAll();
+    if (bytes.size() < 124 || bytes.left(8) != QByteArray("HGLINE1\0", 8)) return 3;
+    quint32 count = 0;
+    std::memcpy(&count, bytes.constData() + 8, sizeof(count));
+    if (count > 65534 || bytes.size() != 12 + count * 128 + 112) return 3;
+    QJsonObject models;
+    for (quint32 index = 0; index < count; ++index) {
+        const auto record = bytes.mid(12 + index * 128, 128);
+        models[QString::fromLatin1(record.left(9))] = record.at(87) == 1;
+    }
+    settings["preparedModels"] = models;
+    settings["serial"] = "HGMOCK000000";
+    return QMetaObject::invokeMethod(qApp, [settings] {
+        auto *existing = qApp->findChild<QObject *>("hellgatoNativeBrightnessRowV2", Qt::FindDirectChildrenOnly);
+        if (existing) static_cast<NativeUi *>(existing)->configure(settings);
+        else new NativeUi(settings);
     }, Qt::QueuedConnection) ? 0 : 4;
 }
 

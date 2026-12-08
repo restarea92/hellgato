@@ -6,6 +6,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHostLineupVerifier, hasPreparedHostLineups, prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
 
+test('host preparation includes persistent UI startup without storing the runtime token', async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'host-ui-test-'));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const config = { stateDir, host: { executable: 'host.exe', executableSha256: 'digest' },
+    hostPreparation: { command: 'worker.exe', proxy: 'proxy.dll', plan: 'startup.plan' },
+    nativeUi: { dllPath: 'native.dll', configPath: join(stateDir, 'native-ui.json') } };
+  let prepared = false;
+  await prepareHostLineups(config, [], { run: async (_command, args) => {
+    if (args[0] === '--probe') return { stdout: '{"running":false}' };
+    assert.deepEqual(args.slice(-4), ['--native-ui', 'native.dll', '--native-config', config.nativeUi.configPath]);
+    prepared = true;
+    return { stdout: '{"prepared":true}' };
+  } });
+  assert.equal(prepared, true);
+  assert.deepEqual(await readdir(stateDir), []);
+});
+
 test('host preparation passes the generated lineup to the installed worker and cleans staging files', async t => {
   const stateDir = await mkdtemp(join(tmpdir(), 'host-lineup-test-'));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
