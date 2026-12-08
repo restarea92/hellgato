@@ -40,7 +40,13 @@ $executable=[IO.Path]::GetFullPath($env:HELLGATO_HOST_EXECUTABLE)
 $targets=@(Get-Process StreamDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -and [IO.Path]::GetFullPath($_.Path) -ieq $executable })
 if($targets.Count -gt 1){throw 'Multiple Stream Deck processes are running'}
 foreach($target in $targets){
- [HellgatoRuntime.HostShutdown]::Close($target.Id,$target.StartTime.ToFileTime())
+ try {
+  [HellgatoRuntime.HostShutdown]::Close($target.Id,$target.StartTime.ToFileTime())
+ } catch {
+  $cause=$_.Exception.GetBaseException()
+  if($cause -is [System.ComponentModel.Win32Exception]){throw "Restart Manager error $($cause.NativeErrorCode)"}
+  throw
+ }
  if(-not $target.WaitForExit(30000)){throw 'Stream Deck did not finish closing'}
 }
 `;

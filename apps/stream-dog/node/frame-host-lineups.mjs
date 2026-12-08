@@ -54,13 +54,30 @@ export async function prepareHostLineups(config, adapters, { run = execute, star
     await writeFile(lineup, encodeLineups(adapters));
     const status = await probe();
     if (status.reason === 'multiple-host-processes') throw new Error('Multiple Stream Deck processes are running');
-    if (status.running === true) {
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
-      { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
-    }
-    restart = status.running === true;
     const argumentsList = ['--prepare', '--exe', executable, '--sha256', executableSha256,
       '--proxy', proxy, '--plan', plan, '--lineup', lineup];
+    if (status.running === true) {
+      // The worker compares the plan for the installed host before it requests a shutdown.
+      try {
+        const { stdout } = await run(command, argumentsList, { windowsHide: true });
+        const response = JSON.parse(stdout);
+        if (response.prepared !== true) throw new Error(response.error ?? 'Stream Deck model preparation failed');
+        return response.changed !== false;
+      } catch (error) {
+        if (!JSON.parse(error.stdout || '{}').error?.startsWith('HOST_RUNNING:')) throw error;
+      }
+      try {
+        await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', closeHostScript],
+          { env: { ...process.env, HELLGATO_HOST_EXECUTABLE: executable }, windowsHide: true });
+      } catch (error) {
+        const afterClose = await probe();
+        if (afterClose.reason === 'multiple-host-processes' || afterClose.running !== false) {
+          const code = /Restart Manager error (\d+)/.exec(error.stderr ?? '')?.[1];
+          throw new Error(`Could not close Stream Deck${code ? ` (Windows error ${code})` : ''}. Close it and reconnect.`, { cause: error });
+        }
+      }
+      restart = true;
+    }
     let result;
     try {
       result = await run(command, argumentsList, { windowsHide: true });

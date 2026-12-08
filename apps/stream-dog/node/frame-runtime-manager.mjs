@@ -111,8 +111,8 @@ export class FrameRuntimeManager {
         const desired = encodeLineups(adapters);
         if (config.hostPreparation ? await hasPreparedHostLineups(config, desired)
           : before && desired.equals(encodeLineups(before))) return false;
-        await prepareHost(config, adapters);
-        return Boolean(config.hostPreparation);
+        const changed = await prepareHost(config, adapters);
+        return Boolean(config.hostPreparation) && changed !== false;
       });
       hostOperation = operation.catch(() => {});
       return operation;
