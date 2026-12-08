@@ -182,7 +182,7 @@ impl<B: Backend> Controller<B> {
                 self.sequence = 0;
                 self.decoder = InputDecoder::default();
                 let firmware = self.backend.firmware();
-                let warnings = if firmware == crate::model::current().firmware() {
+                let warnings = if crate::model::current().recognizes_firmware(firmware) {
                     vec![]
                 } else {
                     vec![
@@ -459,6 +459,19 @@ mod tests {
             id: json!(1),
             method: method.into(),
             params,
+        }
+    }
+
+    #[test]
+    fn verified_pro_variants_open_without_firmware_warnings() {
+        for firmware in ["V4.N4 Pro E.02.010", "V4.N4 Pro_HJDF.02.015"] {
+            let mut controller = Controller::new(FakeBackend {
+                firmware: Some(firmware.into()),
+                ..FakeBackend::default()
+            });
+            let result = controller.execute(&request("open", json!({"deviceId":"fake-n4-pro"})));
+            assert_eq!(result["result"]["status"], "open");
+            assert_eq!(result["result"]["warnings"], json!([]));
         }
     }
 

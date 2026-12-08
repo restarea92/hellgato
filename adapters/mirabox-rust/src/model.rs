@@ -70,8 +70,14 @@ impl Model {
     pub fn firmware(self) -> &'static str {
         match self {
             Self::N4Profile(_) => "unverified",
-            Self::Pro => "V4.N4 Pro E.02.010",
+            Self::Pro => crate::EXPECTED_FIRMWARE,
             Self::N4Cn => "V3.293N4.01.006",
+        }
+    }
+    pub fn recognizes_firmware(self, firmware: &str) -> bool {
+        match self {
+            Self::Pro => crate::VERIFIED_PRO_FIRMWARE.contains(&firmware),
+            _ => firmware == self.firmware(),
         }
     }
     pub fn usb(self) -> (u16, u16) {
