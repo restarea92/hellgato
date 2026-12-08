@@ -188,15 +188,13 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
       - name: Install prerequisites and verify the installed candidate
-        shell: pwsh
+        shell: powershell
         env:
           EXPECTED_PRODUCT_SHA: ${{ needs.build.outputs.source-sha }}
           INSTALLATION: ${{ matrix.installation }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = Join-Path $env:RUNNER_TEMP 'StreamDeck.msi'
-          Invoke-WebRequest 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi
+          $ProgressPreference = 'SilentlyContinue'
           foreach ($phase in @('official', 'usbip')) {
             ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase $phase
           }
@@ -206,15 +204,23 @@ jobs:
             $baseline = Join-Path $env:RUNNER_TEMP 'baseline.exe'
             Invoke-WebRequest 'https://github.com/restarea92/hellgato/releases/download/v0.6.1/Hellgato-0.6.1-Setup.exe' -OutFile $baseline
             if ((Get-FileHash $baseline).Hash -ne 'F855C14CFCFC6CD8C6880D2250CDE653D96B255F047772456F71E6AD3630ADC2') { throw 'Invalid baseline installer' }
-            $setup = Start-Process $baseline -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+            $setup = Start-Process $baseline -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=baseline.log' -PassThru -Wait
             if ($setup.ExitCode -notin @(0,3010)) { throw "Baseline installation failed: $($setup.ExitCode)" }
           }
           ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase hellgato
-          $files = (Get-Content -Raw "$installed/bundle-manifest.json" | ConvertFrom-Json -AsHashtable).files
-          foreach ($entry in $files.GetEnumerator()) {
-            if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Key)).Hash -ne $entry.Value) {
-              throw "Installed file differs from the bundle manifest: $($entry.Key)"
+          $files = (Get-Content -Raw "$installed/bundle-manifest.json" | ConvertFrom-Json).files
+          foreach ($entry in $files.psobject.Properties) {
+            if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Name)).Hash -ne $entry.Value) {
+              throw "Installed file differs from the bundle manifest: $($entry.Name)"
             }
           }
           $descriptor = & "$installed/adapters/mirabox/HellgatoMiraboxRustWorker.exe" --describe | ConvertFrom-Json
           if ($descriptor.verifiedFirmware -notcontains 'V4.N4 Pro_HJDF.02.015') { throw 'Installed worker did not report the candidate firmware list' }
+
+      - name: Report installation diagnostics
+        if: failure()
+        shell: powershell
+        run: |
+          foreach ($path in @('work/evidence/hellgato-install.log', 'baseline.log', "$env:LOCALAPPDATA/Hellgato/setup.log")) {
+            if (Test-Path $path) { Get-Content -LiteralPath $path -Tail 55 }
+          }
