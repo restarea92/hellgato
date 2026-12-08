@@ -18,6 +18,7 @@ cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
 cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --qt
 cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-ui --output work/build-native-ui-package
 cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup
+cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
 pnpm run prepare:cora
 pnpm run build:npm
 node scripts/stage-windows-sdk.mjs
@@ -33,10 +34,13 @@ directory's `HellgatoStartup.json`, `version.dll` and `HellgatoStartup.plan`
 and a fresh bundle destination. Keep the resulting portable directory together.
 
 ```powershell
+node scripts/stream-dog/pack-windows-runtime.mjs
 $reference = Get-Content work/startup-reference-path.txt
 node scripts/stream-dog/stage.mjs --usbip --destination work/stream-dog-bundle --startup-directory $reference
 ./work/stream-dog-bundle/HellgatoStreamDog.exe
 ```
+
+The Windows build packs the prebuilt startup DLLs, MiraBox worker, vendor libraries and licenses into `@hellgato/windows-runtime-x64` at the Windows release version. It installs that exact local archive offline and compares each file to its build input before staging the GUI. The installer carries the resulting files. End users do not need npm.
 
 The app imports paired identity from persistent `settings.json` and stores its
 preferences under `%USERPROFILE%/AppData/Local/Hellgato/stream-dog-rust`.

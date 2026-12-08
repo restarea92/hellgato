@@ -124,6 +124,9 @@ test('a reviewed virtual profile connects, retains identity across updates and r
 });
 
 test('first connection prepares the official model and three later HGAs render independently', async t => {
+  // Stop the workers before the fixture cleanup removes their working directory.
+  let manager;
+  t.after(() => manager?.close());
   const bundled = await adapterFixture(t, 'hellgato-simulator');
   const worker = readFileSync(new URL('../adapters/simulator/worker.mjs', import.meta.url));
   writeFileSync(join(bundled.root, 'worker.mjs'), worker);
@@ -139,7 +142,7 @@ test('first connection prepares the official model and three later HGAs render i
   const lineup = join(bundled.root, 'HellgatoLineup.bin');
   const manifest = join(bundled.root, 'HellgatoStartup.json');
   const preparations = [];
-  const manager = new FrameRuntimeManager({
+  manager = new FrameRuntimeManager({
     stateDir: bundled.root, settingsPath: join(bundled.root, 'settings.json'), builtInAdapters: [bundled.path],
     fake: true, hostTransport: 'usb', hostPreparation: {},
     host: { executable: join(bundled.root, 'host.exe'), executableSha256: 'fixture' },
@@ -150,7 +153,6 @@ test('first connection prepares the official model and three later HGAs render i
       files: { 'HellgatoLineup.bin': createHash('sha256').update(bytes).digest('hex') } }));
     preparations.push(adapters.map(adapter => adapter.id));
   } });
-  t.after(() => manager.close());
   assert.deepEqual(preparations, []);
   await manager.command('settings', { virtualDeviceEnabled: true });
   const adapterId = bundled.manifest.id;
