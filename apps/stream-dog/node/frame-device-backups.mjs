@@ -1,4 +1,4 @@
-import { mkdir, rmdir, readdir, readFile, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
+import { mkdir, rmdir, readdir, readFile, readlink, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve, join, relative, isAbsolute, dirname } from 'node:path';
@@ -179,7 +179,8 @@ async function pluginInventory(source, backup) {
     const resolved = await realpath(path).catch(error => { if (linked && missing(error)) return null; throw error; });
     if (!resolved) {
       backup.brokenLinks.push(path);
-      plugins.push({ id, source: 'local', path, linked, targetPath: null, available: false });
+      plugins.push({ id, source: 'local', path, linked,
+        targetPath: resolve(dirname(path), await readlink(path)), available: false });
       continue;
     }
     if (!(await sourceStat(path, backup.observations)).isDirectory()) continue;

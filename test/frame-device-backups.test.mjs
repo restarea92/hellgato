@@ -59,7 +59,7 @@ test('device snapshots include matching profiles and shared data, preserve order
     { id: 'linked', source: 'local', path: join(source, 'Plugins/linked.sdPlugin'), linked: true,
       targetPath: await fsPromises.realpath(linked), available: true },
     { id: 'removed', source: 'local', path: join(source, 'Plugins/removed.sdPlugin'), linked: true,
-      targetPath: null, available: false },
+      targetPath: join(temporary, 'removed-plugin'), available: false },
     { id: 'store.example', source: 'marketplace', name: 'Store example', version: '1.2.3',
       marketplaceUrl: `https://marketplace.elgato.com/product/${storeId}` },
   ]);
