@@ -38,14 +38,17 @@
 <p>Closing the window keeps the core running in the tray. Use Quit to disconnect. Stream Deck continues to own your actions, profiles and plugins.</p>
 </section>
 <section id="devices"><h2>MiraBox device compatibility</h2>
-<div class="table-scroll" role="region" aria-label="MiraBox device support" tabindex="0"><table>
-<thead><tr><th>Device</th><th>Adapter</th><th>Physical display output</th></tr></thead>
+<p>Officially supported Stream Deck versions for Windows are <strong>7.6.0</strong> (build <code>7.6.0.23012</code>) and <strong>7.6.1</strong> (build <code>7.6.1.23033</code>).</p>
+<div class="table-scroll" role="region" aria-label="Hardware-verified MiraBox devices" tabindex="0"><table>
+<thead><tr><th>Model</th><th>Verified firmware</th></tr></thead>
 <tbody>
-<tr><td>N4 Pro E</td><td>Included in Windows setup</td><td>Verified on hardware at 800 × 480</td></tr>
-<tr><td>Other SDK-listed N4 Pro variants, XL and M3</td><td>Matching <code>.hga</code> required</td><td>Full-frame streaming supported by the SDK, awaiting hardware verification</td></tr>
+<tr><td>N4 Pro E <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro E.02.010</code></td></tr>
+<tr><td>N4 Pro CN <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro_HJDF.02.015</code></td></tr>
 </tbody></table></div>
-<p>Check your USB ID against the <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a>.</p>
-<p>N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck <strong>7.6.0.23012</strong> and firmware <strong>V4.N4 Pro E.02.010</strong>. Untested versions show warnings.</p>
+<p>Both models use the included N4 Pro adapter. The N4 Pro CN owner confirmed that Hellgato detected their device automatically and it worked with this adapter.</p>
+<p>The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hardware verification with matching adapters is pending.</p>
+<p>The standard N4 CN (<code>6602:1001</code>) showed a black screen in the full-screen JPEG test. <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">N4 CN hardware test</a> · <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a></p>
+<p>N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck <strong>7.6.0.23012</strong>. The Windows editor and virtual input tests passed on <strong>7.6.1.23033</strong>. <a href="{{REPO_URL}}/blob/main/docs/adapters/layout-examples.md">Editor test results</a></p>
 <p>Independent sessions are tested in simulation. Multiple physical devices and automatic reconnect after initial manual pairing remain unverified. Each Mirabox session sends frames to its selected USB device.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
@@ -62,7 +65,7 @@
 </section>
 <section id="limits"><h2>Before you install</h2>
 <p>Startup support adjusts Stream Deck process memory on launch, even with USB unplugged; <code>StreamDeck.exe</code> stays unchanged on disk. A genuine <strong>Stream Deck + cannot be used simultaneously</strong> with this shared layout patch.</p>
-<p>Physical dial holds/releases, RGB lighting effects, vibration and standby/boot-logo uploads are not implemented. The current GUI uses Korean labels. Automatic updates are not enabled.</p>
+<p>Physical dial holds/releases, RGB lighting effects and standby/boot-logo uploads are not implemented. The current GUI uses Korean labels. Automatic updates are not enabled.</p>
 <p>Read the <a href="{{REPO_URL}}/blob/main/docs/guide.md#compatibility-and-limitations">full compatibility notes</a> for model-specific limits.</p>
 </section>
 </main>

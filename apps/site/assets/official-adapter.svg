@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="102" height="20" viewBox="0 0 102 20" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Official adapter</title>
+  <rect width="102" height="20" rx="4" fill="#165841"/>
+  <text x="51" y="14" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#fff">Official adapter</text>
+</svg>
