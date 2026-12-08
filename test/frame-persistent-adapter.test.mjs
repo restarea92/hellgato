@@ -51,6 +51,20 @@ test('USB reconnect restores the latest frame and volatile controls without repl
   await until(() => adapter.status().physicalConnected);
   assert.deepEqual(writes.filter(([method, params]) => method === 'control' && params.control === 'vibration'),
     [['control', { control: 'vibration', value: false }]]);
+  await adapter.setHostRunning(false);
+  assert.ok(workers.at(-1).closed);
+  assert.equal(adapter.status().physicalConnected, false);
+  const parkedWorkerCount = workers.length;
+  const parkedWriteCount = writes.length;
+  await adapter.request('frame', { jpeg: 'updated while parked' });
+  await adapter.setHostRunning(false);
+  assert.equal(workers.length, parkedWorkerCount);
+  assert.equal(writes.length, parkedWriteCount);
+  await adapter.setHostRunning(true);
+  await adapter.setHostRunning(true);
+  assert.equal(workers.length, parkedWorkerCount + 1);
+  assert.equal(adapter.status().physicalConnected, true);
+  assert.equal(writes.at(-1)[1].jpeg, 'updated while parked');
   await adapter.close();
   assert.ok(workers.every(worker => worker.closed));
 });

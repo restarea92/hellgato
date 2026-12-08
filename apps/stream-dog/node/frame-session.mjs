@@ -9,6 +9,7 @@ import { LatestFrameScheduler } from './full-frame-compositor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 import { PersistentFrameAdapter, VirtualProfileAdapter, virtualFrameDevice } from './frame-persistent-adapter.mjs';
 import { FullFrameScreensaver } from './full-frame-screensaver.mjs';
+import { watchHostPresence } from './frame-host-presence.mjs';
 import { createTraceWriter } from './trace-log.mjs';
 
 const executeFile = promisify(execFile);
@@ -66,7 +67,7 @@ class RenderWorker {
 
 async function runFrameSession(config, { fake = false, sharedPreview: preview,
   onState = () => {}, onFrame = () => {}, onReady = () => {}, getVibrationSetting = () => null,
-  fakeDemo = fake, signal: abortSignal } = {}) {
+  observeHost = process.platform === 'win32' ? watchHostPresence : undefined, fakeDemo = fake, signal: abortSignal } = {}) {
   if (!config.target || (config.adapter?.driver !== 'virtual-usb' && !isAbsolute(config.adapter?.command ?? ''))) {
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
@@ -133,9 +134,12 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     return { meanMs, validForMs: latencySamples.at(-1).completedAt + latencyWindowMs - now };
   }
   const finished = new Promise(resolveFinished => { stoppedResolve = resolveFinished; });
-  const Adapter = config.keepConnected ? PersistentFrameAdapter : FrameAdapterProcess;
+  const monitorHost = !fake && usb && config.adapter.driver !== 'virtual-usb' && observeHost && isAbsolute(config.host?.executable ?? '');
+  const presenceController = new AbortController();
+  let presenceTask;
+  const Adapter = config.keepConnected || monitorHost ? PersistentFrameAdapter : FrameAdapterProcess;
   const adapter = config.adapter.driver === 'virtual-usb' ? new VirtualProfileAdapter(config.adapter) : new Adapter({ command: config.adapter.command,
-    args: fake ? config.adapter.fakeArgs ?? ['--fake'] : config.adapter.args ?? [], cwd: config.adapter.cwd });
+    args: fake ? config.adapter.fakeArgs ?? ['--fake'] : config.adapter.args ?? [], cwd: config.adapter.cwd }, { keepConnected: config.keepConnected });
   const publish = () => {
     onState(structuredClone(state));
     preview?.update({ ...(lastFrame ? { frameJpeg: Buffer.from(lastFrame.frameJpeg) } : {}),
@@ -172,10 +176,11 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
   const checkpoint = () => { if (state.stopping || abortSignal?.aborted) throw new Error('Device session cancelled'); };
   async function stop() {
     if (stopping) return stopping;
-    state.stopping = true; clearInterval(readinessTimer);
+    state.stopping = true; presenceController.abort(); clearInterval(readinessTimer);
     streamLatency(false); resetLatency();
     abortSignal?.removeEventListener('abort', abort);
     stopping = (async () => {
+      await presenceTask;
       bridge?.releaseInputs();
       physicalPresses.clear(); virtualPresses.clear();
       await sourceOps.catch(() => {}); await inputOps.catch(() => {});
@@ -496,6 +501,12 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
           }).catch(fail);
         }, 1500);
       }
+    }
+    if (monitorHost) {
+      presenceTask = observeHost(config.host.executable, presenceController.signal, async running => {
+        await adapter.setHostRunning(running);
+        log('host-process', { running });
+      }).catch(error => { if (!state.stopping) fail(error); });
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });
