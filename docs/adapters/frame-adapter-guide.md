@@ -1,9 +1,8 @@
 # Full-frame adapter development
 
-An adapter is an independent executable registered as an `.hga` package. Adding
-one does not require changes to the Node core or Rust GUI. The core owns Stream
-Deck sessions, virtual identities, composition and scheduling. The adapter owns
-discovery, firmware reporting, physical layout, input translation and USB output.
+An `.hga` registers a data-only device profile or an executable adapter. See the
+[runtime architecture](https://github.com/restarea92/hellgato/blob/main/docs/architecture/0002-full-frame-runtime.md) for the roles
+of the core and adapter.
 
 Start with `adapters/simulator/worker.mjs`, or `adapters/mirabox-rust` for a Rust
 implementation wrapping a manufacturer DLL. Other implementation languages are
@@ -11,17 +10,26 @@ supported. A manufacturer SDK is optional; a documented USB protocol can be
 implemented directly. Bundled DLLs need redistribution permission and all runtime
 dependencies. Do not depend on a developer's absolute paths.
 
-## Custom layouts in the Windows beta
+## Data-only device profiles
 
-In 0.6.0-beta.1 an adapter can register a device name and layout in the Stream Deck editor. Its geometry declares the key rows and columns, key image size, encoder count, and touch strip dimensions. A button-only profile sets the encoder count and both touch dimensions to zero. The worker or compatible driver handles the device’s USB input and display mapping.
+A data-only `.hga` contains UTF-8 JSON or a ZIP containing only `adapter.json`.
+The profile declares an `id`, `name`, `version` and built-in `driver`. Use
+`virtual-usb` for a virtual device, or `mirabox` for the bundled Mirabox worker
+with a physical USB VID/PID. Geometry declares key rows and columns, key image
+size, encoder count and strip dimensions. Layout defines the canvas and control
+positions. A custom Mirabox layout can also map physical key and dial codes.
+Declaring a strip enables display composition. The custom Mirabox mapping
+handles keys and dials, and physical touch requires a driver that emits touch
+events. A button-only model sets the encoder count and both strip dimensions
+to zero.
 
-The 4×4 example below uses a numbered test action. Pressing a key fills its background in the composed frame.
+An independent profile registers its own model name and geometry with a distinct
+model ID and virtual USB product ID. To reuse the bundled 10-key model instead,
+set `"hostTargetRef": "hellgato/mirabox-ten-key"` with compatible geometry. Stream
+Deck then shows **Stream Dog N4 Pro**, with a separate serial for each paired
+device. The profile still appears as a user-added adapter in Stream Dog.
 
-| Before input | After all 16 keys |
-| --- | --- |
-| ![Numbered outlines on the 4×4 keypad](images/five-models/coexist-square-initial-composite.jpg) | ![The same 16 keys with filled backgrounds](images/five-models/coexist-square-all-pressed-composite.jpg) |
-
-[Example adapter profiles](https://github.com/restarea92/hellgato/tree/v0.6.0-beta.1/docs/adapters/examples) · [View all five adapter layouts (20 captures)](layout-examples.md) · [Windows verification](https://github.com/restarea92/hellgato/actions/runs/47388410883)
+[Korean authoring walkthrough](author-guide.ko.md) · [Five Windows editor examples](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md)
 
 ## Protocol
 
@@ -112,8 +120,6 @@ An external worker with a compatible 2×5 layout can set
 `"hostTargetRef": "hellgato/mirabox-ten-key"` in its manifest and omit
 `hostTarget`. Hellgato resolves this reference from its installed Mirabox
 adapter. The external worker keeps its identity and executable-code warning.
-The host uses the bundled model name and layout. A device profile can reuse
-both the host target and the bundled worker. See the [profile example](author-guide.ko.md).
 
 The manager supplies persisted dock/child serials and MAC addresses per device.
 Do not hardcode a shared virtual identity.
@@ -129,7 +135,7 @@ inventory to `adapter.json`. The second validates and creates the ZIP-based
 are rejected. Keep an installed package immutable; changed files require a new
 registration.
 
-In Adapter Management, choose Add `.hga`, review external-code warnings and DLLs,
+In **어댑터 관리**, choose **.hga 추가…**, review external-code warnings and DLLs,
 then confirm installation. Registration validates without executing the adapter;
 discovery runs it. Only the verified application's bundle inventory establishes
 official provenance. Hash checks establish integrity, not malware safety;

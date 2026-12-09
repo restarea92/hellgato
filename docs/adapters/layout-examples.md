@@ -15,7 +15,7 @@ The bundled adapter places ten keys in two rows of five. In the editor, the touc
 
 ## Mirabox N4 CN
 
-The experimental N4 CN profile uses the default N4 input and display mappings and registers its own name in the device picker. In its five-column grid, keys 5 and 10 are the rightmost keys in the top and bottom rows, respectively. [N4 CN profile](https://github.com/restarea92/hellgato/blob/v0.6.0-beta.1/docs/adapters/examples/mirabox-n4-cn-independent.hga)
+The data-only profile registers **Mirabox N4 CN** alongside **Stream Dog N4 Pro**, with its own virtual model ID, ten keys, four dials, and a touch strip. Keys 5 and 10 are the rightmost keys in the top and bottom rows. [N4 CN profile](examples/mirabox-n4-cn-independent.hga)
 
 | View | Before input | After pressing all 10 keys |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ The experimental N4 CN profile uses the default N4 input and display mappings an
 
 ## 8 columns × 2 rows with three dials
 
-This profile places a touch strip and three dials below 16 keys. The first row ends at key 8 and the second starts at key 9. [8 × 2 profile](https://github.com/restarea92/hellgato/blob/v0.6.0-beta.1/docs/adapters/examples/sixteen-key-three-dial.hga)
+**Sixteen Key Three Dial** places a touch strip and three dials below 16 keys. The first row ends at key 8 and the second starts at key 9. [8 × 2 profile](examples/sixteen-key-three-dial.hga)
 
 | View | Before input | After pressing all 16 keys |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ This profile places a touch strip and three dials below 16 keys. The first row e
 
 ## 4 columns × 4 rows, keys only
 
-This profile arranges the same number of keys in four rows. Setting `encoderCount`, `touchWidth`, and `touchHeight` to zero gives the editor a key-only layout. [4 × 4 profile](https://github.com/restarea92/hellgato/blob/v0.6.0-beta.1/docs/adapters/examples/square-sixteen-key.hga)
+**Square Sixteen Key** arranges the same number of keys in four rows and sets `encoderCount`, `touchWidth`, and `touchHeight` to zero. [4 × 4 profile](examples/square-sixteen-key.hga)
 
 | View | Before input | After pressing all 16 keys |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ This profile arranges the same number of keys in four rows. Setting `encoderCoun
 
 ## 3 columns × 2 rows, keys only
 
-This smaller keypad shows keys 1–3 across the top and 4–6 across the bottom. The editor and the composed display follow the same order. [3 × 2 profile](https://github.com/restarea92/hellgato/blob/v0.6.0-beta.1/docs/adapters/examples/mini-six-key.hga)
+**Mini Six Key** shows keys 1–3 across the top and 4–6 across the bottom. The editor and the composed display follow the same order. [3 × 2 profile](examples/mini-six-key.hga)
 
 | View | Before input | After pressing all 6 keys |
 | --- | --- | --- |
@@ -51,6 +51,6 @@ This smaller keypad shows keys 1–3 across the top and 4–6 across the bottom.
 
 ## What the test covered
 
-All five virtual devices stayed connected on a cloud Windows runner with Stream Deck 7.6.1.23033. The test selected each model in the editor, pressed all 58 keys, and verified the change in each key’s background. The captures show where the dials and touch strips appear. Physical dial and touch input need separate hardware tests.
+All five virtual devices stayed connected on a Windows runner with Stream Deck 7.6.1.23033. The test selected each model by name, sent virtual input to all 58 keys, and checked that all numbered backgrounds were filled. The editor captures show dial and strip placement. The run records physical hardware as untested and reconnect as outside its scope.
 
-The bundled adapter has been verified on a physical N4 Pro E. The N4 CN captures show its virtual layout. Physical N4 CN display output is currently unsupported. The three other profiles are virtual USB examples. [MiraBox hardware compatibility](https://github.com/restarea92/hellgato#compatibility) · [Windows validation run 23](https://github.com/restarea92/hellgato/actions/runs/47388410883) · [Original captures and input records (ZIP)](https://raw.githubusercontent.com/restarea92/hellgato/842ec9510b4afe46f8c7e83983813b090d1a0433/test/windows/evidence/five-model-keys-run-23.zip)
+[Physical hardware results](../guide.md#compatibility-and-limitations) · [Windows validation run](https://github.com/restarea92/hellgato/actions/runs/47388410883) · [Original captures and input records (ZIP)](https://raw.githubusercontent.com/restarea92/hellgato/842ec9510b4afe46f8c7e83983813b090d1a0433/test/windows/evidence/five-model-keys-run-23.zip)
