@@ -236,9 +236,9 @@ export class FrameRuntimeManager {
       for (const owner of connected) await owner.#supervisor.connectAndWait();
       return adapter;
     } catch (error) {
-      for (const owner of connected) await owner.#supervisor.disconnect();
       this.#registry.restore(records);
       try {
+        for (const owner of connected) await owner.#supervisor.disconnect();
         await this.#syncHost(before);
         for (const owner of connected) await owner.#supervisor.connectAndWait();
       }
@@ -448,13 +448,14 @@ export class FrameRuntimeManager {
       await child.close(); this.#children.delete(record.id); throw error;
     }
   }
-  async #connectInstalledProfile(adapter, previous) {
+  async #connectInstalledProfile(adapter, recordsBefore) {
     const device = virtualFrameDevice(adapter.id, adapter.target);
     const devicesBefore = this.#devices;
     if (this.#config.hostTransport !== 'usb') {
-      if (previous) this.#registry.register(previous.manifestPath); else this.#registry.unregister(adapter.id);
+      this.#registry.restore(recordsBefore);
       throw new Error('Virtual USB profiles require the USB/IP runtime');
     }
+    const previous = recordsBefore.find(record => record.id === adapter.id);
     const linkedBefore = [...(this.#settings.linkedSessions ?? [])];
     const ownerBefore = this.#deviceOwner({ adapterId: adapter.id, deviceId: device.id });
     const wasConnected = ownerBefore?.#supervisor.status().desired;
@@ -467,9 +468,8 @@ export class FrameRuntimeManager {
       owner.#settings.connectionDesired = true;
       owner.#save();
     } catch (error) {
+      this.#registry.restore(recordsBefore);
       await owner?.#supervisor.disconnect();
-      if (previous) this.#registry.register(previous.manifestPath);
-      else this.#registry.unregister(adapter.id);
       this.#devices = devicesBefore;
       if (owner && !ownerBefore) {
         owner.#settings.selectedAdapterId = null; owner.#settings.selectedDeviceId = null;
@@ -653,33 +653,37 @@ export class FrameRuntimeManager {
       }
       case 'inspect-package': return packageTask('inspect',{path:params.path});
       case 'install-package': {
+        const destination = resolve(this.#config.stateDir, 'adapters');
         const installed = await packageTask('install', {
           path: params.path,
-          destination: resolve(this.#config.stateDir, 'adapters'),
+          destination,
           acknowledgeExternalCode: params.acknowledgeExternalCode === true,
           packageHash: params.packageHash,
           reserved: this.#adapters.filter(adapter => adapter.source === 'official').map(adapter => adapter.id),
         });
-        const previous = this.#registry.records().find(record => record.id === installed.id);
+        const recordsBefore = this.#registry.records();
+        const previous = recordsBefore.find(record => record.id === installed.id);
         let adapter;
-        try { adapter = await this.#registerAdapter(installed.manifestPath); }
-        catch (error) {
-          if (previous?.manifestPath !== installed.manifestPath)
-            removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), installed);
-          throw error;
-        }
-        if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
-          try { await this.#connectInstalledProfile(adapter, previous); }
-          catch (error) {
-            await this.#syncHost(this.#registry.availableAdapters());
-            if (previous?.manifestPath !== adapter.manifestPath)
-              removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), adapter);
-            throw error;
+        try {
+          adapter = await this.#registerAdapter(installed.manifestPath);
+          if (params.connect === true && (adapter.driver === 'virtual-usb' || adapter.physical)) {
+            try { await this.#connectInstalledProfile(adapter, recordsBefore); }
+            catch (error) {
+              try { await this.#syncHost(this.#registry.availableAdapters()); }
+              catch (rollback) { throw new AggregateError([error, rollback], 'Host connection and recovery failed'); }
+              throw error;
+            }
           }
+        } catch (error) {
+          if (installed.created && previous?.manifestPath !== installed.manifestPath) {
+            try { removeInstalledPackage(destination, installed); }
+            catch (cleanup) { throw new AggregateError([error, cleanup], 'Adapter installation and cleanup failed'); }
+          }
+          throw error;
         }
         this.#saveAdapterRegistry();
         if (adapter.driver === 'virtual-usb' && params.connect === true && previous?.manifestPath !== adapter.manifestPath)
-          removeInstalledPackage(resolve(this.#config.stateDir, 'adapters'), previous);
+          removeInstalledPackage(destination, previous);
         return { adapterId: adapter.id };
       }
       case 'check-adapters': this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups(); return this.getState();
