@@ -18,7 +18,11 @@ test('network profiles copy to the independent USB identity once and preserve so
   await mkdir(unrelated); await writeFile(join(unrelated, 'manifest.json'), JSON.stringify({ Device: { Model: 'other' } }));
   const args = { profileRoot: profiles, statePath: join(root, 'migration.json'), serial: 'HGMOCK000003',
     modelId: 'SDOG00001', vendorId: 0x1209, productId: 1 };
-  assert.equal((await migrateNetworkProfiles(args)).imported, 1);
+  const unavailableRecord = { ...args, statePath: join(root, 'missing', 'migration.json') };
+  await assert.rejects(migrateNetworkProfiles(unavailableRecord), { code: 'ENOENT' });
+  assert.equal((await readdir(profiles)).length, 2);
+  const runs = await Promise.all([migrateNetworkProfiles(args), migrateNetworkProfiles(args)]);
+  assert.equal(runs.reduce((sum, run) => sum + run.imported, 0), 1);
   const copied = (await readdir(profiles)).filter(name => name.endsWith('.sdProfile') && name !== source.split(/[\\/]/).at(-1) && name !== unrelated.split(/[\\/]/).at(-1));
   assert.equal(copied.length, 1);
   const migrated = join(profiles, copied[0]);
@@ -27,5 +31,8 @@ test('network profiles copy to the independent USB identity once and preserve so
   assert.equal(await readFile(join(migrated, 'Profiles/page/action.json'), 'utf8'), '{"action":"brightness"}');
   assert.deepEqual(JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8')), original);
   assert.equal((await migrateNetworkProfiles(args)).imported, 0);
+  await rm(migrated, { recursive: true });
+  assert.equal((await migrateNetworkProfiles(args)).imported, 1);
+  assert.equal(await readFile(join(migrated, 'Profiles/page/action.json'), 'utf8'), '{"action":"brightness"}');
   assert.equal((await readdir(profiles)).length, 3);
 });
