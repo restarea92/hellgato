@@ -11,7 +11,9 @@ import { syncReleaseMetadata } from '../scripts/sync-release-metadata.mjs';
 async function fixture(t, { sourceRoot = ROOT } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-release-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const path of ['.gitattributes', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', '.changeset/config.json', '.changeset/README.md', 'packages/core/package.json', 'packages/hellgato/package.json', 'packages/windows-release/package.json', '.release/components.json', 'docs/releases/0.1.2.md']) {
+  for (const path of ['.gitattributes', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', '.changeset/config.json', '.changeset/README.md',
+    'apps/site/package.json', 'apps/stream-dog/rust/Cargo.toml', 'apps/stream-dog/rust/Cargo.lock',
+    'packages/core/package.json', 'packages/hellgato/package.json', 'packages/windows-release/package.json', '.release/components.json', 'docs/releases/0.1.2.md']) {
     await mkdir(resolve(root, path, '..'), { recursive: true });
     await cp(resolve(sourceRoot, path), resolve(root, path), { recursive: true });
   }

@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, SHA, invariant, sha256, json, git, gitFile, readJson, put, configuration, pendingChangesets, parseChangeset, pnpm, argumentsFor, cleanupReplayWorktree } from './release-lib.mjs';
 import { CANDIDATE_SCHEMA, CHANNEL_PLAN_SCHEMA, NPM_BASELINE_PATH, PUBLIC_BASELINE_PATH, validateNpmBaseline, validateChannelWindowsBaseline, channelPolicy, releaseChannel, compareReleaseVersions, windowsNumericVersion, validatePrereleaseState } from './release-policy.mjs';
-import { syncReleaseMetadata } from './sync-release-metadata.mjs';
+import { syncReleaseMetadata, WINDOWS_RELEASE_METADATA_PATHS } from './sync-release-metadata.mjs';
 
 const PLAN = '.release/candidate-plan.json';
 const PRE = '.changeset/pre.json';
@@ -23,7 +23,7 @@ async function archivedChangesets(root) {
 }
 const bytesRecord = async (root, path) => ({ path, sha256: sha256(await readFile(resolve(root, path))) });
 const packagePaths = component => component === 'windows' ? ['packages/windows-release'] : ['packages/core', 'packages/hellgato'];
-const generatedPaths = plan => [...new Set(['pnpm-lock.yaml', 'app/release.json', 'installer/version.iss', ...(plan.channel === 'beta' ? [PRE, ...plan.archivedAfter.map(c => `.changeset/pre/${c.id}.md`)] : []), ...plan.components.flatMap(c => [c.notes, ...packagePaths(c.component).flatMap(path => [`${path}/package.json`, `${path}/CHANGELOG.md`])])])].sort();
+const generatedPaths = plan => [...new Set(['pnpm-lock.yaml', ...WINDOWS_RELEASE_METADATA_PATHS, ...(plan.channel === 'beta' ? [PRE, ...plan.archivedAfter.map(c => `.changeset/pre/${c.id}.md`)] : []), ...plan.components.flatMap(c => [c.notes, ...packagePaths(c.component).flatMap(path => [`${path}/package.json`, `${path}/CHANGELOG.md`])])])].sort();
 
 export async function generateCandidatePlan({ root = ROOT, baseSha, channel, replay = false, releaseIntent = false } = {}) {
   invariant(channel === 'beta' || channel === 'stable', 'Candidate generation requires explicit --channel beta or stable');

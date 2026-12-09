@@ -4,13 +4,13 @@ import { createHash } from 'node:crypto';
 import { appendFile, lstat, readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { STABLE_VERSION, windowsNumericVersion } from './release-policy.mjs';
 
 export const REPOSITORY = 'restarea92/hellgato';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const VERSION_FILE = 'packages/windows-release/package.json';
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const MARKER = '<!-- hellgato-windows-release:v1 ';
 const SITE_RELEASE = 'apps/site/release.json';
 const RUST_MANIFEST = 'apps/stream-dog/rust/Cargo.toml';
@@ -24,10 +24,8 @@ function id(value, label) {
   return Number(value);
 }
 function stable(version) {
-  check(typeof version === 'string' && VERSION.test(version), 'A canonical stable Windows version is required');
-  const parts = version.split('.').map(Number);
-  check(parts.every(n => n <= 65535), 'Windows numeric version exceeds 65535');
-  return parts;
+  check(typeof version === 'string' && STABLE_VERSION.test(version), 'A canonical stable Windows version is required');
+  return windowsNumericVersion(version).split('.').slice(0, 3).map(Number);
 }
 export function compareVersions(a, b) {
   const aa = stable(a), bb = stable(b);
@@ -57,7 +55,7 @@ function metadata(root, sourceSha, version) {
   const include = blob(root, sourceSha, 'installer/version.iss').toString('utf8');
   const definitions = [...include.matchAll(/^#define AppVersion "([^"\r\n]+)"[ \t]*$/gm)].map(m => m[1]);
   const numeric = [...include.matchAll(/^#define AppVersionNumeric "([^"\r\n]+)"[ \t]*$/gm)].map(m => m[1]);
-  check(JSON.stringify(definitions) === JSON.stringify([version]) && JSON.stringify(numeric) === JSON.stringify([`${version}.65535`]), 'Installer metadata does not match Windows version');
+  check(JSON.stringify(definitions) === JSON.stringify([version]) && JSON.stringify(numeric) === JSON.stringify([windowsNumericVersion(version)]), 'Installer metadata does not match Windows version');
   const source = blob(root, sourceSha, 'installer/stream-dog-rust.iss').toString('utf8');
   for (const [field, define] of [['AppVersion', 'ReleaseVersion'], ['VersionInfoVersion', 'ReleaseVersionNumeric']]) {
     const lines = source.split(/\r?\n/).filter(line => line.startsWith(`${field}=`));
@@ -103,6 +101,8 @@ function versionOnlyCommit(root, sourceSha, parent, version) {
     }
   }
   check(hasNotes && packagePaths.has(VERSION_FILE), 'Version commit must add its own notes and increase the Windows package version');
+  const parentRustPaths = git(root, 'ls-tree', '-r', '--name-only', parent, '--', RUST_MANIFEST, RUST_LOCK).split('\n').filter(Boolean);
+  for (const path of parentRustPaths) check(changed.includes(`M\t${path}`), `Missing Rust release metadata update: ${path}`);
   for (const path of packagePaths) {
     const before = jsonBlob(root, parent, path), after = jsonBlob(root, sourceSha, path);
     check(compareVersions(after.version, before.version) >= 0, `Package version decreased: ${path}`);
