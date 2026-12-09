@@ -15,6 +15,37 @@ To close a repository issue on publication, end its Windows changeset summary
 with `(release issue #123)`. The workflow closes it after verifying the public
 stable release and its assets.
 
+## Upgrade baseline
+
+See the [Windows upgrade policy](guide.md#installation-and-updates) and the
+[v0.4.0 release notes](releases/0.4.0.md) for the introduction of manual update
+checks. Use Windows [v0.6.3](https://github.com/restarea92/hellgato/releases/tag/v0.6.3)
+at `6fd66dbfbaab53596db50d3fde03f21f01fbbacb` as the comparison build. Its bundled
+npm SDK packages are version `0.2.2`.
+
+The Start menu opens `HellgatoStreamDog.exe`. The GUI reads `runtime.json` and
+runs `runtime/frame-runtime.mjs` with `node/node.exe`.
+
+| Location | Installed files |
+| --- | --- |
+| `%ProgramFiles%/Hellgato` | `HellgatoStreamDog.exe`, `runtime.json`, `bundle-manifest.json`, license and notice files, `assets/hellgato-app.ico`, and Inno Setup uninstaller files |
+| `node/`, `runtime/` | `node.exe`, frame runtime modules and `runtime/node_modules/` with the SDK and image dependencies |
+| `adapters/` | Mirabox worker, manifest and vendor DLLs in `mirabox/`, plus the simulator worker and manifest in `simulator/` |
+| `native/` | `HellgatoHostWorker.exe`, `HellgatoNativeUiV2.dll`, `startup/version.dll`, and `startup/HellgatoStartup.plan` |
+| `docs/`, `tools/`, `licenses/` | Offline guides and examples, `setup-user.ps1`, `setup-rust-user.ps1`, and `NODE-LICENSE.txt` |
+
+Use the `files` map in the v0.6.3 install's `bundle-manifest.json` for the exact
+staged paths and SHA-256 digests. [Installer rules](../installer/stream-dog-rust.iss)
+add the app icon and uninstaller. Host preparation manages `version.dll`,
+`HellgatoStartup.plan`, `HellgatoLineup.bin`, and `HellgatoStartup.json` in the
+Stream Deck installation. Setup can also launch the bundled USBip installer as a
+separate prerequisite.
+
+| npm package | Public import specifiers |
+| --- | --- |
+| [`hellgato`](../packages/hellgato/package.json) | `hellgato`, `hellgato/adapters/mirabox-n4-pro`, `hellgato/testing` |
+| [`@hellgato/core`](../packages/core/package.json) | `@hellgato/core`, `@hellgato/core/contracts`, `@hellgato/core/schemas/contracts.schema.json` |
+
 ## Recovery
 
 If publication fails after the build, rerun the failed jobs to reuse the same
