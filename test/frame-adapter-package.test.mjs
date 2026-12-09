@@ -1,14 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { adapterFixture, until } from './helpers/frame-runtime-fixture.mjs';
 import { inspectAdapterPackage, installAdapterPackage, packAdapter } from '../apps/stream-dog/node/frame-adapter-package.mjs';
 import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
 import { encodeLineups, preferredUsbProductId } from '../apps/stream-dog/node/frame-lineup-config.mjs';
+
+test('manifest generation preserves an existing manifest when its replacement is invalid', async t => {
+  const fixture = await adapterFixture(t);
+  const script = fileURLToPath(new URL('../scripts/stream-dog/create-adapter-manifest.mjs', import.meta.url));
+  const metadataPath = `${fixture.root}.json`;
+  t.after(() => unlinkSync(metadataPath));
+  unlinkSync(fixture.path);
+  function generate(id) {
+    writeFileSync(metadataPath, JSON.stringify({ ...fixture.manifest, id }));
+    const result = spawnSync(process.execPath, [script, metadataPath, fixture.root], { encoding: 'utf8' });
+    assert.ifError(result.error);
+    return result;
+  }
+  const first = generate(fixture.manifest.id);
+  assert.equal(first.status, 0, first.stderr);
+  const manifestPath = realpathSync(fixture.path);
+  assert.deepEqual(JSON.parse(first.stdout), { id: fixture.manifest.id, manifest: manifestPath, files: 2 });
+  const original = readFileSync(fixture.path);
+  assert.deepEqual(JSON.parse(original).files, fixture.manifest.files);
+  const contents = readdirSync(fixture.root, { recursive: true }).sort();
+
+  const invalid = generate('Invalid adapter ID');
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, '');
+  assert.match(invalid.stderr, /Invalid adapter identity/);
+  assert.deepEqual(readFileSync(fixture.path), original);
+  assert.deepEqual(readdirSync(fixture.root, { recursive: true }).sort(), contents);
+
+  const replacement = generate('replacement');
+  assert.equal(replacement.status, 0, replacement.stderr);
+  assert.deepEqual(JSON.parse(replacement.stdout), { id: 'replacement', manifest: manifestPath, files: 2 });
+  assert.deepEqual(JSON.parse(readFileSync(fixture.path)), { ...fixture.manifest, id: 'replacement' });
+  assert.deepEqual(readdirSync(fixture.root, { recursive: true }).sort(), contents);
+});
 
 test('hga review warns for DLLs, pins the reviewed bytes and installs an independent complete pack', async t => {
   const f=await adapterFixture(t), path=join(f.root,'adapter.hga');

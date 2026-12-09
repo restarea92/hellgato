@@ -37,9 +37,13 @@ function validateTarget(id, target) {
   lineupFromAdapter({ id, target });
 }
 
-export function inspectFrameAdapter(manifestPath, { expectedManifestHash, platform = process.platform, arch = process.arch, nodeCommand = process.execPath } = {}) {
-  const path = realpathSync(manifestPath), root = dirname(path);
-  const bytes = readFileSync(path);
+export function inspectFrameAdapter(manifestPath, options) {
+  const path = realpathSync(manifestPath);
+  return inspectFrameAdapterBytes(path, readFileSync(path), options);
+}
+
+export function inspectFrameAdapterBytes(path, bytes, { expectedManifestHash, platform = process.platform, arch = process.arch, nodeCommand = process.execPath } = {}) {
+  const root = dirname(path);
   requireValue(bytes.length > 0 && bytes.length <= MAX_MANIFEST, 'Adapter manifest byte limit exceeded');
   const manifestHash = sha256(bytes);
   if (expectedManifestHash) requireValue(manifestHash === expectedManifestHash, 'Registered adapter manifest changed; register the reviewed package again');
