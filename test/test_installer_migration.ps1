@@ -53,91 +53,31 @@ public class SetupFixture {
     Assert-True ([IO.File]::ReadAllText($script:PersistentLog).Contains('retry')) 'A locked log must recover on the next write.'
     $script:PersistentLog = $null
 
-    $localData = Join-Path $fixture 'Local'
-    $legacy = Join-Path $localData 'Programs\Hellgato'
     $destination = Join-Path $fixture 'Program Files\Hellgato'
-    $uninstaller = Join-Path $legacy 'unins000.exe'
-    $registration = [pscustomobject]@{ InstallLocation = $legacy + '\'; UninstallString = '"' + $uninstaller + '"' }
-    Assert-True ($null -eq (Get-LegacyUninstaller $null $localData)) 'A fresh install must not invent an old registration.'
-
-    $foreign = [pscustomobject]@{ InstallLocation = $destination; UninstallString = '"' + $uninstaller + '"' }
-    Assert-Throws { Get-LegacyUninstaller $foreign $localData } 'A registration at another location must be preserved.'
-    $foreign = [pscustomobject]@{ InstallLocation = $legacy; UninstallString = '"' + (Join-Path $fixture 'unins000.exe') + '"' }
-    Assert-Throws { Get-LegacyUninstaller $foreign $localData } 'An uninstaller outside the old directory must be rejected.'
-    $foreign = [pscustomobject]@{ InstallLocation = $legacy; UninstallString = '"' + $uninstaller + '" /other-command' }
-    Assert-Throws { Get-LegacyUninstaller $foreign $localData } 'Unexpected command arguments must not be executed.'
-    $foreign = [pscustomobject]@{ InstallLocation = 'Programs\Hellgato'; UninstallString = 'unins000.exe' }
-    Assert-Throws { Get-LegacyUninstaller $foreign $localData } 'Relative migration paths must be rejected.'
-
-    [IO.Directory]::CreateDirectory($legacy) | Out-Null
-    [IO.File]::WriteAllText($uninstaller, 'old program')
-    $settings = Join-Path $localData 'Hellgato\settings.json'
-    [IO.Directory]::CreateDirectory((Split-Path $settings -Parent)) | Out-Null
-    [IO.File]::WriteAllText($settings, '{"keep":true}')
-    $profiles = Join-Path $fixture 'Roaming\Elgato\StreamDeck\ProfilesV3'
-    [IO.Directory]::CreateDirectory($profiles) | Out-Null
-    [IO.File]::WriteAllText((Join-Path $profiles 'profile'), 'keep')
-    Assert-Throws { Remove-LegacyDirectory $localData $localData $destination } 'Cleanup must reject the parent data directory.'
-    Assert-Throws { Remove-LegacyDirectory $legacy $localData $legacy } 'Cleanup must reject the new installation directory.'
-    Remove-LegacyDirectory $legacy $localData $destination
-    Assert-True (-not (Test-Path -LiteralPath $legacy)) 'Verified old program files must be removed.'
-    Assert-True ((Get-Content -LiteralPath $settings -Raw) -eq '{"keep":true}') 'User settings must be preserved.'
-    Assert-True (Test-Path -LiteralPath (Join-Path $profiles 'profile')) 'Stream Deck profiles must be preserved.'
-
-    $originalUninstallKey = $script:UninstallKey
-    $fixtureUninstallKey = 'Software\HellgatoInstallerTests\' + [Guid]::NewGuid()
-    $script:UninstallKey = $fixtureUninstallKey
-    try {
-        [IO.Directory]::CreateDirectory($legacy) | Out-Null
-        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureUninstallKey)
-        try {
-            $key.SetValue('InstallLocation', $registration.InstallLocation)
-            $key.SetValue('UninstallString', $registration.UninstallString)
-        } finally { $key.Dispose() }
-        Assert-Throws { Remove-LegacyInstallation (Read-LegacyRegistration) $localData $destination } 'An existing directory with a missing uninstaller must remain protected.'
-        Assert-True ($null -ne (Read-LegacyRegistration)) 'A damaged but existing installation must retain its registration.'
-
-        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($fixtureUninstallKey, $true)
-        try { $key.SetValue('InstallLocation', (Join-Path $fixture 'Foreign')) } finally { $key.Dispose() }
-        Assert-Throws { Remove-LegacyInstallation (Read-LegacyRegistration) $localData $destination } 'A foreign registration must never be removed, even when its directory is missing.'
-        Assert-True ($null -ne (Read-LegacyRegistration)) 'Foreign registration must be preserved.'
-    } finally {
-        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($fixtureUninstallKey, $false)
-        $script:UninstallKey = $originalUninstallKey
-    }
-
-    [IO.Directory]::CreateDirectory($legacy) | Out-Null
-    New-Item -ItemType Junction -Path (Join-Path $legacy 'redirect') -Target $profiles | Out-Null
-    Assert-Throws { Remove-LegacyDirectory $legacy $localData $destination } 'Cleanup must reject junctions.'
-    Assert-True (Test-Path -LiteralPath (Join-Path $profiles 'profile')) 'Junction targets must be preserved.'
-    (Get-Item -LiteralPath (Join-Path $legacy 'redirect')).Delete()
-
+    $profiles = Join-Path $fixture 'ProfilesV3'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    [IO.File]::WriteAllText((Join-Path $destination 'Hellgato.exe'), 'fixture')
+    [IO.Directory]::CreateDirectory($profiles) | Out-Null
+    Assert-Throws { Get-FullPath 'Hellgato' } 'Installation paths must be absolute.'
+    Assert-PlainDirectory $destination
+    $redirect = Join-Path $destination 'redirect'
+    New-Item -ItemType Junction -Path $redirect -Target $profiles | Out-Null
+    try { Assert-Throws { Assert-PlainDirectory $destination } 'Upgrade paths must reject junctions.' }
+    finally { (Get-Item -LiteralPath $redirect).Delete() }
+    Assert-True (Test-Path -LiteralPath $profiles) 'The redirected profile directory must remain intact.'
+
+    $app = Join-Path $destination 'HellgatoStreamDog.exe'
     $shortcut = Join-Path $fixture 'Hellgato Stream Dog.lnk'
-    $oldShortcut = Join-Path $fixture 'Hellgato N4 Pro.lnk'
-    $targets = @((Join-Path $legacy 'Hellgato.exe'), (Join-Path $destination 'Hellgato.exe'))
     $shell = New-Object -ComObject WScript.Shell
-    $oldLink = $shell.CreateShortcut($oldShortcut)
-    $oldLink.TargetPath = $targets[0]
-    $oldLink.Save()
-    Set-StartupShortcut $destination $shortcut $oldShortcut $targets $shell $true
-    $newLink = $shell.CreateShortcut($shortcut)
-    Assert-True ($newLink.TargetPath -eq $targets[1] -and $newLink.Arguments -eq '--background') 'Autostart must target the new executable.'
-    Assert-True (-not (Test-Path -LiteralPath $oldShortcut)) 'Only the owned legacy startup shortcut must be removed.'
-    Set-StartupShortcut $destination $shortcut $oldShortcut $targets $shell $false
-    Assert-True (-not (Test-Path -LiteralPath $shortcut)) 'Unchecking autostart must remove the owned shortcut.'
-    $otherLink = $shell.CreateShortcut($shortcut)
-    $otherLink.TargetPath = Join-Path $fixture 'Other.exe'
-    $otherLink.Save()
-    Assert-Throws { Set-StartupShortcut $destination $shortcut $oldShortcut $targets $shell $true } 'An unrelated startup shortcut must not be overwritten.'
-    Set-StartupShortcut $destination $shortcut $oldShortcut $targets $shell $false
-    Assert-True (Test-Path -LiteralPath $shortcut) 'Unchecking must preserve unrelated startup shortcuts.'
+    $link = $shell.CreateShortcut($shortcut)
+    $link.TargetPath = $app
+    $link.Save()
+    Assert-True (Test-OwnedShortcut $shortcut @($app) $shell) 'The app startup shortcut must be recognized.'
+    Assert-True (-not (Test-OwnedShortcut $shortcut @((Join-Path $fixture 'Other.exe')) $shell)) 'An unrelated startup target must not be recognized as owned.'
 
     $contextHelper = Join-Path $fixture 'setup-user.ps1'
     Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\setup-user.ps1') -Destination $contextHelper
     $context = Join-Path $fixture 'hellgato-user.ini'
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $contextHelper -Mode Initialize -ContextFile $context
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $contextHelper -ContextFile $context
     Assert-True ($LASTEXITCODE -eq 0) 'Context initialization must succeed in an isolated fixture.'
     Assert-True ((Test-Path -LiteralPath $context) -and (Test-Path -LiteralPath ($context + '.log'))) 'Context initialization must create exactly the expected context and log files.'
     $contextRules = (Get-Acl -LiteralPath $context).Access | Where-Object {
@@ -150,9 +90,6 @@ public class SetupFixture {
     Assert-True (@($helperRules | Where-Object { $_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData }).Count -eq 0) 'Context access must not grant write access to the helper.'
 
     Initialize-RestartManager
-    $workerPaths=@(Get-LegacyWorkerPaths $legacy $destination)
-    Assert-True ($workerPaths -contains (Join-Path $destination '_internal\runtime\mirabox\HellgatoMiraboxWorker.exe')) 'Nested legacy Mirabox workers must be identified.'
-    Assert-True (-not ($workerPaths -contains (Join-Path $destination 'python.exe'))) 'Generic Python processes must not be migration targets.'
     Assert-True ($null -ne ('HellgatoSetup.RestartManager' -as [type])) 'Restart Manager interop must compile without closing any process.'
     $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     Assert-True ([HellgatoSetup.RestartManager]::Owner($PID) -eq $currentSid) 'Process ownership must use the expected user SID.'
@@ -163,26 +100,25 @@ public class SetupFixture {
         if ($Name) { $script:exitedProcess }
     }
     try {
-        Assert-True (@(Get-InstalledProcesses $legacy $destination).Count -eq 0) 'A process exiting during inspection must not fail setup.'
+        Assert-True (@(Get-StreamDeckProcesses).Count -eq 0) 'A process exiting during inspection must not fail setup.'
     } finally { Remove-Item -LiteralPath Function:\Get-Process }
     & {
         . (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\setup-rust-user.ps1') -Mode Prepare
         $script:hostRunning=$true
         $script:closeCalls=0
-        function Get-InstalledProcesses { if($script:hostRunning){[pscustomobject]@{Name='StreamDeck.exe';ProcessId=42;StartTime=1}} }
-        function Stop-InstalledLegacyWorkers {}
-        function Close-InstalledApps {$script:closeCalls++;$script:hostRunning=$false}
+        function Get-StreamDeckProcesses { if($script:hostRunning){[pscustomobject]@{Name='StreamDeck.exe';ProcessId=42;StartTime=1}} }
+        function Close-StreamDeck {$script:closeCalls++;$script:hostRunning=$false}
         $context=Join-Path $fixture 'rust-upgrade.ini'
-        Close-RustUpgradeApps (Join-Path $fixture 'old') (Join-Path $fixture 'new') $fixture $context $fixture
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
         Assert-True ($script:closeCalls -eq 1) 'Stream Deck must close automatically even when Hellgato is absent.'
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=1') 'The installer must remember to reopen Stream Deck.'
-        Close-RustUpgradeApps (Join-Path $fixture 'old') (Join-Path $fixture 'new') $fixture $context $fixture
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=1') 'An installation retry must retain restart intent.'
         $context=Join-Path $fixture 'rust-no-host.ini'
-        Close-RustUpgradeApps (Join-Path $fixture 'old') (Join-Path $fixture 'new') $fixture $context $fixture
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=0') 'An app that was not running must remain closed.'
     }
-    Write-Output 'Installer migration checks passed: paths, data preservation, process ownership, automatic host shutdown and retry-safe restart intent.'
+    Write-Output 'Installer checks passed: path and shortcut ownership, original-user context, host shutdown and retry-safe restart intent.'
 } finally {
     $resolved = [IO.Path]::GetFullPath($fixture)
     $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
