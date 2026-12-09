@@ -1,15 +1,15 @@
 // The only active versioning entry point. Changesets owns version calculation;
 // this wrapper only adds the bundled-SDK app bump and synchronizes app metadata.
 // No registry queries, tags, GitHub writes, or package publication happen here.
-import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ROOT, configuration, invariant, json, put } from './release-lib.mjs';
+import { ROOT, configuration, invariant, json, put, safePath } from './release-lib.mjs';
 import { runTool } from './npm-release.mjs';
-import { syncReleaseMetadata } from './sync-release-metadata.mjs';
+import { syncReleaseMetadata, WINDOWS_RELEASE_METADATA_PATHS } from './sync-release-metadata.mjs';
 
 const APP = '@hellgato/windows-release';
 const SDK = ['@hellgato/core', 'hellgato'];
@@ -49,6 +49,31 @@ export function currentChangelog(changelog, version) {
   return body;
 }
 
+async function readVersionFile(path) {
+  try {
+    const stat = await lstat(path);
+    invariant(stat.isFile(), `Version preparation requires a regular file: ${path}`);
+    return { bytes: await readFile(path), mode: stat.mode };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function restoreVersionFiles(snapshot, failure) {
+  const results = await Promise.allSettled(snapshot.map(async ({ path, before }) => {
+    const current = await readVersionFile(path);
+    if (!before) {
+      if (current) await rm(path);
+    } else if (!current?.bytes.equals(before.bytes)) {
+      await writeFile(path, before.bytes, { mode: before.mode });
+    }
+  }));
+  const failed = results.flatMap((result, index) => result.status === 'rejected' ? [{ error: result.reason, path: snapshot[index].path }] : []);
+  if (failed.length) throw new AggregateError([failure, ...failed.map(item => item.error)],
+    `${failure.message}; could not restore ${failed.map(item => item.path).join(', ')}`, { cause: failure });
+}
+
 export async function versionPackages({ root = ROOT } = {}) {
   const before = await configuration(root);
   await syncReleaseMetadata({ root, check: true });
@@ -61,6 +86,7 @@ export async function versionPackages({ root = ROOT } = {}) {
   // Even if another app change already requests a larger bump, Changesets takes
   // the maximum, not the sum. This never forces app and SDK numbers to match.
   let bundledAdded = false;
+  let snapshot = [];
   try {
     if (sdk.length) {
       invariant(!existsSync(resolve(root, BUNDLED)), `${BUNDLED} is reserved for version preparation`);
@@ -76,6 +102,15 @@ export async function versionPackages({ root = ROOT } = {}) {
     invariant(appRelease, 'Every prepared Hellgato release must include the Windows application');
     const notesPath = `docs/releases/${appRelease.newVersion}.md`;
     invariant(!existsSync(resolve(root, notesPath)), `Refusing to replace historical release notes: ${notesPath}`);
+    // Save the working copies because both Changesets and pnpm can leave partial writes.
+    const paths = ['package.json', 'pnpm-lock.yaml', notesPath, ...WINDOWS_RELEASE_METADATA_PATHS,
+      ...before.packages.flatMap(pkg => [`${pkg.path}/package.json`, `${pkg.path}/CHANGELOG.md`]),
+      ...finalPlan.changesets.map(change => `.changeset/${change.id}.md`).filter(path => path !== BUNDLED)];
+    snapshot = await Promise.all(paths.map(async relative => {
+      invariant(safePath(relative), `Invalid version preparation path: ${relative}`);
+      const path = resolve(root, relative);
+      return { path, before: await readVersionFile(path) };
+    }));
     execFileSync(process.execPath, [cli(root), 'version'], { cwd: root, stdio: 'inherit' });
     await syncReleaseMetadata({ root });
     // Workspace dependencies are local; version preparation must not resolve new
@@ -92,9 +127,10 @@ export async function versionPackages({ root = ROOT } = {}) {
     await syncReleaseMetadata({ root, check: true });
     invariant((await versionStatus({ root })).releases.length === 0, 'Changesets left unconsumed version inputs');
     return { changed: true, packages: finalPlan.releases.map(({ name, oldVersion, newVersion }) => ({ name, oldVersion, newVersion })) };
+  } catch (error) {
+    await restoreVersionFiles(snapshot, error);
+    throw error;
   } finally {
-    // Changesets normally consumes this file. A failed command may leave it;
-    // remove only our generated input so the next clean run cannot double-bump.
     if (bundledAdded) await rm(resolve(root, BUNDLED), { force: true });
   }
 }

@@ -113,6 +113,51 @@ for (const changesets of [[], [{}]]) test(`no version changes is a byte-for-byte
   assert.deepEqual(await snapshot(root), before);
 });
 
+test('retry after a failed lockfile update prepares the same release once and preserves local edits', async t => {
+  const root = await fixture(t);
+  const clean = await fixture(t);
+  for (const checkout of [root, clean]) {
+    await cp(resolve(ROOT, 'scripts'), resolve(checkout, 'scripts'), { recursive: true });
+    await writeFile(resolve(checkout, '.changeset/local-sdk-fix.md'), '---\n"@hellgato/core": patch\n---\n\nKeep the local SDK fix.\n');
+    const changelog = resolve(checkout, 'packages/core/CHANGELOG.md');
+    const original = await readFile(changelog, 'utf8');
+    await writeFile(changelog, original + '\nStaged changelog edit.\n');
+    execFileSync('git', ['add', 'packages/core/CHANGELOG.md'], { cwd: checkout });
+    await writeFile(changelog, original + '\nStaged changelog edit.\nUnstaged changelog edit.\n');
+  }
+  const prepare = checkout => execFileSync(process.execPath, ['scripts/version-packages.mjs'], { cwd: checkout, encoding: 'utf8', stdio: 'pipe' });
+  const index = () => execFileSync('git', ['diff', '--cached', '--binary'], { cwd: root, encoding: 'utf8' });
+  const manifestPath = resolve(root, 'packages/core/package.json');
+  const originalManifest = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(originalManifest);
+  manifest.dependencies = { ...manifest.dependencies, 'hellgato-missing-offline-fixture': '999.0.0' };
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  const before = await snapshot(root);
+  const staged = index();
+  assert.throws(() => prepare(root), error => {
+    assert.match(error.stdout, /All files have been updated/);
+    assert.match(error.stdout, /hellgato-missing-offline-fixture/);
+    assert.match(error.stderr, /Version preparation failed:.*--lockfile-only/);
+    return true;
+  });
+  assert.deepEqual(await snapshot(root), before);
+  assert.equal(index(), staged);
+
+  await writeFile(manifestPath, originalManifest);
+  prepare(root);
+  prepare(clean);
+  const retried = await snapshot(root);
+  assert.deepEqual(retried, await snapshot(clean));
+  assert.deepEqual(await versions(root), ['0.1.1', '0.1.1', '0.1.4']);
+  assert.match(retried['docs/releases/0.1.4.md'], /Keep the local SDK fix\./);
+  assert.match(retried['packages/core/CHANGELOG.md'], /Staged changelog edit\.\nUnstaged changelog edit\./);
+  assert.equal(retried['.changeset/local-sdk-fix.md'], undefined);
+  assert.equal(retried['.changeset/hellgato-bundled-sdk.md'], undefined);
+  assert.equal(index(), staged);
+  assert.match(prepare(root), /No pending version changes/);
+  assert.deepEqual(await snapshot(root), retried);
+});
+
 test('existing release notes cannot be overwritten', async t => {
   const root = await fixture(t, [{ [APP]: 'patch' }]);
   await mkdir(resolve(root, 'docs/releases'), { recursive: true });
