@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, on, once } from 'node:events';
+import sharp from 'sharp';
 import { createSession } from '../packages/hellgato/index.mjs';
 import { createButtonSimulator, createNonN4Simulator, createSimulatorProfile, replayInputs, runAdapterConformance } from '../packages/hellgato/src/testing/index.mjs';
 import { createN4ProMappingProfile, createMiraboxN4ProAdapter, miraboxN4ProSupport } from '../packages/hellgato/src/adapters/mirabox-n4-pro/index.mjs';
@@ -163,8 +164,14 @@ test('reconnect refreshes readiness and drops input from previous generation', a
   const adapter = createButtonSimulator(); const profile = createSimulatorProfile(adapter.device); let inspections = 0;
   const f = fixture({ adapter, profile, readiness: () => { inspections++; return prepared(profile); } });
   await f.session.start(); const old = { ...envelope(f.session), type: 'key', index: 0, state: 'down' };
+  adapter.injectInput(old);
+  assert.deepEqual(f.bridges[0].inputs.map(input => input.state), ['down']);
   await f.session.reconnect(); assert.equal(inspections, 2);
-  adapter.injectInput(old); assert.equal(f.bridges[1].inputs.length, 0); await f.session.stop();
+  assert.deepEqual(f.bridges[0].inputs.map(input => input.state), ['down', 'up']);
+  adapter.injectInput(old);
+  adapter.emitInput({ type: 'key', index: 1, state: 'down' });
+  assert.deepEqual(f.bridges[1].inputs.map(input => [input.index, input.state]), [[1, 'down']]);
+  await f.session.stop();
 });
 
 test('host reconnect gates input until fresh readiness resolves', async () => {
@@ -181,12 +188,28 @@ test('adapter disconnect fails safely and explicit reconnect works', async () =>
   assert.equal(f.session.state, 'failed'); await f.session.reconnect(); assert.equal(f.session.state, 'ready'); await f.session.stop();
 });
 
-test('control output is serialized in order and unsupported operations fail closed', async () => {
+test('frames and controls are delivered in order and unsupported operations fail closed', async () => {
   const f = fixture(); await f.session.start();
-  for (const [sequence, control] of [[1, 'sleep'], [2, 'wake']]) f.bridges[0].emit('output', { ...envelope(f.session), sequence, type: 'control', control });
-  await tick(); assert.deepEqual(f.adapter.controls.map(item => item.control), ['sleep', 'wake']);
-  f.bridges[0].emit('output', { ...envelope(f.session), sequence: 3, type: 'control', control: 'firmwareWrite' });
-  await tick(); assert.equal(f.session.state, 'failed');
+  const { id: surfaceId, width, height, format } = f.adapter.device.capabilities.displays[0];
+  const jpeg = await sharp({ create: { width, height, channels: 3, background: 'red' } }).jpeg().toBuffer();
+  const firstCall = f.adapter.calls.length;
+  const events = [
+    { type: 'control', control: 'sleep' },
+    { type: 'frame', surfaceId, width, height, format, data: jpeg.toString('base64') },
+    { type: 'control', control: 'wake' },
+  ];
+  const delivered = on(f.session, 'output');
+  events.forEach((event, index) => f.bridges[0].emit('output', { ...envelope(f.session), ...event, sequence: index + 1 }));
+  for await (const [event] of delivered) {
+    if (event.control === 'wake') break;
+  }
+  assert.deepEqual(f.adapter.controls.map(item => item.control), ['sleep', 'wake']);
+  assert.deepEqual(f.adapter.calls.slice(firstCall), ['setControl', 'setOutput', 'setControl']);
+  assert.equal(f.adapter.outputs[0].data, events[1].data);
+  const stateChanged = once(f.session, 'state');
+  f.bridges[0].emit('output', { ...envelope(f.session), sequence: 4, type: 'control', control: 'firmwareWrite' });
+  const [status] = await stateChanged;
+  assert.equal(status.state, 'failed');
 });
 
 test('bounded output queue stops instead of silently dropping partial updates', async () => {

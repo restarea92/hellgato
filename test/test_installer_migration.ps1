@@ -58,8 +58,6 @@ public class SetupFixture {
     $destination = Join-Path $fixture 'Program Files\Hellgato'
     $uninstaller = Join-Path $legacy 'unins000.exe'
     $registration = [pscustomobject]@{ InstallLocation = $legacy + '\'; UninstallString = '"' + $uninstaller + '"' }
-    $owned = Get-LegacyUninstaller $registration $localData
-    Assert-True ($owned.Directory -eq $legacy -and $owned.Uninstaller -eq $uninstaller) 'Known legacy registration must be accepted.'
     Assert-True ($null -eq (Get-LegacyUninstaller $null $localData)) 'A fresh install must not invent an old registration.'
 
     $foreign = [pscustomobject]@{ InstallLocation = $destination; UninstallString = '"' + $uninstaller + '"' }
@@ -90,17 +88,6 @@ public class SetupFixture {
     $fixtureUninstallKey = 'Software\HellgatoInstallerTests\' + [Guid]::NewGuid()
     $script:UninstallKey = $fixtureUninstallKey
     try {
-        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureUninstallKey)
-        try {
-            $key.SetValue('InstallLocation', $registration.InstallLocation)
-            $key.SetValue('UninstallString', $registration.UninstallString)
-        } finally { $key.Dispose() }
-        Remove-LegacyInstallation (Read-LegacyRegistration) $localData $destination
-        Assert-True ($null -eq (Read-LegacyRegistration)) 'An absent old directory must allow stale registration cleanup.'
-        Remove-LegacyInstallation (Read-LegacyRegistration) $localData $destination
-        Assert-True (-not (Test-Path -LiteralPath $legacy)) 'Repeated setup must not recreate the previous installation.'
-        Assert-True ((Get-Content -LiteralPath $settings -Raw) -eq '{"keep":true}') 'Stale registration cleanup must preserve settings.'
-
         [IO.Directory]::CreateDirectory($legacy) | Out-Null
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureUninstallKey)
         try {

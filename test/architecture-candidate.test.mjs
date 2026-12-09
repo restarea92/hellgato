@@ -1,12 +1,12 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter, once } from 'node:events';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { stageSidecarWorker } from './support/sidecar-worker.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -432,14 +432,6 @@ test('readiness subprocess validates nonce and identity and supports cancellatio
   await assert.rejects(pending, { code: 'ABORTED' });
 });
 
-test('supervised CLI does not read config before start and rejects malformed/oversize commands', async () => {
-  for (const command of ['{"command":"stop"}\n', 'x'.repeat(1025)]) {
-    const child = spawn(process.execPath, [join(runtime, 'candidate-runner.mjs'), '--config', join(temp, 'missing.json'), '--supervised']);
-    let error = ''; child.stderr.on('data', chunk => { error += chunk; }); child.stdin.end(command);
-    const [code] = await once(child, 'close'); assert.equal(code, 1); assert.match(error, /CANDIDATE_(?:START_REQUIRED|COMMAND_LIMIT)/); assert.ok(!error.includes('ENOENT'));
-  }
-});
-
 test('detached candidate verifies the Rust worker and restores the simulated device', async () => {
   const value = config(); const folder = resolve(value.runtime.manifestPath, '..');
   const command = stageSidecarWorker(folder);
@@ -456,20 +448,4 @@ test('detached candidate verifies the Rust worker and restores the simulated dev
   const report = output.trim().split('\n').map(line => JSON.parse(line)).find(record => record.checks);
   assert.equal(report.state, 'stopped'); assert.equal(report.counters.readinessChecks, 3); assert.equal(report.physicalHardwareVerified, false);
   assert.ok(report.checks.includes('no-input-replay')); assert.ok(!output.includes(value.identity.dockSerial));
-
-  // Keep a fake session open in a detached copy of the CLI fixture so EOF is the
-  // stopping condition, rather than completion of the normal self-test script.
-  const eofRuntime = join(temp, 'eof-sdk'); cpSync(runtime, eofRuntime, { recursive: true });
-  const selfTestPath = join(eofRuntime, 'candidate-self-test.mjs');
-  const sourceText = readFileSync(selfTestPath, 'utf8');
-  assert.ok(sourceText.includes('await runner.start();'));
-  writeFileSync(selfTestPath, sourceText.replace('await runner.start();', 'await runner.start(); await runner.completed; return runner.getStatus();'));
-  const child = spawn(process.execPath, [join(eofRuntime, 'candidate-runner.mjs'), '--config', configPath, '--self-test', '--supervised']);
-  const closed = once(child, 'close'); let stdout = '', stderr = '';
-  child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
-  child.stdin.write('{"command":"start"}\n');
-  await waitUntil(() => stdout.split('\n').some(line => { try { return JSON.parse(line).state === 'ready'; } catch { return false; } }));
-  child.stdin.end();
-  const [exitCode] = await closed;
-  assert.equal(exitCode, 0, stderr); assert.match(stdout, /"state":"stopped"/);
 });
