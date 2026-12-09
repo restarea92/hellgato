@@ -417,7 +417,8 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.match(workflow, /^  release:\n    needs: \[preflight, build, verify-install\]\n    if: .*needs\.verify-install\.result == 'success'/m);
   assert.match(workflow, /artifact-ids: \$\{\{ needs\.preflight\.outputs\.original-artifact-id \|\| needs\.build\.outputs\.artifact-id \}\}/);
   assert.match(workflow, /artifact-id: \$\{\{ needs\.preflight\.outputs\.original-artifact-id \|\| needs\.build\.outputs\.artifact-id \}\}/);
-  assert.match(verify, /installation: \[fresh, upgrade\]/);
+  assert.match(verify, /installation: .*inputs\.upgrade-fixtures.* '\["fresh","0\.6\.1"\]'/);
+  assert.doesNotMatch(workflow, /upgrade-fixtures:/);
   assert.match(verify, /artifact-ids: \$\{\{ inputs\.artifact-id \}\}/);
   assert.match(verify, /digest-mismatch: error/);
   assert.match(workflow, /digest-mismatch: error/);
