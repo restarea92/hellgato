@@ -46,6 +46,15 @@ separate prerequisite.
 | [`hellgato`](../packages/hellgato/package.json) | `hellgato`, `hellgato/adapters/mirabox-n4-pro`, `hellgato/testing` |
 | [`@hellgato/core`](../packages/core/package.json) | `@hellgato/core`, `@hellgato/core/contracts`, `@hellgato/core/schemas/contracts.schema.json` |
 
+## Silent installation
+
+Silent Hellgato Setup returns exit code `20` when it installs the program files
+but cannot complete profile migration, startup configuration, or a requested
+Stream Deck restart. Use `/LOG="path"` for the failed steps and their causes. The
+original user's details are also in `%LOCALAPPDATA%\Hellgato\setup.log`. Rerun
+Setup to retry migration or startup configuration. Start Stream Deck manually
+if its restart failed.
+
 ## Recovery
 
 If publication fails after the build, rerun the failed jobs to reuse the same

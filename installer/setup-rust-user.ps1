@@ -143,15 +143,28 @@ function Invoke-RustUserSetup {
         $adapter=@($config.adapters | ForEach-Object { Join-Path $destination $_ } | Where-Object { (Get-Content -LiteralPath $_ -Raw|ConvertFrom-Json).hostTarget.lineup })
         if($adapter.Count -ne 1){throw 'Expected one reviewed USB device lineup'}
         $profiles=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Elgato\StreamDeck\ProfilesV3'
-        & (Join-Path $destination $config.node) (Join-Path $destination 'runtime\frame-profile-migration.mjs') $profiles (Join-Path $state 'profile-migration.json') $settings $adapter[0]
-        if($LASTEXITCODE){throw 'Network profiles could not be copied to the USB model'}
+        $migration = & {
+            $ErrorActionPreference = 'Continue'
+            $global:LASTEXITCODE = $null
+            $output = & (Join-Path $destination $config.node) (Join-Path $destination 'runtime\frame-profile-migration.mjs') $profiles (Join-Path $state 'profile-migration.json') $settings $adapter[0] 2>&1
+            [pscustomobject]@{ Succeeded = ($global:LASTEXITCODE -eq 0); Output = $output }
+        }
+        if(-not $migration.Succeeded){throw "Network profile migration failed: $($migration.Output -join ' ')"}
         return
     }
     if($taskMode -eq 'Launch'){Start-DesktopApp (Join-Path $destination 'HellgatoStreamDog.exe');return}
     if($taskMode -eq 'Restart'){
         if($ContextFile -and (Test-Path -LiteralPath $ContextFile) -and (Get-Content -LiteralPath $ContextFile -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){
             $executable=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Elgato\StreamDeck\StreamDeck.exe'
-            if(-not @(Get-StreamDeckProcesses).Count){Start-DesktopApp $executable}
+            if(-not @(Get-StreamDeckProcesses).Count){
+                Start-DesktopApp $executable
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    if(@(Get-StreamDeckProcesses).Count){return}
+                    Start-Sleep -Milliseconds 250
+                } while([DateTime]::UtcNow -lt $deadline)
+                throw 'Stream Deck did not start in the original user session.'
+            }
         }
         return
     }
@@ -184,6 +197,11 @@ if($MyInvocation.InvocationName -ne '.') {
         $reason = $_.Exception.Message
         Write-SetupLog ($_|Out-String)
         if($taskMode -in @('Preflight','Prepare')){Write-UpgradeContext $ContextFile $ExpectedStartupShortcut $false $reason}
+        if($ContextFile -and $taskMode -in @('MigrateProfiles','Configure','Restart')){
+            $detail = $reason -replace '[\r\n]+',' '
+            if($detail.Length -gt 2048){$detail = $detail.Substring(0,2048)}
+            [IO.File]::AppendAllText($ContextFile,"${taskMode}Error=$detail`r`n",[Text.Encoding]::Unicode)
+        }
         [Console]::Error.WriteLine($reason)
         exit 1
     }
