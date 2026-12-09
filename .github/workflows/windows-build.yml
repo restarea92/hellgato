@@ -176,6 +176,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.build.outputs.source-sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -191,6 +192,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
+          $verificationSha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $verificationSha -ne $env:EXPECTED_PRODUCT_SHA) { throw 'Verification checkout does not match the installer build source' }
+          $buildManifest = Get-Content -LiteralPath dist/build-manifest.json -Raw | ConvertFrom-Json
+          if ($buildManifest.releaseSha -ne $verificationSha) { throw 'Installer build manifest does not match the verification checkout' }
+          Write-Output "Installer source: $($buildManifest.releaseSha). Verification checkout: $verificationSha."
           foreach ($phase in @('official', 'usbip')) {
             ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase $phase
           }
