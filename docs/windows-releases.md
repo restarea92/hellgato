@@ -55,7 +55,8 @@ and inspect the installer. To publish the reviewed draft, dispatch again with
 the same SHA and version, choose **publish**, and enter the numeric **original
 artifact ID** from the installer artifact link on the draft-producing Windows
 release run. GitHub keeps that artifact for 14 days. Promotion verifies its
-bytes against the completed draft and skips the build. Leaving the artifact ID
+bytes against the completed draft and skips the build. Both automatic publication
+and draft promotion require fresh-install and upgrade checks on that exact artifact. Leaving the artifact ID
 empty starts a fresh build.
 
 An existing tag, draft, or asset that conflicts with the selected build needs

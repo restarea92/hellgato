@@ -1,0 +1,79 @@
+name: Verify Windows installer
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+      artifact-id:
+        required: true
+        type: string
+      run-id:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-install:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        installation: [fresh, upgrade]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run-id }}
+          path: dist
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Install prerequisites and verify the installed candidate
+        shell: powershell
+        env:
+          EXPECTED_PRODUCT_SHA: ${{ inputs.source-sha }}
+          INSTALLATION: ${{ matrix.installation }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $verificationSha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $verificationSha -ne $env:EXPECTED_PRODUCT_SHA) { throw 'Verification checkout does not match the installer build source' }
+          $buildManifest = Get-Content -LiteralPath dist/build-manifest.json -Raw | ConvertFrom-Json
+          if ($buildManifest.releaseSha -ne $verificationSha) { throw 'Installer build manifest does not match the verification checkout' }
+          Write-Output "Installer source: $($buildManifest.releaseSha). Verification checkout: $verificationSha."
+          foreach ($phase in @('official', 'usbip')) {
+            ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase $phase
+          }
+          $installed = Join-Path $env:ProgramFiles 'Hellgato'
+          if (Test-Path $installed) { throw 'Expected a fresh runner' }
+          if ($env:INSTALLATION -eq 'upgrade') {
+            $baseline = Join-Path $env:RUNNER_TEMP 'baseline.exe'
+            Invoke-WebRequest 'https://github.com/restarea92/hellgato/releases/download/v0.6.1/Hellgato-0.6.1-Setup.exe' -OutFile $baseline
+            if ((Get-FileHash $baseline).Hash -ne 'F855C14CFCFC6CD8C6880D2250CDE653D96B255F047772456F71E6AD3630ADC2') { throw 'Invalid baseline installer' }
+            $setup = Start-Process $baseline -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=baseline.log' -PassThru -Wait
+            if ($setup.ExitCode -notin @(0,3010)) { throw "Baseline installation failed: $($setup.ExitCode)" }
+          }
+          ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase hellgato
+          $files = (Get-Content -Raw "$installed/bundle-manifest.json" | ConvertFrom-Json).files
+          foreach ($entry in $files.psobject.Properties) {
+            if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Name)).Hash -ne $entry.Value) {
+              throw "Installed file differs from the bundle manifest: $($entry.Name)"
+            }
+          }
+          $descriptor = & "$installed/adapters/mirabox/HellgatoMiraboxRustWorker.exe" --describe | ConvertFrom-Json
+          if ($descriptor.verifiedFirmware -notcontains 'V4.N4 Pro_HJDF.02.015') { throw 'Installed worker did not report the candidate firmware list' }
+
+      - name: Report installation diagnostics
+        if: failure()
+        shell: powershell
+        run: |
+          foreach ($path in @('work/evidence/hellgato-install.log', 'baseline.log', "$env:LOCALAPPDATA/Hellgato/setup.log")) {
+            if (Test-Path $path) { Get-Content -LiteralPath $path -Tail 55 }
+          }
