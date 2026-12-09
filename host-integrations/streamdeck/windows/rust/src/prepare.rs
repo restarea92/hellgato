@@ -96,6 +96,30 @@ pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
     Ok(Some(value))
 }
 
+fn validate_replacements(
+    folder: &Path,
+    contents: &BTreeMap<&str, Vec<u8>>,
+) -> Result<Option<Value>> {
+    let existing = validate_owned(folder)?;
+    for name in contents.keys().copied() {
+        let metadata = match fs::symlink_metadata(folder.join(name)) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(replacement_error(error)),
+        };
+        let owned = existing
+            .as_ref()
+            .is_some_and(|record| name == MANIFEST || record["files"].get(name).is_some());
+        if !metadata.is_file() || !owned {
+            return Err(HostError::new(
+                "HOST_OWNERSHIP",
+                format!("Existing startup file is not owned by Hellgato: {name}"),
+            ));
+        }
+    }
+    Ok(existing)
+}
+
 pub fn prepare(executable: &Path, expected: &str, proxy: &Path, plan: &Path) -> Result<Value> {
     prepare_with_lineup(executable, expected, proxy, plan, None)
 }
@@ -237,6 +261,9 @@ fn save_verified_stamps(
     use std::io::Read;
     let folder = executable.parent()?;
     let manifest_path = folder.join(MANIFEST);
+    if !regular_file(&manifest_path).ok()? {
+        return None;
+    }
     let original = fs::read(&manifest_path).ok()?;
     let mut manifest = parse_owned_manifest(&original).ok()?;
     let mut stamps = serde_json::Map::new();
@@ -391,20 +418,18 @@ fn prepare_bytes_with_assets(
     for (name, bytes) in &assets {
         record["files"][*name] = json!(digest(bytes));
     }
-    let mut existing = validate_owned(folder)?;
-    for name in assets.keys() {
-        if folder.join(name).exists()
-            && existing
-                .as_ref()
-                .and_then(|value| value["files"].get(*name))
-                .is_none()
-        {
-            return Err(HostError::new(
-                "HOST_OWNERSHIP",
-                format!("Existing startup file is not owned by Hellgato: {name}"),
-            ));
-        }
+    let mut contents = assets;
+    contents.insert(DLL, proxy);
+    contents.insert(PLAN, plan);
+    if let Some(bytes) = lineup {
+        contents.insert(LINEUP, bytes);
     }
+    contents.insert(
+        MANIFEST,
+        serde_json::to_vec_pretty(&record)
+            .map_err(|error| HostError::new("HOST_PLAN", error.to_string()))?,
+    );
+    let mut existing = validate_replacements(folder, &contents)?;
     if let Some(fields) = existing.as_mut().and_then(Value::as_object_mut) {
         fields.remove("verifiedInputs");
     }
@@ -418,18 +443,7 @@ fn prepare_bytes_with_assets(
             "Close Stream Deck yourself before preparing startup support",
         ));
     }
-    let mut contents = assets;
-    contents.insert(DLL, proxy);
-    contents.insert(PLAN, plan);
-    if let Some(bytes) = lineup {
-        contents.insert(LINEUP, bytes);
-    }
-    contents.insert(
-        MANIFEST,
-        serde_json::to_vec_pretty(&record)
-            .map_err(|error| HostError::new("HOST_PLAN", error.to_string()))?,
-    );
-    validate_owned(folder)?;
+    validate_replacements(folder, &contents)?;
     replace_files(folder, &contents)?;
     Ok(json!({"prepared":true,"changed":true}))
 }
@@ -490,16 +504,18 @@ fn replace_files(folder: &Path, contents: &BTreeMap<&str, Vec<u8>>) -> Result<()
     for (_, temporary) in staged {
         let _ = fs::remove_file(temporary);
     }
-    result.map_err(|error| {
-        HostError::new(
-            if error.kind() == std::io::ErrorKind::PermissionDenied {
-                "HOST_PERMISSIONS"
-            } else {
-                "HOST_PREPARE_WRITE"
-            },
-            error.to_string(),
-        )
-    })
+    result.map_err(replacement_error)
+}
+
+fn replacement_error(error: std::io::Error) -> HostError {
+    HostError::new(
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            "HOST_PERMISSIONS"
+        } else {
+            "HOST_PREPARE_WRITE"
+        },
+        error.to_string(),
+    )
 }
 
 fn regular_file(path: &Path) -> Result<bool> {
@@ -701,6 +717,102 @@ mod tests {
                 (entry.file_name(), fs::read(entry.path()).unwrap())
             })
             .collect()
+    }
+
+    fn lineup_replacements(executable: &Path) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let host_digest = Sha256::digest(fs::read(executable).unwrap());
+        let mut plan = vec![0; 72];
+        plan[..8].copy_from_slice(b"HGSTART1");
+        plan[36..68].copy_from_slice(&host_digest);
+        let mut lineup = vec![0; 12 + 112];
+        lineup[..8].copy_from_slice(b"HGLINE1\0");
+        lineup[12..20].copy_from_slice(b"HGLAYT2\0");
+        lineup[20..52].copy_from_slice(&host_digest);
+        (b"MZHellgatoStartupIdentity".to_vec(), plan, lineup)
+    }
+
+    fn assert_unowned_lineup_is_preserved(has_manifest: bool) {
+        let folder = removal_fixture("unowned-lineup");
+        let executable = folder.join("StreamDeck.exe");
+        if !has_manifest {
+            for name in [DLL, PLAN, MANIFEST] {
+                fs::remove_file(folder.join(name)).unwrap();
+            }
+        }
+        let (proxy, plan, lineup) = lineup_replacements(&executable);
+        fs::write(folder.join(LINEUP), b"other integration's lineup").unwrap();
+        let before = fixture_contents(&folder);
+        let result = prepare_bytes(
+            &executable,
+            &file_digest(&executable).unwrap(),
+            proxy,
+            plan,
+            Some(lineup),
+            None,
+        );
+        let after = fixture_contents(&folder);
+        clean_removal_fixture(folder);
+        assert_eq!(after, before);
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "HOST_OWNERSHIP");
+        assert!(error.message.contains(LINEUP));
+    }
+
+    #[test]
+    fn an_unowned_lineup_without_a_manifest_blocks_the_whole_update() {
+        assert_unowned_lineup_is_preserved(false);
+    }
+
+    #[test]
+    fn a_lineup_missing_from_the_manifest_blocks_owned_replacements() {
+        assert_unowned_lineup_is_preserved(true);
+    }
+
+    #[test]
+    fn owned_lineup_and_native_startup_files_can_be_updated_together() {
+        let folder = removal_fixture("update-owned-lineup");
+        let executable = folder.join("StreamDeck.exe");
+        let manifest = folder.join(MANIFEST);
+        let mut record = parse_owned_manifest(&fs::read(&manifest).unwrap()).unwrap();
+        for name in [LINEUP, NATIVE_UI, NATIVE_CONFIG] {
+            fs::write(folder.join(name), b"old").unwrap();
+            record["files"][name] = json!(digest(b"old"));
+        }
+        fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let (proxy, plan, lineup) = lineup_replacements(&executable);
+        let assets = BTreeMap::from([
+            (NATIVE_UI, b"new UI".to_vec()),
+            (NATIVE_CONFIG, b"new configuration".to_vec()),
+        ]);
+        let prepare = || {
+            prepare_bytes_with_assets(
+                &executable,
+                &file_digest(&executable).unwrap(),
+                proxy.clone(),
+                plan.clone(),
+                Some(lineup.clone()),
+                None,
+                assets.clone(),
+            )
+            .unwrap()
+        };
+        assert_eq!(prepare(), json!({"prepared":true,"changed":true}));
+        for (name, bytes) in [
+            (DLL, proxy.as_slice()),
+            (PLAN, plan.as_slice()),
+            (LINEUP, lineup.as_slice()),
+        ] {
+            assert_eq!(fs::read(folder.join(name)).unwrap(), bytes);
+        }
+        for (name, bytes) in &assets {
+            assert_eq!(fs::read(folder.join(name)).unwrap(), *bytes);
+        }
+        assert!(validate_owned(&folder).unwrap().is_some());
+        let after = fixture_contents(&folder);
+        assert_eq!(prepare(), json!({"prepared":true,"changed":false}));
+        assert_eq!(fixture_contents(&folder), after);
+        clean_removal_fixture(folder);
     }
 
     #[cfg(windows)]
