@@ -63,17 +63,19 @@ jobs:
           $paths = @(git -c core.quotepath=false diff --name-only --no-renames "$env:BASE_SHA...$env:HEAD_SHA")
           if ($LASTEXITCODE) { throw 'Regression path lookup failed' }
           $paths = @($paths | Where-Object { $_ -notmatch '\.md$' -or ($_ -like '.changeset/*' -and $_ -ne '.changeset/README.md') })
-          $native = '^(adapters/mirabox-rust/|apps/stream-dog/rust/|host-integrations/streamdeck/windows/|tools/windows-inputs/|vendor/mirabox-sdk/)'
+          $native = '^(app/assets/icons/|adapters/mirabox-rust/|apps/stream-dog/rust/|host-integrations/streamdeck/windows/|tools/windows-inputs/|vendor/mirabox-sdk/)'
           $sdk = '^(packages/(core|hellgato)/|app/cora/|scripts/(build-npm|build-typescript|prepare-cora|cora-paths)\.mjs$|tsconfig\.sdk)'
           $workspace = '^(package\.json|pnpm-[^/]+\.yaml|\.github/workflows/checks\.yml)$'
-          if ($paths -match $native) { 'native=true' >> $env:GITHUB_OUTPUT }
+          if ($paths -match $native -or $paths -contains '.github/workflows/checks.yml') { 'native=true' >> $env:GITHUB_OUTPUT }
           if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/(frame-|full-frame-|helpers/frame-|trace-log\.test\.mjs$)|\.github/workflows/windows-build\.yml$)") {
             'runtime=true' >> $env:GITHUB_OUTPUT
           }
           if ($paths -match "$sdk|$workspace|^(test/(architecture-ipc\.test\.mjs$|fixtures/|support/sidecar-worker))") {
             'ipc=true' >> $env:GITHUB_OUTPUT
           }
-          if ($paths -match "$workspace|^((\.changeset|\.release)/|packages/.*/package\.json$|app/release\.json$|installer/version\.iss$|scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths)\.mjs$|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release))\.yml$)") {
+          $releaseInputs = '^(app/release\.json|apps/site/(package|release)\.json|apps/stream-dog/rust/Cargo\.(toml|lock)|installer/(version|stream-dog-rust)\.iss|packages/[^/]+/package\.json)$'
+          $releaseTools = '^scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths|check-architecture|stream-dog/stage)\.mjs$'
+          if ($paths -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release))\.yml$)") {
             'release=true' >> $env:GITHUB_OUTPUT
           }
       - name: Test Windows installer
