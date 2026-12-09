@@ -142,15 +142,11 @@ jobs:
           ~/.cargo/git
         key: hga-editor-win2022-rust1981-v2-${{ hashFiles('source/apps/stream-dog/rust/Cargo.lock', 'source/adapters/mirabox-rust/Cargo.lock', 'source/host-integrations/streamdeck/windows/rust/Cargo.lock')
           }}
-    - name: Build Node SDK
+    - name: Stage Windows SDK
       if: steps.installer-cache.outputs.cache-hit != 'true'
       env:
         RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
       run: |
-        pnpm run prepare:cora
-        if($LASTEXITCODE){throw 'CORA preparation failed'}
-        pnpm run build:npm
-        if($LASTEXITCODE){throw 'SDK build failed'}
         node scripts/stage-windows-sdk.mjs
         if($LASTEXITCODE){throw 'SDK staging failed'}
     - name: Build Rust applications

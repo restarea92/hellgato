@@ -74,8 +74,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Workspace dependency installation failed' }
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml
           if ($LASTEXITCODE) { throw 'Runtime preparation failed' }
-          pnpm run prepare:cora
-          if ($LASTEXITCODE) { throw 'CORA preparation failed' }
           pnpm run build:npm
           if ($LASTEXITCODE) { throw 'SDK package build failed' }
       - name: Test
