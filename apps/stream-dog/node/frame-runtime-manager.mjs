@@ -395,12 +395,6 @@ export class FrameRuntimeManager {
     this.#save();
     return true;
   }
-  async #discoverAdapter(id) {
-    const adapter = this.#registry.resolve(id);
-    if (this.#supervisor.status().desired && id === this.#settings.selectedAdapterId && !this.#legacyUsbSelection(adapter))
-      return structuredClone(this.#devices.filter(device => device.adapterId === id));
-    return this.#discoverFresh(adapter);
-  }
   async #discoverFresh(adapter) {
     if (adapter.driver === 'virtual-usb') return [virtualFrameDevice(adapter.id, adapter.target)];
     if (this.#discover) return this.#discover(adapter);
@@ -730,9 +724,9 @@ export class FrameRuntimeManager {
       }
       case 'discover':
         {
-        const found = await this.#discoverAdapter(params.adapterId);
-        if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
         const adapter = this.#registry.resolve(params.adapterId);
+        const found = await this.#discoverFresh(adapter);
+        if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
         const migrated = this.#migrateLegacyUsbSelection(adapter, found);
         const discovered = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
         this.#devices = this.#withPairedDevices(discovered, false);
