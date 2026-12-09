@@ -20,6 +20,11 @@ jobs:
     if: github.event_name != 'workflow_dispatch' && github.head_ref != 'changeset-release/main'
     runs-on: windows-latest
     timeout-minutes: 5
+    outputs:
+      runtime: ${{ steps.regressions.outputs.runtime }}
+      native: ${{ steps.regressions.outputs.native }}
+      ipc: ${{ steps.regressions.outputs.ipc }}
+      release: ${{ steps.regressions.outputs.release }}
     defaults:
       run:
         shell: pwsh
@@ -48,11 +53,87 @@ jobs:
           $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer scripts/stream-dog/build-installer.ps1 test/test_installer_migration.ps1 .github/workflows/checks.yml
           if ($LASTEXITCODE) { throw 'Installer change lookup failed' }
           if ($installer) { 'installer=true' >> $env:GITHUB_OUTPUT }
+      - name: Select pull request regressions
+        id: regressions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $paths = @(git -c core.quotepath=false diff --name-only --no-renames "$env:BASE_SHA...$env:HEAD_SHA")
+          if ($LASTEXITCODE) { throw 'Regression path lookup failed' }
+          $paths = @($paths | Where-Object { $_ -notmatch '\.md$' -or ($_ -like '.changeset/*' -and $_ -ne '.changeset/README.md') })
+          $native = '^(adapters/mirabox-rust/|apps/stream-dog/rust/|host-integrations/streamdeck/windows/|tools/windows-inputs/|vendor/mirabox-sdk/)'
+          $sdk = '^(packages/(core|hellgato)/|app/cora/|scripts/(build-npm|build-typescript|prepare-cora|cora-paths)\.mjs$|tsconfig\.sdk)'
+          $workspace = '^(package\.json|pnpm-[^/]+\.yaml|\.github/workflows/checks\.yml)$'
+          if ($paths -match $native) { 'native=true' >> $env:GITHUB_OUTPUT }
+          if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/(frame-|full-frame-|helpers/frame-|trace-log\.test\.mjs$)|\.github/workflows/windows-build\.yml$)") {
+            'runtime=true' >> $env:GITHUB_OUTPUT
+          }
+          if ($paths -match "$sdk|$workspace|^(test/(architecture-ipc\.test\.mjs$|fixtures/|support/sidecar-worker))") {
+            'ipc=true' >> $env:GITHUB_OUTPUT
+          }
+          if ($paths -match "$workspace|^((\.changeset|\.release)/|packages/.*/package\.json$|app/release\.json$|installer/version\.iss$|scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths)\.mjs$|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release))\.yml$)") {
+            'release=true' >> $env:GITHUB_OUTPUT
+          }
       - name: Test Windows installer
         if: steps.changed.outputs.installer == 'true'
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
+  pr-regressions:
+    needs: source
+    if: needs.source.outputs.runtime == 'true' || needs.source.outputs.ipc == 'true' || needs.source.outputs.release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.19.0'
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare Rust for native and IPC tests
+        if: needs.source.outputs.native == 'true' || needs.source.outputs.ipc == 'true'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          'RUSTUP_TOOLCHAIN=1.98.1' >> $env:GITHUB_ENV
+      - name: Test Windows runtime
+        if: needs.source.outputs.runtime == 'true'
+        run: |
+          pnpm run build:npm
+          if ($LASTEXITCODE) { throw 'SDK package build failed' }
+          node --test 'test/frame-*.test.mjs' 'test/full-frame-*.test.mjs' test/trace-log.test.mjs
+      - name: Test Windows native components
+        if: needs.source.outputs.native == 'true'
+        run: |
+          foreach ($manifest in 'apps/stream-dog/rust/Cargo.toml', 'adapters/mirabox-rust/Cargo.toml', 'host-integrations/streamdeck/windows/rust/Cargo.toml', 'tools/windows-inputs/Cargo.toml') {
+            cargo test --locked --manifest-path $manifest
+            if ($LASTEXITCODE) { throw "Native tests failed for $manifest" }
+          }
+          foreach ($version in '7.6.0', '7.6.1') {
+            $variable = 'HELLGATO_TEST_EXE_' + $version.Replace('.', '')
+            if (-not (Test-Path "Env:$variable")) {
+              Write-Warning "Stream Deck $version host binary unavailable. Binary-specific layout checks are unverified."
+            }
+          }
+      - name: Test SDK IPC
+        if: needs.source.outputs.ipc == 'true'
+        run: node --test test/architecture-ipc.test.mjs
+      - name: Test release tools and packaging
+        if: needs.source.outputs.release == 'true'
+        run: |
+          npm install --prefix work/pr-tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Pinned npm installation failed' }
+          $env:PATH = (Join-Path $PWD 'work/pr-tooling/node_modules/.bin') + ';' + $env:PATH
+          node --test 'test/release-*.test.mjs' 'test/version-*.test.mjs' test/architecture-packaging.test.mjs
   test:
     if: github.event_name == 'workflow_dispatch' && !inputs.virtual_usb
     runs-on: windows-latest
