@@ -75,7 +75,7 @@ jobs:
           }
           $releaseInputs = '^(app/release\.json|apps/site/(package|release)\.json|apps/stream-dog/rust/Cargo\.(toml|lock)|installer/(version|stream-dog-rust)\.iss|packages/[^/]+/package\.json)$'
           $releaseTools = '^scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths|check-architecture|stream-dog/stage)\.mjs$'
-          if ($paths -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release))\.yml$)") {
+          if ($paths -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)") {
             'release=true' >> $env:GITHUB_OUTPUT
           }
       - name: Test Windows installer

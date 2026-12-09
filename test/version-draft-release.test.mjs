@@ -386,12 +386,17 @@ test('asset redirects never forward authorization to object storage', async () =
 test('workflow gates publication on main version preflight and uses exact build outputs', async () => {
   const workflow = await readFile(new URL('../.github/workflows/windows-release.yml', import.meta.url), 'utf8');
   const build = await readFile(new URL('../.github/workflows/windows-build.yml', import.meta.url), 'utf8');
+  const verify = await readFile(new URL('../.github/workflows/windows-verify-install.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /push:\n    branches: \[main\]\n    paths: \['packages\/windows-release\/package\.json'\]/);
   assert.match(workflow, /options: \[draft, publish\]\n        default: draft/);
   assert.match(workflow, /concurrency:\n  group: windows-release\n  cancel-in-progress: false/);
-  assert.match(workflow, /^  release:\n    needs: \[preflight, build\]/m);
-  assert.match(workflow, /artifact-ids: \$\{\{ steps\.original\.outputs\.artifact-id \|\| needs\.build\.outputs\.artifact-id \}\}/);
+  assert.match(workflow, /^  release:\n    needs: \[preflight, build, verify-install\]\n    if: .*needs\.verify-install\.result == 'success'/m);
+  assert.match(workflow, /artifact-ids: \$\{\{ needs\.preflight\.outputs\.original-artifact-id \|\| needs\.build\.outputs\.artifact-id \}\}/);
+  assert.match(workflow, /artifact-id: \$\{\{ needs\.preflight\.outputs\.original-artifact-id \|\| needs\.build\.outputs\.artifact-id \}\}/);
+  assert.match(verify, /installation: \[fresh, upgrade\]/);
+  assert.match(verify, /artifact-ids: \$\{\{ inputs\.artifact-id \}\}/);
+  assert.match(verify, /digest-mismatch: error/);
   assert.match(workflow, /digest-mismatch: error/);
   assert.match(workflow, /source-sha: \$\{\{ needs\.preflight\.outputs\.source-sha \}\}/);
   assert.match(workflow, /if: needs\.preflight\.outputs\.should-release == 'true'/);
@@ -411,7 +416,7 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.doesNotMatch(build, /contents: write|GH_TOKEN:/);
   assert.match(build, /if-no-files-found: error/);
   assert.doesNotMatch(workflow + build, /npm publish|git push|pull_request_target/);
-  for (const [, action] of (workflow + '\n' + build).matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gm)) {
+  for (const [, action] of (workflow + '\n' + build + '\n' + verify).matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gm)) {
     if (!action.startsWith('./')) assert.match(action, /@[a-f0-9]{40}$/);
   }
 });
