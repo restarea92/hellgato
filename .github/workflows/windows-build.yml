@@ -1,6 +1,11 @@
 name: Windows Rust build
 on:
   workflow_dispatch:
+    inputs:
+      upgrade-fixtures:
+        description: Verify the supported Windows upgrade data formats
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       source-sha:
@@ -178,3 +183,4 @@ jobs:
       source-sha: ${{ needs.build.outputs.source-sha }}
       artifact-id: ${{ needs.build.outputs.artifact-id }}
       run-id: ${{ github.run_id }}
+      upgrade-fixtures: ${{ inputs.upgrade-fixtures }}

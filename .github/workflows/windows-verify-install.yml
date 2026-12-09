@@ -11,6 +11,9 @@ on:
       run-id:
         required: true
         type: string
+      upgrade-fixtures:
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -21,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        installation: [fresh, upgrade]
+        installation: ${{ fromJSON(inputs.upgrade-fixtures && '["fresh","0.4.0","0.5.1","0.6.0","0.6.3"]' || '["fresh","0.6.1"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -40,6 +43,7 @@ jobs:
         env:
           EXPECTED_PRODUCT_SHA: ${{ inputs.source-sha }}
           INSTALLATION: ${{ matrix.installation }}
+          UPGRADE_FIXTURES: ${{ inputs.upgrade-fixtures }}
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
@@ -53,14 +57,33 @@ jobs:
           }
           $installed = Join-Path $env:ProgramFiles 'Hellgato'
           if (Test-Path $installed) { throw 'Expected a fresh runner' }
-          if ($env:INSTALLATION -eq 'upgrade') {
+          if ($env:INSTALLATION -ne 'fresh') {
+            $version = $env:INSTALLATION
+            $hash = @{
+              '0.4.0' = '8390d899a721ef4b98b4cf641e38d3843254a53de22a7488b94a6f803160c5b2'
+              '0.5.1' = 'afa833f944c88932f370bf24c384b2b7c1399c87c3cfb0bc1d67dba54a2c2145'
+              '0.6.0' = '6773a42e99afe41bcd4eb98d332949c8a156ebfd6b3f8e462bac73f7ce765747'
+              '0.6.1' = 'f855c14cfcfc6cd8c6880d2250cde653d96b255f047772456f71e6ad3630adc2'
+              '0.6.3' = 'f5458b81497325500e70c83ed322598d6870bc2e914ec1a705c1eb13d66cad2e'
+            }[$version]
             $baseline = Join-Path $env:RUNNER_TEMP 'baseline.exe'
-            Invoke-WebRequest 'https://github.com/restarea92/hellgato/releases/download/v0.6.1/Hellgato-0.6.1-Setup.exe' -OutFile $baseline
-            if ((Get-FileHash $baseline).Hash -ne 'F855C14CFCFC6CD8C6880D2250CDE653D96B255F047772456F71E6AD3630ADC2') { throw 'Invalid baseline installer' }
+            Invoke-WebRequest "https://github.com/restarea92/hellgato/releases/download/v$version/Hellgato-$version-Setup.exe" -OutFile $baseline
+            if ((Get-FileHash $baseline).Hash -ne $hash) { throw 'Invalid baseline installer' }
             $setup = Start-Process $baseline -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=baseline.log' -PassThru -Wait
             if ($setup.ExitCode -notin @(0,3010)) { throw "Baseline installation failed: $($setup.ExitCode)" }
+            Write-Output "Installed baseline v$version ($hash)"
+          }
+          $fixtureArgs = @($env:INSTALLATION, $installed, $env:LOCALAPPDATA, $env:APPDATA, (Join-Path $PWD 'work/evidence'))
+          if ($env:UPGRADE_FIXTURES -eq 'true') {
+            $node = if ($env:INSTALLATION -eq 'fresh') { 'node' } else { Join-Path $installed 'node/node.exe' }
+            & $node test/windows/upgrade-data.mjs seed @fixtureArgs
+            if ($LASTEXITCODE) { throw 'Could not seed the upgrade fixtures' }
           }
           ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence work/evidence -Phase hellgato
+          if ($env:UPGRADE_FIXTURES -eq 'true') {
+            & (Join-Path $installed 'node/node.exe') test/windows/upgrade-data.mjs verify @fixtureArgs
+            if ($LASTEXITCODE) { throw 'Installation did not preserve the upgrade fixtures' }
+          }
           $files = (Get-Content -Raw "$installed/bundle-manifest.json" | ConvertFrom-Json).files
           foreach ($entry in $files.psobject.Properties) {
             if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Name)).Hash -ne $entry.Value) {
