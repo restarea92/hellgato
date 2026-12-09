@@ -52,7 +52,7 @@ export function inspectFrameAdapterBytes(path, bytes, { expectedManifestHash, pl
     return { ...inspectProfile(value), manifestPath: path, manifestHash };
   }
   requireValue(object(value) && value.schemaVersion === 1 && value.kind === 'hellgato-frame-adapter' && value.protocolVersion === 1, 'Unsupported frame adapter manifest');
-  requireValue(typeof value.id === 'string' && ID.test(value.id) && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 120 &&
+  requireValue(ID.test(value.id) && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 120 &&
     /^\d+\.\d+\.\d+$/.test(value.version), 'Invalid adapter identity');
   requireValue(Array.isArray(value.platforms) && value.platforms.includes(platform) && Array.isArray(value.architectures) && value.architectures.includes(arch), 'Adapter does not support this platform');
   requireValue(object(value.files) && Object.keys(value.files).length > 0 && Object.keys(value.files).length <= 512, 'Adapter artifact inventory is required');

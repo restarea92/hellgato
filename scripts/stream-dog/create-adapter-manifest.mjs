@@ -7,6 +7,7 @@ const [metadata, directory] = process.argv.slice(2);
 if (!metadata || !directory) throw new Error('Use create-adapter-manifest.mjs METADATA.json PACKAGE_DIRECTORY');
 const root = realpathSync(resolve(directory));
 const value = JSON.parse(readFileSync(resolve(metadata), 'utf8'));
+if (typeof value?.id !== 'string') throw new TypeError('Invalid adapter identity');
 const files = {};
 
 function visit(folder) {
