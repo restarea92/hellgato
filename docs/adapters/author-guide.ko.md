@@ -16,7 +16,7 @@
 
 ![Stream Deck 편집기의 독립 N4 CN](images/stream-deck-n4-cn.png)
 
-[Windows 편집기 검증과 실기 확인 범위](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md#what-the-test-covered)
+[Windows 편집기 검증과 실기 확인 범위](layout-examples.md#what-the-test-covered)
 
 ### SDK에서 확인할 항목
 
@@ -31,7 +31,7 @@
 
 [공식 10키 모델을 공유하는 가상 HGA](examples/ten-key.hga)는 논리 키 이미지 120×120, 노브 4개, 터치 스트립 800×100 구성을 사용한다. [3×3 가상 HGA](examples/nine-key.hga)는 레이아웃 선언 형식의 예제다.
 
-[16키·3노브 예제](examples/sixteen-key-three-dial.hga)를 같은 방법으로 가져오고 Stream Deck에서 **Sixteen Key Three Dial**을 선택한다. 편집기에는 8열·2행과 노브 3개가 표시된다. 이 프로필은 960×340 합성 화면과 두 키 행 아래의 960×100 터치 스트립을 선언한다. 모델 구성이 바뀌면 Stream Dog가 Stream Deck를 다시 시작할 수 있다. [편집기 캡처](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md)
+[16키·3노브 예제](examples/sixteen-key-three-dial.hga)를 같은 방법으로 가져오고 Stream Deck에서 **Sixteen Key Three Dial**을 선택한다. 편집기에는 8열·2행과 노브 3개가 표시된다. 이 프로필은 960×340 합성 화면과 두 키 행 아래의 960×100 터치 스트립을 선언한다. 모델 구성이 바뀌면 Stream Dog가 Stream Deck를 다시 시작할 수 있다. [편집기 캡처](layout-examples.md)
 
 ![N4 Pro, N4 CN, Mini, XL의 Hellgato 합성 화면](images/four-composited-layouts.png)
 

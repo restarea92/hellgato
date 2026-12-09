@@ -98,10 +98,15 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
     'docs/guide.md',
     'docs/adapters/frame-adapter-guide.md',
     'docs/adapters/author-guide.ko.md',
+    'docs/adapters/layout-examples.md',
     'docs/adapters/examples/nine-key.hga',
     'docs/adapters/examples/ten-key.hga',
     'docs/adapters/examples/mirabox-grid.hga',
     'docs/adapters/examples/mirabox-n4-cn-independent.hga',
+    'docs/adapters/examples/sixteen-key-three-dial.hga',
+    'docs/adapters/examples/square-sixteen-key.hga',
+    'docs/adapters/examples/mini-six-key.hga',
+    'docs/adapters/images/five-models',
     'docs/adapters/images/four-composited-layouts.png',
     'docs/adapters/images/stream-deck-n4-cn.png',
     'docs/adapters/images/stream-deck-n4-pro.png',
@@ -109,7 +114,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   ]) {
     const output = resolve(destination, name);
     mkdirSync(dirname(output), { recursive: true });
-    cpSync(resolve(root, name), output);
+    cpSync(resolve(root, name), output, { recursive: true });
   }
   const runtime = { schemaVersion: 1, node: 'node/node.exe', entry: 'runtime/frame-runtime.mjs',
     adapters: ['adapters/mirabox/adapter.json', 'adapters/simulator/adapter.json'] };

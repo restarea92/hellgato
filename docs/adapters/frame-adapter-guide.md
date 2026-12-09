@@ -29,7 +29,7 @@ set `"hostTargetRef": "hellgato/mirabox-ten-key"` with compatible geometry. Stre
 Deck then shows **Stream Dog N4 Pro**, with a separate serial for each paired
 device. The profile still appears as a user-added adapter in Stream Dog.
 
-[Korean authoring walkthrough](author-guide.ko.md) · [Five Windows editor examples](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md)
+[Korean authoring walkthrough](author-guide.ko.md) · [Five Windows editor examples](layout-examples.md)
 
 ## Protocol
 
