@@ -96,10 +96,6 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
         run: |
-          pnpm run prepare:cora
-          if($LASTEXITCODE){throw 'CORA preparation failed'}
-          pnpm run build:npm
-          if($LASTEXITCODE){throw 'SDK build failed'}
           node scripts/stage-windows-sdk.mjs
           if($LASTEXITCODE){throw 'SDK staging failed'}
           foreach($crate in @('adapters/mirabox-rust','host-integrations/streamdeck/windows/rust','apps/stream-dog/rust')){
