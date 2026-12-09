@@ -1141,6 +1141,7 @@ impl eframe::App for StreamDog {
             }
         }
         if !self.closing {
+            self.updater.poll();
             self.updater.show(ui.ctx());
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));
