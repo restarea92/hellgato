@@ -52,6 +52,8 @@ english.StreamDeckDownload=Open the official Stream Deck download page
 korean.StreamDeckDownload=Stream Deck 공식 다운로드 페이지 열기
 english.StreamDeckMissing=Stream Deck was not found at %1.%nInstall it from {#StreamDeckDownloads} and try again.
 korean.StreamDeckMissing=%1에서 Stream Deck 앱을 찾을 수 없습니다.%n{#StreamDeckDownloads}에서 앱을 설치한 뒤 다시 시도해 주세요.
+english.SetupPathsUnavailable=Could not verify the installation and Startup paths. See %LOCALAPPDATA%\Hellgato\setup.log.
+korean.SetupPathsUnavailable=설치 경로와 시작프로그램 경로를 확인하지 못했습니다. %LOCALAPPDATA%\Hellgato\setup.log를 확인해 주세요.
 english.UsbIpInstall=Hellgato needs the USBip client and driver to connect a device. Open the bundled usbip-win2 installer now?%n%nInstallation restarts all USB 3.0 hubs and may require a Windows restart. Finish any USB transfers or recordings before continuing.
 korean.UsbIpInstall=장치를 연결하려면 USBip 클라이언트와 드라이버가 필요합니다. 함께 제공된 usbip-win2 설치 프로그램을 지금 열까요?%n%n설치 중 모든 USB 3.0 허브가 다시 시작되며 Windows를 재시작해야 할 수 있습니다. 진행하기 전에 USB 파일 전송이나 녹음을 마쳐 주세요.
 english.UsbIpMissing=Install or repair the official usbip-win2 client in its default location, then retry Hellgato Setup.
@@ -236,14 +238,29 @@ begin
     Log(Result);
     exit;
   end;
+  if not PrepareUserContext then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
+  if not UserSetup('Preflight') then begin
+    Result := GetIniString('User','PreflightError',CustomMessage('SetupPathsUnavailable'),UserContext);
+    Log(Result);
+    exit;
+  end;
+  StartupShortcut := GetIniString('User','StartupShortcut','',UserContext);
+  if (ExtractFileName(StartupShortcut) <> 'Hellgato Stream Dog.lnk') or (Pos(':\',StartupShortcut) <> 2) then begin
+    Result := CustomMessage('SetupPathsUnavailable');
+    Log(Result);
+    exit;
+  end;
   Result := PrepareUsbIp;
   if Result <> '' then begin Log(Result); exit; end;
   if SilentAutostartError then begin Result := '현재 사용자의 자동 실행 설정을 읽지 못했습니다.'; exit; end;
-  if not PrepareUserContext then begin Result := '사용자 설치 정보를 준비하지 못했습니다.'; exit; end;
   ExtractTemporaryFile('HellgatoStreamDog.exe');
-  if not ExecAsOriginalUser(ExpandConstant('{tmp}\HellgatoStreamDog.exe'),'--stop',ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,Code) or (Code <> 0) then begin Result := '기존 Rust 앱을 종료하지 못했습니다.'; exit; end;
-  if not UserSetup('Prepare') then Result := '실행 중인 앱의 자동 종료 또는 설치 준비에 실패했습니다. 설치 로그: %LOCALAPPDATA%\Hellgato\setup.log';
-  if (Result = '') and FileExists(ExpandConstant('{app}\runtime.json')) then begin
+  if not UserSetup('Prepare') then begin
+    Result := GetIniString('User','PreflightError','실행 중인 앱의 자동 종료 또는 설치 준비에 실패했습니다. 설치 로그: %LOCALAPPDATA%\Hellgato\setup.log',UserContext);
+    Log(Result);
+    exit;
+  end;
+  StartupShortcut := GetIniString('User','StartupShortcut',StartupShortcut,UserContext);
+  if FileExists(ExpandConstant('{app}\runtime.json')) then begin
     ExtractTemporaryFile('new-runtime.json');
     if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
@@ -253,8 +270,6 @@ begin
       exit;
     end;
   end;
-  StartupShortcut := GetIniString('User','StartupShortcut','',UserContext);
-  if (ExtractFileName(StartupShortcut) <> 'Hellgato Stream Dog.lnk') or (Pos(':\',StartupShortcut) <> 2) then Result := '자동 실행 바로가기 경로를 확인하지 못했습니다.';
 end;
 
 procedure CurStepChanged(Step: TSetupStep);

@@ -1,14 +1,36 @@
-param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
+param([ValidateSet('ReadAutostart','Preflight','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -ContextFile $ContextFile
+$startupNames = @('Hellgato N4 Pro.lnk','Hellgato Stream Dog.lnk')
 
 function Test-RustInstallPath([string]$Path) {
     $full=Get-FullPath $Path
     $expected=Get-FullPath (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Hellgato')
     if($full -ine $expected){throw 'Only the canonical Hellgato installation directory can be upgraded.'}
-    if(Test-Path -LiteralPath $full){Assert-PlainDirectory $full}else{$current=Get-Item -LiteralPath (Split-Path $full -Parent);while($current){if($current.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected installation parent'};$current=$current.Parent}}
+    if(Test-Path -LiteralPath $full){Assert-PlainDirectory $full}else{Assert-UnredirectedDirectory (Split-Path $full -Parent)}
     return $full
+}
+
+function Get-ValidatedStartupShortcut([string]$startup,[string[]]$targets,$shell) {
+    if($startup -notmatch '^[A-Za-z]:\\'){throw 'The original user Startup folder must have a drive path.'}
+    $startup = Get-FullPath $startup
+    Assert-UnredirectedDirectory $startup
+    foreach($name in $startupNames){
+        $path = Join-Path $startup $name
+        try{$item = Get-Item -LiteralPath $path -Force}catch [System.Management.Automation.ItemNotFoundException]{continue}
+        if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-OwnedShortcut $path $targets $shell)){
+            throw "The Startup shortcut is redirected or belongs to another application: $path"
+        }
+    }
+    return Join-Path $startup 'Hellgato Stream Dog.lnk'
+}
+
+function Write-UpgradeContext([string]$Path,[string]$Shortcut,[bool]$StreamDeckWasRunning,[string]$PreflightError) {
+    if(-not $Path){return}
+    if((Test-Path -LiteralPath $Path) -and (Get-Content -LiteralPath $Path -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){$StreamDeckWasRunning=$true}
+    $outcome = if($PreflightError){"PreflightError=$($PreflightError -replace '[\r\n]+',' ')"}else{"StartupShortcut=$Shortcut"}
+    [IO.File]::WriteAllText($Path,"[User]`r`n$outcome`r`nStreamDeckWasRunning=$([int]$StreamDeckWasRunning)`r`n",[Text.Encoding]::Unicode)
 }
 
 function Start-DesktopApp([string]$executable) {
@@ -19,12 +41,10 @@ function Start-DesktopApp([string]$executable) {
     $desktop.Document.Application.ShellExecute($executable,'',(Split-Path $executable -Parent),'open',1)
 }
 
-function Close-RustUpgradeApps([string]$destination,[string]$ContextFile,[string]$startup) {
-    $wasRunning=@(Get-StreamDeckProcesses).Count -gt 0
-    if($ContextFile){
-        if((Test-Path -LiteralPath $ContextFile) -and (Get-Content -LiteralPath $ContextFile -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){$wasRunning=$true}
-        [IO.File]::WriteAllText($ContextFile,"[User]`r`nStartupShortcut=$(Join-Path $startup 'Hellgato Stream Dog.lnk')`r`nStreamDeckWasRunning=$([int]$wasRunning)`r`n",[Text.Encoding]::Unicode)
-    }
+function Close-RustUpgradeApps([string]$destination,[string]$ContextFile,[string]$Shortcut,[string]$Candidate) {
+    Write-UpgradeContext $ContextFile $Shortcut (@(Get-StreamDeckProcesses).Count -gt 0)
+    $bootstrap = Start-Process -FilePath $Candidate -ArgumentList '--stop' -PassThru -WindowStyle Hidden -Wait
+    if($bootstrap.ExitCode -ne 0){throw 'The Setup executable could not stop the running Hellgato app.'}
     $exe=Join-Path $destination 'HellgatoStreamDog.exe'
     if(Test-Path -LiteralPath $exe -PathType Leaf){
         $process=Start-Process -FilePath $exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden
@@ -87,9 +107,13 @@ function Invoke-RustUserSetup {
     $shell=New-Object -ComObject WScript.Shell
     # Recognize inherited startup preferences even when the old executable has been removed.
     $targets=@((Join-Path $localData 'Programs\Hellgato\Hellgato.exe'),(Join-Path $destination 'Hellgato.exe'),(Join-Path $destination 'HellgatoStreamDog.exe'))
+    if($taskMode -eq 'Preflight'){
+        Write-UpgradeContext $ContextFile (Get-ValidatedStartupShortcut $startup $targets $shell) $false
+        return
+    }
     if($taskMode -eq 'ReadAutostart'){
         $enabled = $false
-        foreach ($name in @('Hellgato N4 Pro.lnk','Hellgato Stream Dog.lnk')) {
+        foreach ($name in $startupNames) {
             $path = Join-Path $startup $name
             if ((Test-OwnedShortcut $path $targets $shell) -and $shell.CreateShortcut($path).Arguments -eq '--background') {
                 $enabled = $true
@@ -131,11 +155,12 @@ function Invoke-RustUserSetup {
         return
     }
     if($taskMode -eq 'Prepare'){
-        Close-RustUpgradeApps $destination $ContextFile $startup
+        $shortcut = Get-ValidatedStartupShortcut $startup $targets $shell
+        Close-RustUpgradeApps $destination $ContextFile $shortcut (Join-Path $PSScriptRoot 'HellgatoStreamDog.exe')
     } else {
         $exe=Join-Path $destination 'HellgatoStreamDog.exe'
         if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'New app executable is missing'}
-        foreach($name in @('Hellgato N4 Pro.lnk','Hellgato Stream Dog.lnk')){
+        foreach($name in $startupNames){
             $path=Join-Path $startup $name
             if(Test-Path -LiteralPath $path){if(-not (Test-OwnedShortcut $path $targets $shell)){throw 'A same-name startup shortcut belongs to another app'};Remove-Item -LiteralPath $path}
         }
@@ -153,5 +178,11 @@ if($MyInvocation.InvocationName -ne '.') {
         Invoke-RustUserSetup
         Write-SetupLog 'Rust setup completed.'
         exit 0
-    }catch{Write-SetupLog ($_|Out-String);[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+    }catch{
+        $reason = $_.Exception.Message
+        Write-SetupLog ($_|Out-String)
+        if($taskMode -in @('Preflight','Prepare')){Write-UpgradeContext $ContextFile '' $false $reason}
+        [Console]::Error.WriteLine($reason)
+        exit 1
+    }
 }
