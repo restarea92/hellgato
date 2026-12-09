@@ -1,5 +1,6 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { closeSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join, relative, resolve } from 'node:path';
 import { inspectFrameAdapterBytes, sha256 } from '../../apps/stream-dog/node/frame-adapter-registry.mjs';
 
 const [metadata, directory] = process.argv.slice(2);
@@ -14,6 +15,8 @@ function visit(folder) {
     const path = join(folder, entry.name);
     const name = relative(root, path).replaceAll('\\', '/');
     if (name === 'adapter.json') continue;
+    // Other generators may be publishing a manifest in this package.
+    if (entry.isFile() && /^\.adapter-manifest-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(name)) continue;
     if (entry.isDirectory()) visit(path);
     else if (entry.isFile()) files[name] = sha256(readFileSync(path));
     else throw new Error('Unsupported adapter artifact');
@@ -25,14 +28,17 @@ const manifestPath = resolve(root, 'adapter.json');
 const bytes = Buffer.from(JSON.stringify({ ...value, schemaVersion: 1, kind: 'hellgato-frame-adapter', protocolVersion: 1, files }, null, 2) + '\n');
 const adapter = inspectFrameAdapterBytes(manifestPath, bytes);
 
-// Keep the candidate outside the package so parallel inventory scans cannot include it.
-const staging = mkdtempSync(join(dirname(root), '.adapter-manifest-'));
-const candidate = join(staging, 'adapter.json');
+const candidate = join(root, `.adapter-manifest-${randomUUID()}.tmp`);
+const mode = statSync(manifestPath, { throwIfNoEntry: false })?.mode;
+const descriptor = openSync(candidate, 'wx', mode);
 try {
-  writeFileSync(candidate, bytes);
+  try {
+    writeFileSync(descriptor, bytes);
+  } finally {
+    closeSync(descriptor);
+  }
   renameSync(candidate, manifestPath);
 } finally {
   rmSync(candidate, { force: true });
-  rmdirSync(staging);
 }
 console.log(JSON.stringify({ id: adapter.id, manifest: manifestPath, files: Object.keys(files).length }));

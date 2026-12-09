@@ -32,11 +32,13 @@ test('manifest generation preserves an existing manifest when its replacement is
   assert.deepEqual(JSON.parse(original).files, fixture.manifest.files);
   const contents = readdirSync(fixture.root, { recursive: true }).sort();
 
-  const invalid = generate('Invalid adapter ID');
-  assert.equal(invalid.status, 1);
-  assert.equal(invalid.stdout, '');
-  assert.match(invalid.stderr, /Invalid adapter identity/);
-  assert.deepEqual(readFileSync(fixture.path), original);
+  for (const id of ['Invalid adapter ID', undefined, 123]) {
+    const invalid = generate(id);
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /Invalid adapter identity/);
+    assert.deepEqual(readFileSync(fixture.path), original);
+  }
   assert.deepEqual(readdirSync(fixture.root, { recursive: true }).sort(), contents);
 
   const replacement = generate('replacement');
