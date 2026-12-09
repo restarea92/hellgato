@@ -1,4 +1,4 @@
-import { mkdir, rmdir, readdir, readFile, readlink, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
+import { mkdir, rmdir, readdir, unlink, readFile, readlink, writeFile, rename, lstat, stat, realpath, rm, copyFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve, join, relative, isAbsolute, dirname } from 'node:path';
@@ -6,7 +6,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const deviceSerial = /^HGMOCK\d{6}$/;
-const stagingName = /^\.hellgato-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-([1-9]\d{0,9})\.partial$/;
+const backupId = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
+const stagingName = new RegExp(String.raw`^\.hellgato-(${backupId.source})-([1-9]\d{0,9})\.partial$`);
+const deletedName = new RegExp(String.raw`^\.deleted-(${backupId.source})(?:\.json)?$`);
 const ownerFile = 'staging-owner.json';
 const ownerRecord = (id, serial, pid) => JSON.stringify({ format: 'hellgato-managed-staging-v1', id, serial, pid });
 
@@ -21,6 +23,9 @@ async function plain(path) {
   const value = await lstat(path);
   requireValue(!value.isSymbolicLink(), 'Backup paths cannot be redirected');
   return value;
+}
+async function optionalPath(path) {
+  try { return await lstat(path); } catch (error) { if (!missing(error)) throw error; }
 }
 async function json(path) { return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')); }
 async function writeJson(path, value) {
@@ -41,14 +46,16 @@ async function removeManagedStaging(folder) {
   await rm(join(folder, ownerFile), { force: true });
   await rmdir(folder);
 }
-async function ownedBackupManifest(folder, id, serial) {
-  requireValue((await plain(folder)).isDirectory(), 'Backup directory is missing');
-  const path = join(folder, 'backup.json');
+async function readBackupManifest(path, id, serial) {
   requireValue((await plain(path)).isFile(), 'Invalid backup manifest');
   const manifest = await json(path);
   requireValue(manifest?.format === 'hellgato-device-backup' && manifest.schemaVersion === 1 &&
     manifest.id === id && manifest.device?.serial === serial, 'Backup ownership does not match');
   return manifest;
+}
+async function ownedBackupManifest(folder, id, serial) {
+  requireValue((await plain(folder)).isDirectory(), 'Backup directory is missing');
+  return readBackupManifest(join(folder, 'backup.json'), id, serial);
 }
 function recoveredEntry(manifest) {
   const { id, name, createdAt, createdLabel, device, profiles, shared, skippedLinks, includePluginFiles, fileCount, bytes } = manifest;
@@ -60,8 +67,44 @@ function recoveredEntry(manifest) {
   'Invalid backup manifest');
   return { id, name, createdAt, createdLabel, device, profiles, shared, skippedLinks, includePluginFiles, fileCount, bytes };
 }
-async function removeAbandonedStaging(folder, serial) {
+async function finishDeletion(trash, id, serial) {
+  const marker = trash + '.json';
+  if (await optionalPath(marker)) {
+    await readBackupManifest(marker, id, serial);
+  } else {
+    await ownedBackupManifest(trash, id, serial);
+    // Keep the manifest through payload removal, then move it outside the
+    // directory so an interrupted rmdir still has proof of ownership.
+    for (const name of await readdir(trash)) {
+      if (name !== 'backup.json') await rm(join(trash, name), { recursive: true, force: true });
+    }
+    await rename(join(trash, 'backup.json'), marker);
+  }
+  const directory = await optionalPath(trash);
+  if (directory) {
+    requireValue(directory.isDirectory(), 'Invalid deleted backup directory');
+    await rmdir(trash);
+  }
+  await unlink(marker);
+}
+async function recoverDeletion(folder, id, serial) {
+  const target = join(folder, id), trash = join(folder, `.deleted-${id}`);
+  if (await optionalPath(target)) return;
+  if ((await index(folder, { allowMissing: false })).some(entry => entry.id === id)) {
+    if (await optionalPath(trash + '.json')) return;
+    await ownedBackupManifest(trash, id, serial);
+    await rename(trash, target);
+  } else {
+    await finishDeletion(trash, id, serial);
+  }
+}
+async function recoverDeviceBackups(folder, serial) {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const deletion = deletedName.exec(entry.name);
+    if (deletion) {
+      try { await recoverDeletion(folder, deletion[1], serial); } catch (error) { logCleanupFailure(error); }
+      continue;
+    }
     const match = stagingName.exec(entry.name);
     if (!entry.isDirectory() || !match) continue;
     const pid = Number(match[2]);
@@ -77,7 +120,7 @@ async function removeAbandonedStaging(folder, serial) {
       const info = await lstat(marker);
       if (!info.isFile() || info.size !== Buffer.byteLength(expected) || await readFile(marker, 'utf8') !== expected) continue;
       const id = match[1];
-      const finalSnapshot = await lstat(join(folder, id)).catch(error => { if (!missing(error)) throw error; });
+      const finalSnapshot = await optionalPath(join(folder, id));
       // This runtime serializes its backup workers with recovery. A published
       // snapshot from our PID can also be retried after an index write failed.
       if (!finalSnapshot && pid === process.pid) continue;
@@ -99,7 +142,7 @@ export async function recoverInterruptedBackups(root) {
     if (entry.isDirectory() && deviceSerial.test(entry.name)) {
       const device = join(folder, entry.name);
       await checkDirectory(device);
-      await removeAbandonedStaging(device, entry.name);
+      await recoverDeviceBackups(device, entry.name);
     }
   }
 }
@@ -110,13 +153,13 @@ async function directory(root, serial) {
   await checkDirectory(folder);
   // A sharing violation or concurrent cleanup can be retried on later access.
   // An abandoned workspace must not block operations on completed backups.
-  await removeAbandonedStaging(folder, serial).catch(logCleanupFailure);
+  await recoverDeviceBackups(folder, serial).catch(logCleanupFailure);
   return folder;
 }
-async function index(folder) {
+async function index(folder, { allowMissing = true } = {}) {
   const path = join(folder, 'index.json');
   let result;
-  try { await plain(path); result = await json(path); } catch (error) { if (missing(error)) return []; throw error; }
+  try { await plain(path); result = await json(path); } catch (error) { if (allowMissing && missing(error)) return []; throw error; }
   requireValue(Array.isArray(result) && result.every(item => /^[0-9a-f-]{36}$/.test(item.id)), 'Invalid backup index');
   return result;
 }
@@ -324,9 +367,10 @@ export async function manageDeviceBackup({ root, serial, id, action, name, offse
     if (to >= 0 && to < entries.length) [entries[at], entries[to]] = [entries[to], entries[at]];
   } else if (action === 'delete') {
     const trash = join(folder, `.deleted-${id}`);
+    requireValue(!await optionalPath(trash) && !await optionalPath(trash + '.json'), 'Deleted backup path is already in use');
     await rename(target, trash); entries.splice(at, 1);
     try { await writeJson(join(folder, 'index.json'), entries); } catch (error) { await rename(trash, target); throw error; }
-    await rm(trash, { recursive: true });
+    await finishDeletion(trash, id, serial);
     return { directory: folder, entries };
   } else throw new Error('Unknown backup management action');
   await writeJson(join(folder, 'index.json'), entries);
