@@ -15,6 +15,25 @@ To close a repository issue on publication, end its Windows changeset summary
 with `(release issue #123)`. The workflow closes it after verifying the public
 stable release and its assets.
 
+## Windows upgrade support
+
+The supported Windows installer scope covers fresh installations and upgrades
+from **v0.4.0 and later**, including v0.4.0 itself. For a version earlier than
+v0.4.0, download and run the [latest stable Windows installer][latest-windows]
+directly. Those versions are outside the supported upgrade matrix.
+
+[Windows v0.4.0](releases/0.4.0.md) introduced a manual update check in the File
+menu with an installation confirmation. The v0.6.3 baseline still checks from
+that menu. Automatic checks at startup are planned separately, with
+installation still requiring confirmation.
+
+Supported upgrades must preserve Stream Deck profiles, Stream Dog settings
+(including device identity and preferences), and existing backups. This
+includes data created by an earlier version and still used by a supported
+installation, as well as backups saved to a user-selected location.
+
+[latest-windows]: https://github.com/restarea92/hellgato/releases/latest
+
 ## Recovery
 
 If publication fails after the build, rerun the failed jobs to reuse the same
