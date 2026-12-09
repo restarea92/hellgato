@@ -91,9 +91,6 @@ export function stageWindowsSdk({ root = ROOT, artifactDir, planPath, sourceChan
     writeFileSync(resolve(stage, 'package.json'), JSON.stringify({ name: 'stream-dog-runtime', private: true, type: 'module' }) + '\n');
     rmSync(resolve(stage, 'node_modules/.package-lock.json'), { force: true });
     for (const name of ['legacy-server.mjs', 'trace-log.mjs', 'display-state.mjs', 'profiles.mjs']) cpSync(resolve(root, 'apps/stream-dog/node', name), resolve(stage, name));
-    for (const name of readdirSync(resolve(root, 'apps/stream-dog/node')).filter(name => /^candidate.*\.mjs$/.test(name))) {
-      cpSync(resolve(root, 'apps/stream-dog/node', name), resolve(stage, name));
-    }
     execFileSync(process.execPath, ['--input-type=module', '--eval', `
       import assert from 'node:assert/strict';
       import { createLegacyProductProfile } from './profiles.mjs';
