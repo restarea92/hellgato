@@ -41,13 +41,34 @@ async function removeManagedStaging(folder) {
   await rm(join(folder, ownerFile), { force: true });
   await rmdir(folder);
 }
+async function ownedBackupManifest(folder, id, serial) {
+  requireValue((await plain(folder)).isDirectory(), 'Backup directory is missing');
+  const path = join(folder, 'backup.json');
+  requireValue((await plain(path)).isFile(), 'Invalid backup manifest');
+  const manifest = await json(path);
+  requireValue(manifest?.format === 'hellgato-device-backup' && manifest.schemaVersion === 1 &&
+    manifest.id === id && manifest.device?.serial === serial, 'Backup ownership does not match');
+  return manifest;
+}
+function recoveredEntry(manifest) {
+  const { id, name, createdAt, createdLabel, device, profiles, shared, skippedLinks, includePluginFiles, fileCount, bytes } = manifest;
+  const strings = values => Array.isArray(values) && values.every(value => typeof value === 'string');
+  requireValue(typeof name === 'string' && typeof createdLabel === 'string' && typeof createdAt === 'string' &&
+    Number.isFinite(Date.parse(createdAt)) && Number.isSafeInteger(profiles) && profiles > 0 && strings(shared) &&
+    (skippedLinks === undefined || strings(skippedLinks)) && (includePluginFiles === undefined || typeof includePluginFiles === 'boolean') &&
+    Array.isArray(manifest.files) && fileCount === manifest.files.length && Number.isSafeInteger(bytes) && bytes >= 0,
+  'Invalid backup manifest');
+  return { id, name, createdAt, createdLabel, device, profiles, shared, skippedLinks, includePluginFiles, fileCount, bytes };
+}
 async function removeAbandonedStaging(folder, serial) {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const match = stagingName.exec(entry.name);
     if (!entry.isDirectory() || !match) continue;
     const pid = Number(match[2]);
-    try { process.kill(pid, 0); continue; } catch (error) {
-      if (error.code !== 'ESRCH') continue;
+    if (pid !== process.pid) {
+      try { process.kill(pid, 0); continue; } catch (error) {
+        if (error.code !== 'ESRCH') continue;
+      }
     }
     const staging = join(folder, entry.name), marker = join(staging, ownerFile);
     try {
@@ -57,7 +78,16 @@ async function removeAbandonedStaging(folder, serial) {
       if (!info.isFile() || info.size !== Buffer.byteLength(expected) || await readFile(marker, 'utf8') !== expected) continue;
       const id = match[1];
       const finalSnapshot = await lstat(join(folder, id)).catch(error => { if (!missing(error)) throw error; });
-      if (finalSnapshot && !(await index(folder)).some(item => item.id === id)) continue;
+      // This runtime serializes its backup workers with recovery. A published
+      // snapshot from our PID can also be retried after an index write failed.
+      if (!finalSnapshot && pid === process.pid) continue;
+      if (finalSnapshot) {
+        const entries = await index(folder);
+        if (!entries.some(item => item.id === id)) {
+          const manifest = await ownedBackupManifest(join(folder, id), id, serial);
+          await writeJson(join(folder, 'index.json'), [recoveredEntry(manifest), ...entries]);
+        }
+      }
       await removeManagedStaging(staging);
     } catch (error) { logCleanupFailure(error); }
   }
@@ -284,9 +314,7 @@ export async function manageDeviceBackup({ root, serial, id, action, name, offse
   const at = entries.findIndex(item => item.id === id);
   requireValue(at >= 0, 'Backup does not belong to this device');
   const target = join(folder, id);
-  requireValue((await plain(target)).isDirectory(), 'Backup directory is missing');
-  const manifest = await json(join(target, 'backup.json'));
-  requireValue(manifest.format === 'hellgato-device-backup' && manifest.id === id && manifest.device?.serial === serial, 'Backup ownership does not match');
+  await ownedBackupManifest(target, id, serial);
   if (action === 'rename') {
     requireValue(typeof name === 'string' && name.trim().length > 0 && name.length <= 100 && !/[\x00-\x1f]/.test(name), 'Use a backup name between 1 and 100 characters');
     entries[at].name = name.trim();

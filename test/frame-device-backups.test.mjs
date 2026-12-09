@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fsPromises, { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink, lstat, readdir, rename } from 'node:fs/promises';
@@ -117,9 +117,12 @@ test('cleanup failure after commit does not change the managed backup result', a
   assert.equal(JSON.parse(await readFile(join(backup.path, 'backup.json'), 'utf8')).id, backup.id);
 });
 
-test('index failure preserves the renamed backup and its ownership marker', async t => {
+test('listing restores a published snapshot after the index write fails', async t => {
   const params = await managedBackupFixture(t);
   const folder = join(params.root, params.device.serial);
+  const previous = await createDeviceBackup(params);
+  const renamed = (await manageDeviceBackup({ root: params.root, serial: params.device.serial, id: previous.id,
+    action: 'rename', name: 'Retained name' })).entries[0];
   const originalRename = fsPromises.rename;
   const failure = t.mock.method(fsPromises, 'rename', async (from, to) => {
     if (to === join(folder, 'index.json')) throw Object.assign(new Error('Cannot commit the index'), { code: 'EBUSY' });
@@ -136,8 +139,58 @@ test('index failure preserves the renamed backup and its ownership marker', asyn
   const wrapper = (await readdir(folder)).find(name => name.startsWith('.hellgato-'));
   assert.ok(wrapper);
   const { id } = JSON.parse(await readFile(join(folder, wrapper, 'staging-owner.json'), 'utf8'));
-  assert.equal(JSON.parse(await readFile(join(folder, id, 'backup.json'), 'utf8')).id, id);
-  assert.deepEqual((await listDeviceBackups(params.root, params.device.serial)).entries, []);
+  const { format, schemaVersion, files, plugins, ...expected } = JSON.parse(await readFile(join(folder, id, 'backup.json'), 'utf8'));
+  assert.equal(expected.id, id);
+  assert.equal(format, 'hellgato-device-backup');
+  assert.equal(schemaVersion, 1);
+  assert.ok(files.length > 0);
+  assert.deepEqual(plugins, []);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual((await listDeviceBackups(params.root, params.device.serial)).entries, [expected, renamed]);
+  }
+  await assert.rejects(access(join(folder, wrapper)), { code: 'ENOENT' });
+  assert.equal(await readFile(join(folder, id, 'Hellgato/settings.json'), 'utf8'), '{}');
+});
+
+function interruptBackup(params, setup, operation) {
+  const module = new URL('../apps/stream-dog/node/frame-device-backups.mjs', import.meta.url);
+  const script = `
+    import fs from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { createDeviceBackup, manageDeviceBackup } from ${JSON.stringify(module.href)};
+    const params = JSON.parse(process.argv[1]);
+    const interrupt = () => process.exit(87);
+    ${setup}
+    syncBuiltinESMExports();
+    await ${operation}(params);
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(params)], { encoding: 'utf8' });
+  assert.equal(result.status, 87, result.stderr);
+}
+
+test('restart indexes a completed snapshot only with its matching workspace and manifest', async t => {
+  const params = await managedBackupFixture(t);
+  const { root, device: { serial } } = params;
+  const folder = join(root, serial);
+  interruptBackup(params, `
+    const rename = fs.rename;
+    fs.rename = (source, target) => target === join(params.root, params.device.serial, 'index.json')
+      ? interrupt() : rename(source, target);`, 'createDeviceBackup');
+  const [id] = (await readdir(folder)).filter(name => /^[0-9a-f-]{36}$/.test(name));
+  const manifestPath = join(folder, id, 'backup.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const foreign = randomUUID();
+  await mkdir(join(folder, foreign));
+  await writeFile(join(folder, foreign, 'backup.json'), JSON.stringify({ ...manifest, id: foreign }));
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, device: { serial: 'HGMOCK000004' } }));
+  await recoverInterruptedBackups(root);
+  assert.deepEqual((await listDeviceBackups(root, serial)).entries, []);
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await recoverInterruptedBackups(root);
+  assert.deepEqual(JSON.parse(await readFile(join(folder, 'index.json'), 'utf8')).map(entry => entry.id), [id]);
+  assert.equal((await readdir(folder)).some(name => name.startsWith('.hellgato-')), false);
+  assert.equal(await readFile(join(folder, foreign, 'backup.json'), 'utf8'), JSON.stringify({ ...manifest, id: foreign }));
 });
 
 test('recovery reclaims only abandoned managed staging and is safe alongside listing', async t => {

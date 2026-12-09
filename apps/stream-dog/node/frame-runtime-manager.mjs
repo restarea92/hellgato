@@ -9,6 +9,7 @@ import { removeInstalledPackage } from './frame-adapter-package.mjs';
 import { FrameAdapterRegistry, inspectFrameAdapter } from './frame-adapter-registry.mjs';
 import { FrameSessionSupervisor } from './frame-session-supervisor.mjs';
 import { FrameAdapterProcess } from './frame-adapter-process.mjs';
+import { listDeviceBackups, recoverInterruptedBackups } from './frame-device-backups.mjs';
 import { Worker } from 'node:worker_threads';
 import { virtualFrameDevice } from './frame-persistent-adapter.mjs';
 
@@ -96,7 +97,7 @@ export class FrameRuntimeManager {
   #lineups = [];
   #fastInputReport;
   #backups = { serial: null, entries: [], busy: false, error: null, lastPath: null };
-  #backupTask;
+  #backupTask = Promise.resolve();
   #frame = null;
   #frameSequence = 0;
   #streamOwner;
@@ -542,14 +543,14 @@ export class FrameRuntimeManager {
             settingsPath: owner.#config.settingsPath, destination: params.destination,
             includePluginFiles: params.includePluginFiles } : {}) };
         this.#backups = { ...this.#backups, serial, busy: true, error: null, lastPath: null, skippedLinks: [] };
-        const worker = new Worker(new URL('./frame-device-backup-worker.mjs', import.meta.url), { workerData: task });
-        this.#backupTask = new Promise((yes, no) => {
+        this.#backupTask = this.#backupTask.then(() => new Promise((yes, no) => {
+          const worker = new Worker(new URL('./frame-device-backup-worker.mjs', import.meta.url), { workerData: task });
           let replied = false;
           worker.once('message', value => { replied = true; value.error ? no(new Error(value.error)) : yes(value.result); });
           worker.once('error', no);
           worker.once('exit', () => { if (!replied) no(new Error('Backup worker stopped before completing')); });
-        }).then(async result => {
-          const listed = action === 'backup-create' ? await (await import('./frame-device-backups.mjs')).listDeviceBackups(task.root, serial) : result;
+        })).then(async result => {
+          const listed = action === 'backup-create' ? await listDeviceBackups(task.root, serial) : result;
           this.#backups = { serial, ...listed, busy: false, error: null, lastPath: result.path ?? null, skippedLinks: result.skippedLinks ?? [] };
         }).catch(error => { this.#backups = { ...this.#backups, busy: false, error: error.message }; });
         return { started: true };
@@ -780,6 +781,10 @@ export class FrameRuntimeManager {
       default: throw new Error('Unknown management command');
     }
     this.#publish(); return this.getState();
+  }
+  recoverBackups() {
+    this.#backupTask = this.#backupTask.then(() => recoverInterruptedBackups(resolve(this.#config.stateDir, 'backups')))
+      .catch(error => process.stderr.write(`Interrupted backup cleanup failed: ${error.message}\n`));
   }
   resume() { if (this.#settings.connectionDesired) this.#supervisor.connect(); for (const child of this.#children.values()) child.resume(); }
   async close() { this.#closing = true; await this.#operations; await this.#backupTask; await Promise.all([...this.#children.values()].map(child => child.close())); await this.#supervisor.disconnect(); }
