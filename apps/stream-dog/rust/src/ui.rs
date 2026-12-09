@@ -1,7 +1,7 @@
 use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
-    update::Updater,
+    update::{CheckSource, Updater},
 };
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 use serde_json::{json, Value};
@@ -136,8 +136,12 @@ impl StreamDog {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
+        let mut updater = Updater::new(bundle.clone(), state.join("updates"));
+        if !fake {
+            updater.check(&cc.egui_ctx, CheckSource::Startup);
+        }
         Self {
-            updater: Updater::new(bundle.clone(), state.join("updates")),
+            updater,
             backend: Backend::start(bundle, state, fake, cc.egui_ctx.clone()),
             view: View::new(&cc.egui_ctx),
             closing: false,
@@ -1116,7 +1120,7 @@ impl eframe::App for StreamDog {
                 }
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
                 Action::SetAutostart(enabled) => self.backend.send(Command::SetAutostart(enabled)),
-                Action::CheckUpdates => self.updater.check(ui.ctx()),
+                Action::CheckUpdates => self.updater.check(ui.ctx(), CheckSource::Manual),
                 Action::Register => {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Hellgato Adapter", &["hga"])
@@ -1142,7 +1146,7 @@ impl eframe::App for StreamDog {
         }
         if !self.closing {
             self.updater.poll();
-            self.updater.show(ui.ctx());
+            self.updater.show(ui.ctx(), !self.hidden && !minimized);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }

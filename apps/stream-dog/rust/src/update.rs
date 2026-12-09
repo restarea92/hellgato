@@ -1,6 +1,8 @@
 use eframe::egui;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -28,10 +30,17 @@ enum ResultMessage {
     InstallerClosed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckSource {
+    Startup,
+    Manual,
+}
+
 enum State {
     Idle,
-    Checking,
+    Checking(CheckSource),
     Latest,
+    Found(Release, CheckSource),
     Available(Release),
     Installing,
     Failed(&'static str),
@@ -60,11 +69,17 @@ impl Updater {
         }
     }
 
-    pub(crate) fn check(&mut self, context: &egui::Context) {
+    pub(crate) fn check(&mut self, context: &egui::Context, source: CheckSource) {
+        if let State::Checking(active_source) | State::Found(_, active_source) = &mut self.state {
+            if source == CheckSource::Manual {
+                *active_source = source;
+            }
+            return;
+        }
         if !matches!(self.state, State::Idle) {
             return;
         }
-        self.state = State::Checking;
+        self.state = State::Checking(source);
         self.start(context, check_release);
     }
 
@@ -80,13 +95,13 @@ impl Updater {
                 .arg(&downloads))
             .ok_or("설치 파일을 다운로드하거나 검증하지 못했습니다.")?;
             let closed = run_installer(&download.installer);
-            let _ = std::fs::remove_file(&download.installer);
+            let _ = fs::remove_file(&download.installer);
             if let Some(directory) = download
                 .installer
                 .parent()
                 .filter(|path| *path != downloads)
             {
-                let _ = std::fs::remove_dir(directory);
+                let _ = fs::remove_dir(directory);
             }
             closed?;
             Ok(ResultMessage::InstallerClosed)
@@ -129,21 +144,42 @@ impl Updater {
         };
         self.result = None;
         self.state = match result {
-            Ok(ResultMessage::Checked(Some(release))) => State::Available(release),
-            Ok(ResultMessage::Checked(None)) => State::Latest,
+            Ok(ResultMessage::Checked(update)) => match (&self.state, update) {
+                (State::Checking(source), Some(release)) => State::Found(release, *source),
+                (State::Checking(CheckSource::Manual), None) => State::Latest,
+                _ => State::Idle,
+            },
             Ok(ResultMessage::InstallerClosed) => State::Idle,
+            Err(_) if matches!(self.state, State::Checking(CheckSource::Startup)) => State::Idle,
             Err(message) => State::Failed(message),
         };
     }
 
-    pub(crate) fn show(&mut self, context: &egui::Context) {
-        if matches!(self.state, State::Idle) {
+    pub(crate) fn show(&mut self, context: &egui::Context, window_visible: bool) {
+        if !window_visible {
+            return;
+        }
+        self.state = match std::mem::replace(&mut self.state, State::Idle) {
+            State::Found(release, source) => {
+                if record_prompt(&self.downloads, &release.version) || source == CheckSource::Manual
+                {
+                    State::Available(release)
+                } else {
+                    State::Idle
+                }
+            }
+            state => state,
+        };
+        if matches!(
+            self.state,
+            State::Idle | State::Checking(CheckSource::Startup)
+        ) {
             return;
         }
         let dialog = egui::Modal::new(egui::Id::new("stream-dog-update")).show(context, |ui| {
             ui.heading("업데이트 확인");
             match &self.state {
-                State::Checking => {
+                State::Checking(_) => {
                     ui.spinner();
                     ui.label("최신 버전을 확인하는 중입니다…");
                     DialogAction::None
@@ -153,7 +189,8 @@ impl Updater {
                     dismiss_button(ui)
                 }
                 State::Available(release) => {
-                    ui.label(format!("새 버전 {}을 설치하시겠습니까?", release.version));
+                    ui.label("새 업데이트가 있습니다. 설치할까요?");
+                    ui.label(format!("새 버전: {}", release.version));
                     ui.label("설치 중 Stream Dog와 Stream Deck이 잠시 종료됩니다.");
                     ui.horizontal(|ui| {
                         if ui.button("업데이트 설치").clicked() {
@@ -175,19 +212,34 @@ impl Updater {
                     ui.colored_label(crate::chrome::ERROR, *message);
                     dismiss_button(ui)
                 }
-                State::Idle => DialogAction::None,
+                State::Idle | State::Found(..) => DialogAction::None,
             }
         });
         if matches!(dialog.inner, DialogAction::Install) {
             if let State::Available(release) = std::mem::replace(&mut self.state, State::Idle) {
                 self.install(context, release);
             }
-        } else if !matches!(self.state, State::Checking | State::Installing)
+        } else if !matches!(self.state, State::Checking(_) | State::Installing)
             && (matches!(dialog.inner, DialogAction::Dismiss) || dialog.should_close())
         {
             self.state = State::Idle;
         }
     }
+}
+
+fn record_prompt(downloads: &Path, version: &str) -> bool {
+    let directory = downloads.join("prompted-releases");
+    let key = Sha256::digest(version.as_bytes());
+    let recorded = fs::create_dir_all(&directory).and_then(|()| {
+        match fs::File::create_new(directory.join(format!("{key:x}"))) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            result => result.map(|_| true),
+        }
+    });
+    recorded.unwrap_or_else(|error| {
+        eprintln!("Could not record update prompt for {version}: {error}");
+        true
+    })
 }
 
 fn dismiss_button(ui: &mut egui::Ui) -> DialogAction {
@@ -280,16 +332,97 @@ mod tests {
     #[test]
     fn manual_check_results_are_ready_without_drawing_the_dialog() {
         let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
-        updater.state = State::Checking;
+        updater.state = State::Checking(CheckSource::Manual);
         complete_check(&mut updater, Ok(ResultMessage::Checked(None)));
         assert!(matches!(updater.state, State::Latest));
 
-        updater.state = State::Checking;
-        complete_check(&mut updater, Ok(ResultMessage::Checked(Some(release("1.2.3")))));
-        assert!(matches!(updater.state, State::Available(release) if release.version == "1.2.3"));
+        updater.state = State::Checking(CheckSource::Manual);
+        complete_check(
+            &mut updater,
+            Ok(ResultMessage::Checked(Some(release("1.2.3")))),
+        );
+        assert!(
+            matches!(updater.state, State::Found(release, CheckSource::Manual) if release.version == "1.2.3")
+        );
 
-        updater.state = State::Checking;
+        updater.state = State::Checking(CheckSource::Manual);
         complete_check(&mut updater, Err("offline"));
+        assert!(matches!(updater.state, State::Failed("offline")));
+    }
+
+    fn shows_modal(updater: &mut Updater, visible: bool) -> bool {
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| updater.show(ui.ctx(), visible));
+        output.textures_delta.clear();
+        context.memory(|memory| memory.top_modal_layer().is_some())
+    }
+
+    #[test]
+    fn startup_offers_each_release_once_when_visible() {
+        let directory = std::env::temp_dir().join(format!(
+            "hellgato-update-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let checked = |source, version| {
+            let mut updater = Updater::new(PathBuf::new(), directory.clone());
+            updater.state = State::Checking(source);
+            complete_check(
+                &mut updater,
+                Ok(ResultMessage::Checked(Some(release(version)))),
+            );
+            updater
+        };
+
+        let mut first = checked(CheckSource::Startup, "1.2.3");
+        assert!(!shows_modal(&mut first, false));
+        assert!(!directory.exists());
+        assert!(shows_modal(&mut first, true));
+        assert!(first.result.is_none());
+
+        assert!(!shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.3"),
+            true
+        ));
+        assert!(shows_modal(
+            &mut checked(CheckSource::Manual, "1.2.3"),
+            true
+        ));
+        assert!(shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.4"),
+            true
+        ));
+
+        fs::remove_dir_all(&directory).unwrap();
+        fs::write(&directory, b"unavailable prompt storage").unwrap();
+        assert!(shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.5"),
+            true
+        ));
+        fs::remove_file(directory).unwrap();
+    }
+
+    #[test]
+    fn startup_checks_are_quiet_and_manual_checks_can_take_over() {
+        let context = egui::Context::default();
+        let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
+        updater.state = State::Checking(CheckSource::Startup);
+        assert!(!shows_modal(&mut updater, true));
+        complete_check(&mut updater, Err("offline"));
+        assert!(matches!(updater.state, State::Idle));
+        updater.state = State::Checking(CheckSource::Startup);
+        complete_check(&mut updater, Ok(ResultMessage::Checked(None)));
+        assert!(matches!(updater.state, State::Idle));
+
+        updater.state = State::Checking(CheckSource::Startup);
+        let (sender, receiver) = mpsc::channel();
+        updater.result = Some(receiver);
+        updater.check(&context, CheckSource::Manual);
+        sender.send(Err("offline")).unwrap();
+        updater.poll();
         assert!(matches!(updater.state, State::Failed("offline")));
     }
 }

@@ -12,7 +12,7 @@ The Windows x64 release bundles a Rust management app, the Node core and the Mir
 
 Use **설정 → Stream Deck 준비** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
 
-Windows upgrades are supported from Hellgato **v0.4.0 and later**. That version introduced **File → Check for updates**, the manual check for the latest stable release. Confirm an available update to download the verified installer and open setup. Automatic checks on app startup are planned separately.
+Windows upgrades are supported from Hellgato **v0.4.0 and later**. That version introduced **File → Check for updates**, the manual check for the latest stable release. Stream Dog now also checks when the app starts. It offers each newer stable release once. If the app starts in the tray, open the main window to see the offer. Choose **나중에 (Later)** to dismiss it. You can return to **파일 → 업데이트 확인… (File → Check for updates)** at any time. Choose **업데이트 설치 (Install update)** to download the installer. Stream Dog verifies its size and SHA-256 before opening setup.
 
 If you use a version older than v0.4.0, download `Hellgato-<version>-Setup.exe` from the [latest stable Windows release](https://github.com/restarea92/hellgato/releases/latest) and run it manually.
 

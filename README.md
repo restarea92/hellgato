@@ -41,7 +41,7 @@ Models without full-frame streaming cannot display Hellgato's output. For exampl
 
 Untested versions can show compatibility warnings. Concurrent use of multiple physical devices remains unverified.
 
-Startup support adjusts Stream Deck process memory on launch and leaves `StreamDeck.exe` intact. Choose **File → Check for updates** to check for a newer release.
+Startup support adjusts Stream Deck process memory on launch and leaves `StreamDeck.exe` intact. Stream Dog checks for a newer stable release on startup and asks before downloading it. Choose **File → Check for updates** to check again.
 
 ## Custom adapter layouts
 
