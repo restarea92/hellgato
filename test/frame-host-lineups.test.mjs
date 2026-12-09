@@ -150,6 +150,10 @@ test('a fresh session recognizes the saved host-specific plan and invalidates ch
   await writeFile(executable, 'installed host');
   await writeFile(join(directory, 'HellgatoStartup.plan'), 'modified');
   assert.equal(await check(lineup), false);
+  await writeFile(join(directory, 'HellgatoStartup.plan'), 'generated');
+  manifest.files['HellgatoNativeUiV2.dll'] = hash('old UI');
+  await writeFile(join(directory, 'HellgatoStartup.json'), JSON.stringify(manifest));
+  assert.equal(await check(lineup), false);
 });
 
 test('a cold launch uses a persisted receipt until a prepared file is removed or replaced', async t => {
@@ -174,6 +178,12 @@ test('a cold launch uses a persisted receipt until a prepared file is removed or
   assert.equal(await first(lineup), true);
   assert.equal(await coldStart()(lineup), true);
   assert.equal(await coldStart()(Buffer.from('new model')), false);
+  manifest.files = { 'HellgatoNativeUiV2.dll': 'old UI digest' };
+  await writeFile(join(directory, 'HellgatoStartup.json'), JSON.stringify(manifest));
+  assert.equal(await coldStart()(lineup), false);
+  delete manifest.files;
+  await writeFile(join(directory, 'HellgatoStartup.json'), JSON.stringify(manifest));
+  assert.equal(await coldStart()(lineup), true);
   await rm(paths['version.dll']);
   assert.equal(await first(lineup), false);
   await writeFile(paths['version.dll'], 'version.dll');

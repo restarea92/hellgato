@@ -72,35 +72,9 @@ function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
 function Invoke-RustUserSetup {
     $destination=Test-RustInstallPath $InstallDir
     if($taskMode -eq 'PruneBundle'){
-        $previous = Get-Content -LiteralPath (Join-Path $destination 'runtime.json') -Raw | ConvertFrom-Json
-        $current = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'new-runtime.json') -Raw | ConvertFrom-Json
-        if(-not $current.adapters){throw 'Missing bundled adapter inventory'}
-        foreach($relative in $previous.adapters){
-            if($relative -in $current.adapters -or $relative -notmatch '^adapters/[a-zA-Z0-9_-]+/adapter\.json$'){continue}
-            $manifestPath = [IO.Path]::GetFullPath((Join-Path $destination $relative))
-            if(-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)){continue}
-            $root = Split-Path $manifestPath -Parent
-            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-            if($manifest.kind -ne 'hellgato-frame-adapter' -or -not $manifest.files){continue}
-            $directories = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach($entry in $manifest.files.PSObject.Properties){
-                if($entry.Name -notmatch '^(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+$'){continue}
-                $file = Join-Path $root $entry.Name
-                if((Test-Path -LiteralPath $file -PathType Leaf) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $entry.Value){
-                    Remove-Item -LiteralPath $file
-                    $parent = Split-Path $file -Parent
-                    while($parent -ne $root){
-                        [void]$directories.Add($parent)
-                        $parent = Split-Path $parent -Parent
-                    }
-                }
-            }
-            Remove-Item -LiteralPath $manifestPath
-            [void]$directories.Add($root)
-            foreach($directory in ($directories | Sort-Object Length -Descending)){
-                if(-not (Get-ChildItem -LiteralPath $directory -Force)){[IO.Directory]::Delete($directory)}
-            }
-        }
+        $output = & (Join-Path $PSScriptRoot 'HellgatoHostWorker.exe') --prune-bundle --install-dir $destination --inventory (Join-Path $PSScriptRoot 'bundle-manifest.json')
+        if($LASTEXITCODE -ne 0){throw "Bundle cleanup failed: $($output -join [Environment]::NewLine)"}
+        Write-SetupLog ("Bundle cleanup: " + $output)
         return
     }
     $localData=[Environment]::GetFolderPath('LocalApplicationData')

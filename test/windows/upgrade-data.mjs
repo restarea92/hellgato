@@ -24,6 +24,9 @@ const identity = { dockSerial: 'HGDOCK000009', childSerial: 'HGMOCK000003', macA
 const network = { Model: '20GBD9901', UUID: `@(128)[4057/132/${identity.childSerial}]` };
 const usb = { Model: 'SDOG00001', UUID: `@(1)[4617/1/${identity.childSerial}]` };
 const action = 'Profiles/page/manifest.json';
+const bundleManifest = join(installed, 'bundle-manifest.json');
+const obsoleteBundleFile = 'native/upgrade-fixture/obsolete.json';
+const modifiedBundleFile = 'native/upgrade-fixture/modified.json';
 
 async function write(path, value) {
   await mkdir(dirname(path), { recursive: true });
@@ -65,6 +68,17 @@ async function seed() {
       protectedPaths.push(await write(migrationPath, { schemaVersion: 1, entries: { [source]: migrated } }));
     }
     if (baseline === '0.4.0') settings.fastInputEnabled = true;
+    if (baseline === '0.6.3') {
+      const owned = await write(join(installed, obsoleteBundleFile), { previous: 'bundled' });
+      const modified = await write(join(installed, modifiedBundleFile), { previous: 'bundled' });
+      const receipt = await json(bundleManifest);
+      receipt.files[obsoleteBundleFile] = await digest(owned);
+      receipt.files[modifiedBundleFile] = await digest(modified);
+      await writeFile(bundleManifest, JSON.stringify(receipt));
+      await writeFile(modified, '{"local":"changes"}\n');
+      protectedPaths.push(modified,
+        await write(join(installed, 'native/upgrade-fixture/unlisted.json'), { user: 'data' }));
+    }
     if (baseline === '0.6.0') {
       const { inspectAdapterPackage, installAdapterPackage } = await runtime('frame-adapter-package');
       const { FrameAdapterRegistry } = await runtime('frame-adapter-registry');
@@ -105,6 +119,12 @@ async function verify() {
   assert.deepEqual(await snapshot(Object.keys(expected.files)), expected.files, 'Seeded files changed');
   assert.deepEqual(await tree(backups), expected.backups, 'Managed backup inventory or bytes changed');
   assert.deepEqual(await tree(external), expected.external, 'External backup inventory or bytes changed');
+  if (baseline === '0.6.3') {
+    assert.equal(existsSync(join(installed, obsoleteBundleFile)), false, 'Obsolete bundled file remains');
+    const receipt = await json(bundleManifest);
+    assert.ok([obsoleteBundleFile, modifiedBundleFile].every(name => !Object.hasOwn(receipt.files, name)),
+      'New bundle still claims obsolete files');
+  }
   const afterProfiles = (await readdir(profiles)).sort();
   if (baseline === '0.4.0') {
     const record = await json(migrationPath);

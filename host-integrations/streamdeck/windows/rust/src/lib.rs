@@ -3,7 +3,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{fmt, path::Path};
 
+pub mod bundle_cleanup;
 mod layout_compatibility;
+mod owned_file;
 pub mod prepare;
 #[path = "../../../../../tools/windows-inputs/src/startup_plan/mod.rs"]
 mod startup_plan;

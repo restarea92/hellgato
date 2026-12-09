@@ -1,4 +1,7 @@
-use crate::{file_digest, validate_host_file, HostError, Result};
+use crate::{
+    owned_file::{hold_inventory, remove_if_matching},
+    validate_host_file, HostError, Result,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,6 +19,7 @@ const LINEUP: &str = "HellgatoLineup.bin";
 const MANIFEST: &str = "HellgatoStartup.json";
 const NATIVE_UI: &str = "HellgatoNativeUiV2.dll";
 const NATIVE_CONFIG: &str = "HellgatoNativeUi.json";
+const STARTUP_FILES: [&str; 5] = [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG];
 fn lineup_needs_key_only(bytes: &[u8]) -> Result<bool> {
     let end = lineup_end(bytes, 0)?;
     Ok(bytes[12..end]
@@ -52,7 +56,7 @@ fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
     if value["owner"] != OWNER
         || !files
             .keys()
-            .all(|name| [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG].contains(&name.as_str()))
+            .all(|name| STARTUP_FILES.contains(&name.as_str()))
         || !files.contains_key(DLL)
         || !files.contains_key(PLAN)
         || (files.contains_key(NATIVE_UI) != files.contains_key(NATIVE_CONFIG))
@@ -67,33 +71,6 @@ fn parse_owned_manifest(bytes: &[u8]) -> Result<Value> {
         ));
     }
     Ok(value)
-}
-
-pub fn validate_owned(folder: &Path) -> Result<Option<Value>> {
-    let path = folder.join(MANIFEST);
-    if !path.exists() {
-        if folder.join(DLL).exists() || folder.join(PLAN).exists() {
-            return Err(HostError::new(
-                "HOST_OWNERSHIP",
-                "Existing startup files are not owned by Hellgato",
-            ));
-        }
-        return Ok(None);
-    }
-    let value = parse_owned_manifest(&read(&path)?)?;
-    for name in [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG] {
-        if !value["files"].get(name).is_some() {
-            continue;
-        }
-        let expected = &value["files"][name];
-        if expected.as_str() != Some(file_digest(&folder.join(name))?.as_str()) {
-            return Err(HostError::new(
-                "HOST_OWNERSHIP",
-                format!("Startup file changed outside Hellgato: {name}"),
-            ));
-        }
-    }
-    Ok(Some(value))
 }
 
 type FileSnapshot<'a> = BTreeMap<&'a str, Option<Vec<u8>>>;
@@ -127,18 +104,16 @@ fn validate_replacements<'a>(
     folder: &Path,
     contents: &BTreeMap<&'a str, Vec<u8>>,
 ) -> Result<(Option<Value>, FileSnapshot<'a>)> {
-    let existing = validate_owned(folder)?;
     let originals = snapshot_targets(folder, contents)?;
+    let existing = originals[MANIFEST]
+        .as_deref()
+        .map(parse_owned_manifest)
+        .transpose()?;
     for (&name, original) in &originals {
-        let owned = if name == MANIFEST {
-            original.as_deref().map(parse_owned_manifest).transpose()? == existing
-        } else {
-            let expected = existing
-                .as_ref()
-                .and_then(|record| record["files"][name].as_str());
-            original.as_deref().map(digest).as_deref() == expected
-        };
-        if !owned {
+        let expected = existing
+            .as_ref()
+            .and_then(|record| record["files"][name].as_str());
+        if name != MANIFEST && original.as_deref().map(digest).as_deref() != expected {
             return Err(HostError::new(
                 "HOST_OWNERSHIP",
                 format!("Existing startup file is not owned by Hellgato: {name}"),
@@ -475,6 +450,9 @@ fn prepare_bytes_with_assets(
             "Close Stream Deck yourself before preparing startup support",
         ));
     }
+    if let (Some(existing), Some(manifest)) = (existing.as_ref(), originals[MANIFEST].as_deref()) {
+        remove_obsolete(folder, manifest, existing, &record["files"])?;
+    }
     replace_files(folder, &contents, &originals)?;
     Ok(json!({"prepared":true,"changed":true}))
 }
@@ -672,6 +650,45 @@ fn regular_file(path: &Path) -> Result<bool> {
     }
 }
 
+fn removal_error(path: &Path, error: std::io::Error) -> HostError {
+    let code = if error.kind() == std::io::ErrorKind::PermissionDenied {
+        "HOST_PERMISSIONS"
+    } else {
+        "HOST_REMOVE"
+    };
+    HostError::new(code, format!("{}: {error}", path.display()))
+}
+
+fn remove_obsolete(
+    folder: &Path,
+    manifest: &[u8],
+    previous: &Value,
+    desired: &Value,
+) -> Result<()> {
+    let mut obsolete = STARTUP_FILES
+        .into_iter()
+        .filter_map(|name| {
+            previous["files"][name]
+                .as_str()
+                .filter(|_| desired.get(name).is_none())
+                .map(|digest| (name, digest))
+        })
+        .peekable();
+    if obsolete.peek().is_none() {
+        return Ok(());
+    }
+    let receipt = folder.join(MANIFEST);
+    // Keep the previous inventory until cleanup finishes so a retry can skip removed files.
+    let _receipt = hold_inventory(&receipt).map_err(|error| removal_error(&receipt, error))?;
+    require_destination(&receipt, Some(manifest))?;
+    for (name, expected) in obsolete {
+        let path = folder.join(name);
+        remove_if_matching(&path, |bytes| expected == digest(bytes))
+            .map_err(|error| removal_error(&path, error))?;
+    }
+    Ok(())
+}
+
 pub fn remove(executable: &Path) -> Result<Value> {
     if !executable.is_absolute() {
         return Err(HostError::new(
@@ -695,32 +712,29 @@ pub fn remove(executable: &Path) -> Result<Value> {
             "Close Stream Deck yourself before removing startup support",
         ));
     }
-    for name in [DLL, PLAN, LINEUP, NATIVE_UI, NATIVE_CONFIG] {
-        if record["files"].get(name).is_none() {
-            continue;
-        }
-        let path = folder.join(name);
-        if regular_file(&path)? && record["files"][name].as_str() == Some(&file_digest(&path)?) {
-            fs::remove_file(&path)
-                .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
-        }
-    }
-    // Retain the ownership record until every matching file was removed; a retry
-    // can safely skip files already removed on an earlier attempt.
-    if regular_file(&manifest)? && read(&manifest)? == contents {
-        fs::remove_file(&manifest)
-            .map_err(|error| HostError::new("HOST_REMOVE", error.to_string()))?;
-    }
+    remove_obsolete(folder, &contents, &record, &Value::Null)?;
+    remove_if_matching(&manifest, |bytes| bytes == contents)
+        .map_err(|error| removal_error(&manifest, error))?;
     Ok(json!({"removed":true}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_digest;
     use std::path::PathBuf;
 
+    fn validate_owned(folder: &Path) -> Result<Option<Value>> {
+        let targets = STARTUP_FILES
+            .into_iter()
+            .chain([MANIFEST])
+            .map(|name| (name, Vec::new()))
+            .collect();
+        validate_replacements(folder, &targets).map(|(record, _)| record)
+    }
+
     #[test]
-    fn prepared_ui_files_are_owned_and_removed_together() {
+    fn disabling_ui_prunes_owned_files_and_preserves_modified_files_on_uninstall() {
         let folder = removal_fixture("native-ui");
         let mut manifest = validate_owned(&folder).unwrap().unwrap();
         let mut replacements = BTreeMap::new();
@@ -746,8 +760,23 @@ mod tests {
         assert!(parse_owned_manifest(&serde_json::to_vec(&incomplete).unwrap()).is_err());
         fs::write(folder.join(NATIVE_CONFIG), b"foreign").unwrap();
         assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
-        remove(&folder.join("StreamDeck.exe")).unwrap();
+        let executable = folder.join("StreamDeck.exe");
+        let (proxy, plan, lineup) = lineup_replacements(&executable);
+        prepare_bytes(
+            &executable,
+            &file_digest(&executable).unwrap(),
+            proxy,
+            plan,
+            Some(lineup),
+            None,
+        )
+        .unwrap();
         assert!(!folder.join(NATIVE_UI).exists());
+        assert_eq!(fs::read(folder.join(NATIVE_CONFIG)).unwrap(), b"foreign");
+        let manifest = parse_owned_manifest(&fs::read(folder.join(MANIFEST)).unwrap()).unwrap();
+        assert!(manifest["files"].get(NATIVE_UI).is_none());
+        assert!(manifest["files"].get(NATIVE_CONFIG).is_none());
+        remove(&executable).unwrap();
         assert_eq!(fs::read(folder.join(NATIVE_CONFIG)).unwrap(), b"foreign");
         clean_removal_fixture(folder);
     }
@@ -932,7 +961,7 @@ mod tests {
             (NATIVE_UI, b"new UI".to_vec()),
             (NATIVE_CONFIG, b"new configuration".to_vec()),
         ]);
-        let prepare = || {
+        let prepare = |assets: BTreeMap<&str, Vec<u8>>| {
             prepare_bytes_with_assets(
                 &executable,
                 &file_digest(&executable).unwrap(),
@@ -940,11 +969,13 @@ mod tests {
                 plan.clone(),
                 Some(lineup.clone()),
                 None,
-                assets.clone(),
+                assets,
             )
-            .unwrap()
         };
-        assert_eq!(prepare(), json!({"prepared":true,"changed":true}));
+        assert_eq!(
+            prepare(assets.clone()).unwrap(),
+            json!({"prepared":true,"changed":true})
+        );
         for (name, bytes) in [
             (DLL, proxy.as_slice()),
             (PLAN, plan.as_slice()),
@@ -957,8 +988,48 @@ mod tests {
         }
         assert!(validate_owned(&folder).unwrap().is_some());
         let after = fixture_contents(&folder);
-        assert_eq!(prepare(), json!({"prepared":true,"changed":false}));
+        assert_eq!(
+            prepare(assets).unwrap(),
+            json!({"prepared":true,"changed":false})
+        );
         assert_eq!(fixture_contents(&folder), after);
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+            let locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(folder.join(NATIVE_CONFIG))
+                .unwrap();
+            assert!(prepare(BTreeMap::new()).is_err());
+            let mut interrupted = after.clone();
+            interrupted.remove(std::ffi::OsStr::new(NATIVE_UI));
+            assert_eq!(fixture_contents(&folder), interrupted);
+            drop(locked);
+        }
+
+        assert_eq!(
+            prepare(BTreeMap::new()).unwrap(),
+            json!({"prepared":true,"changed":true})
+        );
+        assert!(!folder.join(NATIVE_UI).exists());
+        assert!(!folder.join(NATIVE_CONFIG).exists());
+        let record = validate_owned(&folder).unwrap().unwrap();
+        assert_eq!(record["files"].as_object().unwrap().len(), 3);
+        let after = fixture_contents(&folder);
+        assert_eq!(
+            prepare(BTreeMap::new()).unwrap(),
+            json!({"prepared":true,"changed":false})
+        );
+        assert_eq!(fixture_contents(&folder), after);
+        remove(&executable).unwrap();
+        assert_eq!(
+            fixture_contents(&folder),
+            BTreeMap::from([("StreamDeck.exe".into(), b"fixture".to_vec())])
+        );
         clean_removal_fixture(folder);
     }
 

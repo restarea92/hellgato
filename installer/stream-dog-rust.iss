@@ -76,7 +76,8 @@ english.HostRestartFailed=Stream Deck could not be restarted. Start it manually 
 korean.HostRestartFailed=Stream Deck를 다시 시작하지 못했습니다. 시작 메뉴에서 직접 실행해 주세요.
 
 [Files]
-Source: "{#BundleDir}\runtime.json"; DestName: "new-runtime.json"; Flags: dontcopy
+Source: "{#BundleDir}\bundle-manifest.json"; Flags: dontcopy
+Source: "{#BundleDir}\native\HellgatoHostWorker.exe"; Flags: dontcopy
 Source: "setup-user.ps1"; Flags: dontcopy
 Source: "setup-rust-user.ps1"; Flags: dontcopy
 Source: "{#BundleDir}\HellgatoStreamDog.exe"; Flags: dontcopy
@@ -284,13 +285,14 @@ begin
     Log(Result);
     exit;
   end;
-  if FileExists(ExpandConstant('{app}\runtime.json')) then begin
-    ExtractTemporaryFile('new-runtime.json');
+  if FileExists(ExpandConstant('{app}\bundle-manifest.json')) then begin
+    ExtractTemporaryFile('bundle-manifest.json');
+    ExtractTemporaryFile('HellgatoHostWorker.exe');
     if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
       '" -Mode PruneBundle -InstallDir "' + ExpandConstant('{app}') + '"', ExpandConstant('{app}'),
       SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
-      Result := 'Could not clean up obsolete bundled adapter files.';
+      Result := 'Could not clean up obsolete Hellgato files. See the Setup log and %LOCALAPPDATA%\Hellgato\setup.log.';
       exit;
     end;
   end;

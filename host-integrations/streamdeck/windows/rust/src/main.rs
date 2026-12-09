@@ -13,6 +13,17 @@ fn main() {
         values.insert(key, value);
     }
     let result = (|| {
+        if mode == "--prune-bundle" {
+            return hellgato_windows_host::bundle_cleanup::prune(
+                &PathBuf::from(
+                    values
+                        .get("--install-dir")
+                        .ok_or("--install-dir is required")?,
+                ),
+                &PathBuf::from(values.get("--inventory").ok_or("--inventory is required")?),
+            )
+            .map_err(|error| error.to_string());
+        }
         let exe = PathBuf::from(values.get("--exe").ok_or("--exe is required")?);
         let digest = values.get("--sha256").ok_or("--sha256 is required")?;
         match mode.as_str() {
@@ -37,7 +48,7 @@ fn main() {
                 values.get("--native-config").map(PathBuf::from).as_deref(),
             )
             .map_err(|error| error.to_string()),
-            _ => Err("Use --probe, --attach, or --prepare".into()),
+            _ => Err("Use --probe, --attach, --prepare, --remove, or --prune-bundle".into()),
         }
     })();
     match result {
