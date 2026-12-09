@@ -1,7 +1,7 @@
 param([ValidateSet('ReadAutostart','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
-. (Join-Path $PSScriptRoot 'setup-user.ps1') -Mode Prepare -InstallDir $InstallDir -ContextFile $ContextFile -Autostart $Autostart
+. (Join-Path $PSScriptRoot 'setup-user.ps1') -ContextFile $ContextFile
 
 function Test-RustInstallPath([string]$Path) {
     $full=Get-FullPath $Path
@@ -19,26 +19,21 @@ function Start-DesktopApp([string]$executable) {
     $desktop.Document.Application.ShellExecute($executable,'',(Split-Path $executable -Parent),'open',1)
 }
 
-function Close-RustUpgradeApps([string]$legacy,[string]$destination,[string]$localData,[string]$ContextFile,[string]$startup) {
-    $wasRunning=@(Get-InstalledProcesses $legacy $destination | Where-Object Name -eq 'StreamDeck.exe').Count -gt 0
+function Close-RustUpgradeApps([string]$destination,[string]$ContextFile,[string]$startup) {
+    $wasRunning=@(Get-StreamDeckProcesses).Count -gt 0
     if($ContextFile){
         if((Test-Path -LiteralPath $ContextFile) -and (Get-Content -LiteralPath $ContextFile -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){$wasRunning=$true}
         [IO.File]::WriteAllText($ContextFile,"[User]`r`nStartupShortcut=$(Join-Path $startup 'Hellgato Stream Dog.lnk')`r`nStreamDeckWasRunning=$([int]$wasRunning)`r`n",[Text.Encoding]::Unicode)
     }
-    foreach($name in @('Hellgato.exe','HellgatoStreamDog.exe')){
-        $exe=Join-Path $destination $name
-        if(Test-Path -LiteralPath $exe -PathType Leaf){
-            if($name -eq 'HellgatoStreamDog.exe'){$process=Start-Process -FilePath $exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden;$process.WaitForExit(10000)|Out-Null}
-            else{[IO.Directory]::CreateDirectory((Join-Path $localData 'Hellgato'))|Out-Null;[IO.File]::WriteAllText((Join-Path $localData 'Hellgato\launcher.stop'),'')}
-        }
+    $exe=Join-Path $destination 'HellgatoStreamDog.exe'
+    if(Test-Path -LiteralPath $exe -PathType Leaf){
+        $process=Start-Process -FilePath $exe -ArgumentList '--stop' -PassThru -WindowStyle Hidden
+        $process.WaitForExit(10000)|Out-Null
     }
-    if(Test-Path -LiteralPath (Join-Path $legacy 'Hellgato.exe')){[IO.Directory]::CreateDirectory((Join-Path $localData 'Hellgato'))|Out-Null;[IO.File]::WriteAllText((Join-Path $localData 'Hellgato\launcher.stop'),'')}
     $deadline=[DateTime]::UtcNow.AddSeconds(15)
-    do{$owners=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq (Join-Path $destination 'Hellgato.exe') -or $_.ExecutablePath -ieq (Join-Path $destination 'HellgatoStreamDog.exe') -or $_.ExecutablePath -ieq (Join-Path $legacy 'Hellgato.exe')) });if(-not $owners.Count){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)
+    do{$owners=@(Get-CimInstance Win32_Process | Where-Object ExecutablePath -ieq $exe);if(-not $owners.Count){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)
     if($owners.Count){throw 'Close the installed Hellgato app before continuing.'}
-    Stop-InstalledLegacyWorkers $legacy $destination
-    if(@(Get-InstalledProcesses $legacy $destination | Where-Object { $_.Name -in @('HellgatoWorker.exe','HellgatoMiraboxWorker.exe') }).Count){throw 'Previous Hellgato workers are still running.'}
-    Close-InstalledApps $legacy $destination $localData
+    Close-StreamDeck
 }
 
 function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
@@ -88,10 +83,10 @@ function Invoke-RustUserSetup {
         return
     }
     $localData=[Environment]::GetFolderPath('LocalApplicationData')
-    $legacy=Join-Path $localData 'Programs\Hellgato'
     $startup=[Environment]::GetFolderPath('Startup')
     $shell=New-Object -ComObject WScript.Shell
-    $targets=@((Join-Path $legacy 'Hellgato.exe'),(Join-Path $destination 'Hellgato.exe'),(Join-Path $destination 'HellgatoStreamDog.exe'))
+    # Recognize inherited startup preferences even when the old executable has been removed.
+    $targets=@((Join-Path $localData 'Programs\Hellgato\Hellgato.exe'),(Join-Path $destination 'Hellgato.exe'),(Join-Path $destination 'HellgatoStreamDog.exe'))
     if($taskMode -eq 'ReadAutostart'){
         $enabled = $false
         foreach ($name in @('Hellgato N4 Pro.lnk','Hellgato Stream Dog.lnk')) {
@@ -131,13 +126,12 @@ function Invoke-RustUserSetup {
     if($taskMode -eq 'Restart'){
         if($ContextFile -and (Test-Path -LiteralPath $ContextFile) -and (Get-Content -LiteralPath $ContextFile -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){
             $executable=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Elgato\StreamDeck\StreamDeck.exe'
-            if(-not @(Get-InstalledProcesses $legacy $destination | Where-Object Name -eq 'StreamDeck.exe').Count){Start-DesktopApp $executable}
+            if(-not @(Get-StreamDeckProcesses).Count){Start-DesktopApp $executable}
         }
         return
     }
     if($taskMode -eq 'Prepare'){
-        Close-RustUpgradeApps $legacy $destination $localData $ContextFile $startup
-        Remove-LegacyInstallation (Read-LegacyRegistration) $localData $destination
+        Close-RustUpgradeApps $destination $ContextFile $startup
     } else {
         $exe=Join-Path $destination 'HellgatoStreamDog.exe'
         if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'New app executable is missing'}
