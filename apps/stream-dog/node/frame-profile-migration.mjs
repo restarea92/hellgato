@@ -58,6 +58,8 @@ export async function migrateNetworkProfiles({ profileRoot, statePath, serial, m
     if (previous && await matchesDestination(join(root, previous), modelId, targetUuid)) continue;
     const newFolder = previous && !existing.includes(previous) ? previous : destinationName(folder, modelId, targetUuid);
     const destination = join(root, newFolder);
+    if (existing.includes(newFolder) && !await matchesDestination(destination, modelId, targetUuid))
+      throw new Error('Profile migration destination is occupied');
     const staging = join(root, `.hellgato-migrate-${randomUUID()}.partial`);
     try {
       await copyPlainTree(source, staging);
