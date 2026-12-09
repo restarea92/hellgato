@@ -42,9 +42,9 @@ Select a paired device and open **Backups**. Save to the default location or cho
 
 Default snapshots live in `%USERPROFILE%\AppData\Local\Hellgato\stream-dog-rust\backups\<virtual-serial>`. The app can rename, manually reorder and delete them individually. Deleting a snapshot does not delete current Stream Deck data. External backups are not listed in the app.
 
-Standard backups include the selected device's profiles and Hellgato identity and settings, shared Stream Deck icons, assets and settings, and an inventory of installed plugins in `backup.json`. To recover a missing Marketplace plugin, use its recorded Marketplace link or search by plugin ID. For a local plugin, use the saved installation or link target path to reinstall or relink it. Version information is recorded when the installed manifest exposes it.
+Standard backups include the selected device's profiles and Hellgato identity and settings, shared Stream Deck icons, assets and settings, and an inventory of installed plugins in `backup.json`. To recover a missing Marketplace plugin, use its recorded Marketplace link or search by plugin ID. For a local plugin, use the saved installation or link target path to reinstall or relink it. The inventory records versions when available.
 
-Select **Full Backup (Include Plugin Files)** to copy plugin files using the previous backup behavior. Linked development plugins with existing targets are copied as regular files. Use this option when you need to recover plugin files on another PC or when their original installers or source folders may be unavailable. Existing backups remain full backups.
+Select **Full Backup (Include Plugin Files)** to also copy plugin files. Linked development plugins with existing targets are copied as regular files. Use this option when you need to recover plugin files on another PC or when their original installers or source folders may be unavailable. Existing backups remain full backups.
 
 Other devices' profiles, existing backup archives, logs, dumps and bundled Node files are excluded. `backup.json` records files, their SHA-256 digests and any skipped shared links with missing targets.
 
@@ -72,7 +72,7 @@ The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hel
 - Stream Deck 7.6.0.23012 (Qt 6.11.1) was used for the N4 Pro E hardware tests. Stream Deck 7.6.1.23033 passed the Windows editor and virtual input tests. Native features have separate build checks. Private automatic rescan requires a verified host structure, and the core can continue if optional native UI attachment fails. [Windows editor test results](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md)
 - Startup support registers the adapter's model at Stream Deck launch without changing `StreamDeck.exe` on disk. The genuine Stream Deck + keeps its own model definition. The reviewed installer currently supports one added Plus-protocol lineup with two rows, four or five columns, four dials and an 800×100 touch strip.
 - The included N4 Pro E adapter supports independent knob brightness. Its firmware 02.006 or newer supports device-stored vibration through the **On** and **Off** buttons beneath the knob brightness slider. Hellgato saves the last successful setting for each device and applies it once per USB connection. The current state is unknown until a write succeeds. RGB colors/effects, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
-- Independent sessions and recovery passed simulation. Multiple physical devices, simultaneous host recognition and reconnect after initial manual pairing remain unverified. Each Mirabox session owns the selected USB interface while it is open.
+- Independent sessions and recovery passed simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session owns the selected USB interface while it is open.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.
 
 ## Troubleshooting and reports

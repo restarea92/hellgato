@@ -31,9 +31,10 @@
 </section>
 <section id="get-started"><h2>Get started</h2>
 <ol>
-<li>Install the official <a href="https://www.elgato.com/downloads">Stream Deck app</a>, then run Hellgato setup. It closes both apps automatically, removes its owned legacy Python runtime and keeps settings, profiles and plugins. Stream Deck reopens if it was running.</li>
-<li>Connect the controller over USB. Open Stream Dog, select the matching adapter, discover the device and connect it. Close other software using the same USB device.</li>
-<li>If needed, add the Network Device in Stream Deck at <code>127.0.0.1:5343</code> and confirm pairing.</li>
+<li>Install a <a href="#devices">supported version</a> of the official <a href="https://www.elgato.com/downloads">Stream Deck app</a>, then run Hellgato setup.</li>
+<li>If setup offers the bundled <code>usbip-win2</code> driver, finish USB transfers and recordings before accepting. Driver installation restarts USB hubs and may require a Windows restart. Setup preserves profiles, settings and plugins and reopens Stream Deck if it was running.</li>
+<li>Plug in your controller. Close any other software using it, then open Stream Dog, select the matching adapter, and discover and connect the USB device.</li>
+<li>Select the adapter's device in Stream Deck. The bundled adapter appears as <strong>Stream Dog N4 Pro</strong>. No Network Device pairing is needed.</li>
 </ol>
 <p>Closing the window keeps the core running in the tray. Use Quit to disconnect. Stream Deck continues to own your actions, profiles and plugins.</p>
 </section>
@@ -49,7 +50,7 @@
 <p>The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hardware verification with matching adapters is pending.</p>
 <p>The standard N4 CN (<code>6602:1001</code>) showed a black screen in the full-screen JPEG test. <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">N4 CN hardware test</a> · <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a></p>
 <p>N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck <strong>7.6.0.23012</strong>. The Windows editor and virtual input tests passed on <strong>7.6.1.23033</strong>. <a href="{{REPO_URL}}/blob/main/docs/adapters/layout-examples.md">Editor test results</a></p>
-<p>Independent sessions are tested in simulation. Multiple physical devices and automatic reconnect after initial manual pairing remain unverified. Each Mirabox session sends frames to its selected USB device.</p>
+<p>Independent sessions are tested in simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session sends frames to its selected USB device.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
 <p>Device input travels through an independent Rust adapter and the Node core to Stream Deck. Returning key images, the continuous touch strip and screensavers compose into one retained canvas. The included Mirabox N4 Pro adapter sends complete USB frames.</p>
@@ -59,7 +60,7 @@
 <ul>
 <li><strong>Devices in the sidebar.</strong> Select a device to inspect its model, virtual serial, connection and stream statistics.</li>
 <li><strong>Independent adapters.</strong> Add an <code>.hga</code> package without changing the core. External packages can execute native code; integrity checks do not establish malware safety.</li>
-<li><strong>Per-device backups.</strong> Save the selected device's profiles and identity together with shared plugins, icons, assets and settings. Choose an external folder, or manage named snapshots in the default location. Close Stream Deck for a consistent snapshot. Automatic restore is not included.</li>
+<li><strong>Per-device backups.</strong> In <strong>Backups</strong>, choose the default location or an external folder. A standard backup saves the selected device's profiles and Hellgato identity and settings, shared Stream Deck icons, assets and settings, and a plugin inventory in <code>backup.json</code>. Select <strong>Full Backup (Include Plugin Files)</strong> to also copy plugin files. Stream Deck can stay open. If source files change during the backup, wait for the edits to finish and retry. See the <a href="{{REPO_URL}}/blob/main/docs/guide.md#device-backups">backup guide</a> for recovery details.</li>
 </ul>
 <p><a href="{{REPO_URL}}/blob/main/docs/adapters/frame-adapter-guide.md">Develop an adapter</a> · <a href="{{REPO_URL}}/blob/main/apps/stream-dog/rust/README.md">Build and test</a> · <a href="{{REPO_URL}}/issues">Report an issue</a></p>
 </section>
