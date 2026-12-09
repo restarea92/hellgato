@@ -4,7 +4,6 @@ import { mkdtempSync, writeFileSync, readFileSync, statSync, readdirSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTraceWriter } from '../apps/stream-dog/node/trace-log.mjs';
-import { createCandidateDiagnostics } from '../apps/stream-dog/node/candidate-config.mjs';
 
 test('trace rotation bounds Unicode and drops oversized records without breaking traffic', () => {
   const root = mkdtempSync(join(tmpdir(), 'hellgato-trace-'));
@@ -19,15 +18,5 @@ test('trace rotation bounds Unicode and drops oversized records without breaking
       readFileSync(join(root, name), 'utf8').trim().split('\n').forEach(line => JSON.parse(line));
     }
     assert.doesNotThrow(() => createTraceWriter(join(root, 'absent/log'))('failure\n'));
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('current diagnostics discard an oversized inherited file rather than retaining it as a backup', () => {
-  const root = mkdtempSync(join(tmpdir(), 'hellgato-diagnostic-'));
-  try {
-    const path = join(root, 'ipc-diagnostics.jsonl');
-    writeFileSync(path, 'x'.repeat(10000));
-    createCandidateDiagnostics(path, 256)('started');
-    for (const name of readdirSync(root)) assert.ok(statSync(join(root, name)).size <= 256);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

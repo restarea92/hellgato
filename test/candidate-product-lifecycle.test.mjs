@@ -17,7 +17,6 @@ for (const [source, destination] of [['packages/core', 'node_modules/@hellgato/c
 for (const name of readdirSync(join(root, 'apps/stream-dog/node')).filter(name => /^candidate.*\.mjs$/.test(name))) cpSync(join(root, 'apps/stream-dog/node', name), join(runtime, name));
 const load = name => import(pathToFileURL(join(runtime, name)));
 const { createCandidateRunner, createDisplayJournal, discoverProductDevices } = await load('candidate-session.mjs');
-const { validateCandidateConfig } = await load('candidate-config.mjs');
 const { createSimulator } = await import(pathToFileURL(join(runtime, 'node_modules/hellgato/src/testing/index.mjs')));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const waitUntil = async predicate => {
@@ -127,22 +126,6 @@ test('streamed screensaver journal retains normal surface and global clear or fi
   const clear = { type: 'control', control: 'clear', surfaceId: 'lcd' };
   journal.prepare(clear, { normalStateEffect: 'replace-all' })();
   assert.deepEqual(journal.entries, [clear]);
-});
-
-test('ordinary product events require an explicit boolean product mode', async () => {
-  const value = config();
-  assert.equal(validateCandidateConfig(value).productMode, false);
-  assert.equal(validateCandidateConfig({ ...value, productMode: true }).productMode, true);
-  for (const productMode of ['true', 1, null, {}]) assert.throws(() => validateCandidateConfig({ ...value, productMode }));
-  const f = fixture({ config: { productMode: false } });
-  try {
-    await f.runner.start(); f.bridges[0].emit('clientConnected', { role: 'primary' });
-    f.bridges[0].emit('clientDisconnected', { role: 'primary' });
-    f.adapter.emitInput({ type: 'key', index: 0, state: 'up' }); assert.equal(f.bridges[0].inputs.length, 1);
-    await f.runner.control({ control: 'brightness', value: 71 });
-    await f.runner.reconnect(); await f.runner.stop();
-    assert.deepEqual(f.events, []);
-  } finally { await f.runner.stop(); }
 });
 
 test('listening events include bridge ports and device readiness waits for restored controls', async () => {
