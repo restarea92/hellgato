@@ -130,7 +130,8 @@ node scripts/stream-dog/pack-adapter.mjs work/my-pack dist/MyDevice-0.1.0.hga
 ```
 
 The first command adds schema/protocol metadata and the complete SHA-256 file
-inventory to `adapter.json`. The second validates and creates the ZIP-based
+inventory to `adapter.json`. Package-root filenames of the form
+`.adapter-manifest-<uuid>.tmp` are reserved for publishing the manifest. The second validates and creates the ZIP-based
 `.hga`. Path traversal, special files, missing dependencies and hash mismatches
 are rejected. Keep an installed package immutable; changed files require a new
 registration.
