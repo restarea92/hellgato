@@ -3,9 +3,8 @@ $ErrorActionPreference='Stop'
 $projectRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if(-not $Version){$Version=(Get-Content -LiteralPath (Join-Path $projectRoot 'packages/windows-release/package.json') -Raw|ConvertFrom-Json).version}
 $bundlePath=(Resolve-Path -LiteralPath $Bundle).Path
-if($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$'){throw 'Use a canonical release version'}
-$revision=if($Matches[4]){[int]$Matches[4]+1}else{65535}
-$numeric="$($Matches[1]).$($Matches[2]).$($Matches[3]).$revision"
+$numeric = node (Join-Path $projectRoot 'scripts/release-policy.mjs') --windows-numeric-version $Version
+if ($LASTEXITCODE) { throw 'Installer version validation failed' }
 $usbIpInstaller = Join-Path ([IO.Path]::GetTempPath()) "Hellgato-USBip-$([guid]::NewGuid()).exe"
 Push-Location $projectRoot
 try {

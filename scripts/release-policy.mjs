@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 // Code-owned channel policy. Candidate support does not enable publication.
 export const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const BETA_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-beta\.(0|[1-9]\d*)$/;
@@ -79,4 +82,14 @@ export function validateChannelWindowsBaseline(record, sourceVersion, targetVers
   require(/^[a-f0-9]{64}$/.test(record.manifestSha256) || record.manifestSha256 === null && record.channel === 'stable' && ['0.1.0', '0.1.1'].includes(record.version), 'Windows baseline requires manifest provenance');
   require(typeof record.reason === 'string' && record.reason.trim().length >= 30, 'Windows baseline requires a reviewable reason');
   return record;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    require(process.argv.length === 4 && process.argv[2] === '--windows-numeric-version', 'Use release-policy.mjs --windows-numeric-version <version>');
+    console.log(windowsNumericVersion(process.argv[3]));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, SHA, VERSION, invariant, sha256, json, git, gitFile, readJson, put, safePath, configuration, pendingChangesets, parseChangeset, pnpm, argumentsFor, cleanupReplayWorktree } from './release-lib.mjs';
-import { syncReleaseMetadata } from './sync-release-metadata.mjs';
+import { syncReleaseMetadata, WINDOWS_RELEASE_METADATA_PATHS } from './sync-release-metadata.mjs';
 import { generateCandidatePlan, validateCandidatePlan } from './release-candidate.mjs';
 import { CHANNEL_PLAN_SCHEMA, PUBLIC_BASELINE_PATH, validatePublicBaseline } from './release-policy.mjs';
 
 const PLAN = '.release/plan.json';
 const renderNotes = (component, version, changesets) => `# Hellgato ${component === 'windows' ? 'Windows' : 'npm'} ${version}\n\n${changesets.filter(c => c.releases.some(r => component === 'windows' ? r.name === '@hellgato/windows-release' : r.name !== '@hellgato/windows-release')).map(c => c.summary).join('\n\n')}\n`;
-const expectedFiles = components => [...new Set(['pnpm-lock.yaml', ...components.flatMap(c => [c.notes, ...(c.component === 'windows' ? ['app/release.json', 'installer/version.iss', 'packages/windows-release/package.json', 'packages/windows-release/CHANGELOG.md'] : ['packages/core/package.json', 'packages/core/CHANGELOG.md', 'packages/hellgato/package.json', 'packages/hellgato/CHANGELOG.md'])])])].sort();
+const expectedFiles = components => [...new Set(['pnpm-lock.yaml', ...components.flatMap(c => [c.notes, ...(c.component === 'windows' ? [...WINDOWS_RELEASE_METADATA_PATHS, 'packages/windows-release/package.json', 'packages/windows-release/CHANGELOG.md'] : ['packages/core/package.json', 'packages/core/CHANGELOG.md', 'packages/hellgato/package.json', 'packages/hellgato/CHANGELOG.md'])])])].sort();
 function componentRecord(component, oldVersion, version, packages, publicBaseline) {
   return { component, oldVersion, version, channel: 'stable', tag: component === 'windows' ? `v${version}` : `hellgato@${version}`, notes: `docs/releases/${component === 'npm' ? 'npm-' : ''}${version}.md`, ...(component === 'npm' ? { packages: packages.map(p => ({ name: p.name, oldVersion, version, tag: `${p.name}@${version}` })) } : {}), ...(publicBaseline ? { publicBaseline } : {}) };
 }
