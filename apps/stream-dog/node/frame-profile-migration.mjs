@@ -36,11 +36,13 @@ export async function migrateNetworkProfiles({ profileRoot, statePath, serial, m
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     if (manifest.Device?.Model !== '20GBD9901' || manifest.Device?.UUID !== oldDevice(serial)) continue;
     const previous = state.entries[folder];
-    if (previous && existing.includes(previous)) {
+    if (previous !== undefined && (typeof previous !== 'string' || !PROFILE.test(previous)))
+      throw new Error('Invalid profile migration destination');
+    if (existing.includes(previous)) {
       const target = JSON.parse(await readFile(join(root, previous, 'manifest.json'), 'utf8'));
       if (target.Device?.Model === modelId && target.Device?.UUID === targetUuid) continue;
     }
-    const newFolder = `${randomUUID().toUpperCase()}.sdProfile`;
+    const newFolder = previous && !existing.includes(previous) ? previous : `${randomUUID().toUpperCase()}.sdProfile`;
     const staging = join(root, `.hellgato-migrate-${randomUUID()}.partial`);
     try {
       await copyPlainTree(source, staging);
@@ -49,12 +51,17 @@ export async function migrateNetworkProfiles({ profileRoot, statePath, serial, m
         throw new Error('Source profile changed during migration');
       copied.Device = { ...copied.Device, Model: modelId, UUID: targetUuid };
       await writeFile(join(staging, 'manifest.json'), JSON.stringify(copied) + '\n');
+      // Record the destination before publishing so a retry can finish the same copy.
+      if (newFolder !== previous) {
+        state.entries[folder] = newFolder;
+        const temporary = `${statePath}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
+          await rename(temporary, statePath);
+        } finally { await rm(temporary, { force: true }); }
+      }
       await rename(staging, join(root, newFolder));
     } finally { await rm(staging, { recursive: true, force: true }); }
-    state.entries[folder] = newFolder;
-    const temporary = `${statePath}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
-    await rename(temporary, statePath);
     imported++;
   }
   return { imported, targetUuid };
