@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, digest, invariant, json, runTool, verifyArtifacts } from './npm-release.mjs';
+import { releaseChannel } from './release-policy.mjs';
 import { packArtifacts } from './pack-npm.mjs';
 import { verifyConsumerArtifacts } from './verify-npm.mjs';
 
@@ -27,6 +28,13 @@ export function stageInventory(root) {
   }
   visit(root);
   return inventory.sort((a, b) => a.path.localeCompare(b.path, 'en'));
+}
+
+export function checkoutSdkIdentity(root = ROOT) {
+  const releaseSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const { version } = json(resolve(root, 'packages/windows-release/package.json'));
+  releaseChannel(version);
+  return { releaseSha, version };
 }
 
 export function verifyWindowsSdkStage(directory, { releaseSha, version } = {}) {
@@ -75,7 +83,8 @@ export function stageWindowsSdk({ root = ROOT, artifactDir, planPath, sourceChan
       packArtifacts({ root, artifactDir, ...planOptions });
       verifyConsumerArtifacts({ artifactDir, ...planOptions });
     }
-    const releaseSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const identity = checkoutSdkIdentity(root);
+    const { releaseSha } = identity;
     const artifacts = verifyArtifacts({ artifactDir, releaseSha, ...planOptions, requireConsumerSmoke: true });
     const stage = resolve(scratch, 'runtime');
     mkdirSync(stage);
@@ -106,12 +115,12 @@ export function stageWindowsSdk({ root = ROOT, artifactDir, planPath, sourceChan
     `], { cwd: stage, env: environment, stdio: 'inherit', timeout: 30000 });
     const manifest = {
       schemaVersion: 1, component: 'stream-dog-sdk', engine: 'ipc',
-      productVersion: json(resolve(root, 'packages/windows-release/package.json')).version,
+      productVersion: identity.version,
       releaseSha, sdkChannel: artifacts.channel, releasePlanSha256: artifacts.planSha256, sdk: artifacts.packages.map(({ name, version, sha256, integrity }) => ({ name, version, sha256, integrity })),
       files: stageInventory(stage),
     };
     writeFileSync(resolve(stage, 'product-build-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-    verifyWindowsSdkStage(stage, { releaseSha, version: manifest.productVersion });
+    verifyWindowsSdkStage(stage, identity);
     // Only replace generated output after the candidate passed all verification.
     mkdirSync(dirname(destination), { recursive: true });
     rmSync(destination, { recursive: true, force: true });

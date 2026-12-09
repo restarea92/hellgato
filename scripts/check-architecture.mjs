@@ -28,7 +28,7 @@ export function checkArchitecture() {
   }
   const stage = readFileSync(resolve(root, 'scripts/stream-dog/stage.mjs'), 'utf8');
   invariant(!stage.includes('app/cora') && !stage.includes('work/cora-runtime'), 'Installer cannot bundle copied core sources');
-  invariant(stage.includes('verifyWindowsSdkStage(sdk)') && stage.includes("resolve(sdk, 'node_modules')"), 'Installer must consume staged SDK artifacts');
+  invariant(stage.includes('verifyWindowsSdkStage(sdk, checkoutSdkIdentity(root))') && stage.includes("resolve(sdk, 'node_modules')"), 'Installer must consume staged SDK artifacts');
   invariant(!stage.includes('build-native-ui-test') && !stage.includes('/fixture/'), 'Native test executables cannot ship in the product');
   return true;
 }

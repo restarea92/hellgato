@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
+import { checkoutSdkIdentity, verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
 
 import { installedRuntime, packageName, runtimeVersion } from './pack-windows-runtime.mjs';
 
@@ -54,7 +54,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   requireValue(!existsSync(destination), 'Bundle destination already exists; use a fresh directory');
   const runtimePackage = json(resolve(installedRuntime, 'package.json'));
   requireValue(runtimePackage.name === packageName && runtimePackage.version === runtimeVersion, 'Windows runtime package version mismatch');
-  verifyWindowsSdkStage(sdk);
+  const { releaseSha, productVersion, sdk: packages } = verifyWindowsSdkStage(sdk, checkoutSdkIdentity(root));
   requireValue(/^v24\./.test(execFileSync(node, ['--version'], { encoding: 'utf8' }).trim()), 'Node 24 is required');
   for (const path of ['runtime', 'node', 'licenses', 'native/startup', 'adapters/mirabox/vendor', 'adapters/simulator']) mkdirSync(resolve(destination, path), { recursive: true });
   cpSync(node, resolve(destination, 'node/node.exe'));
@@ -144,7 +144,7 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   writeJson(resolve(destination, 'runtime.json'), runtime);
   const files = inventory(destination, new Set(['bundle-manifest.json']));
   requireValue(!Object.keys(files).some(name => /(?:python|\.py[cd]?$|\.venv|pyside)/i.test(name)), 'Python files cannot enter the new runtime bundle');
-  writeJson(resolve(destination, 'bundle-manifest.json'), { schemaVersion: 1, kind: 'hellgato-stream-dog-rust', files });
+  writeJson(resolve(destination, 'bundle-manifest.json'), { schemaVersion: 1, kind: 'hellgato-stream-dog-rust', sdk: { releaseSha, productVersion, packages }, files });
   return { destination, files: Object.keys(files).length, bytes: Object.keys(files).reduce((total, name) => total + readFileSync(resolve(destination, name)).length, 0) };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
