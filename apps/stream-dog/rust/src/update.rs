@@ -65,11 +65,7 @@ impl Updater {
             return;
         }
         self.state = State::Checking;
-        self.start(context, |worker| {
-            let check: CheckResult = run(worker.arg("check").arg(env!("CARGO_PKG_VERSION")))
-                .ok_or("업데이트를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.")?;
-            Ok(ResultMessage::Checked(check.update))
-        });
+        self.start(context, check_release);
     }
 
     fn install(&mut self, context: &egui::Context, release: Release) {
@@ -124,24 +120,23 @@ impl Updater {
         });
     }
 
-    pub(crate) fn show(&mut self, context: &egui::Context) {
-        if let Some(receiver) = &self.result {
-            let result = match receiver.try_recv() {
-                Ok(result) => Some(result),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("업데이트 작업이 중단됐습니다.")),
-            };
-            if let Some(result) = result {
-                self.result = None;
-                self.state = match result {
-                    Ok(ResultMessage::Checked(Some(release))) => State::Available(release),
-                    Ok(ResultMessage::Checked(None)) => State::Latest,
-                    Ok(ResultMessage::InstallerClosed) => State::Idle,
-                    Err(message) => State::Failed(message),
-                };
-            }
-        }
+    pub(crate) fn poll(&mut self) {
+        let Some(receiver) = &self.result else { return };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("업데이트 작업이 중단됐습니다."),
+        };
+        self.result = None;
+        self.state = match result {
+            Ok(ResultMessage::Checked(Some(release))) => State::Available(release),
+            Ok(ResultMessage::Checked(None)) => State::Latest,
+            Ok(ResultMessage::InstallerClosed) => State::Idle,
+            Err(message) => State::Failed(message),
+        };
+    }
 
+    pub(crate) fn show(&mut self, context: &egui::Context) {
         if matches!(self.state, State::Idle) {
             return;
         }
@@ -203,6 +198,12 @@ fn dismiss_button(ui: &mut egui::Ui) -> DialogAction {
     }
 }
 
+fn check_release(worker: &mut Command) -> Result<ResultMessage, &'static str> {
+    let check: CheckResult = run(worker.arg("check").arg(env!("CARGO_PKG_VERSION")))
+        .ok_or("업데이트를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.")?;
+    Ok(ResultMessage::Checked(check.update))
+}
+
 fn run<T: for<'de> Deserialize<'de>>(command: &mut Command) -> Option<T> {
     let output = command.output().ok()?;
     if !output.status.success() {
@@ -254,4 +255,41 @@ fn run_installer(path: &Path) -> Result<(), &'static str> {
 #[cfg(not(windows))]
 fn run_installer(_: &Path) -> Result<(), &'static str> {
     Err("업데이트 설치는 Windows에서 사용할 수 있습니다.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(version: &str) -> Release {
+        Release {
+            version: version.into(),
+            sha256: "a".repeat(64),
+            size: 100,
+        }
+    }
+
+    fn complete_check(updater: &mut Updater, result: Result<ResultMessage, &'static str>) {
+        let (sender, receiver) = mpsc::channel();
+        updater.result = Some(receiver);
+        sender.send(result).unwrap();
+        updater.poll();
+        assert!(updater.result.is_none());
+    }
+
+    #[test]
+    fn manual_check_results_are_ready_without_drawing_the_dialog() {
+        let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
+        updater.state = State::Checking;
+        complete_check(&mut updater, Ok(ResultMessage::Checked(None)));
+        assert!(matches!(updater.state, State::Latest));
+
+        updater.state = State::Checking;
+        complete_check(&mut updater, Ok(ResultMessage::Checked(Some(release("1.2.3")))));
+        assert!(matches!(updater.state, State::Available(release) if release.version == "1.2.3"));
+
+        updater.state = State::Checking;
+        complete_check(&mut updater, Err("offline"));
+        assert!(matches!(updater.state, State::Failed("offline")));
+    }
 }
