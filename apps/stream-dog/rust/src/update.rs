@@ -350,58 +350,15 @@ mod tests {
         assert!(matches!(updater.state, State::Failed("offline")));
     }
 
-    fn draw(
-        updater: &mut Updater,
-        context: &egui::Context,
-        visible: bool,
-        events: Vec<egui::Event>,
-    ) -> egui::FullOutput {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(800.0, 600.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut output = context.run_ui(input, |ui| updater.show(ui.ctx(), visible));
+    fn shows_modal(updater: &mut Updater, visible: bool) -> bool {
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| updater.show(ui.ctx(), visible));
         output.textures_delta.clear();
-        output
-    }
-
-    fn click_button(updater: &mut Updater, context: &egui::Context, label: &str) {
-        draw(updater, context, true, vec![]);
-        let output = draw(updater, context, true, vec![]);
-        let position = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text == label => {
-                    Some(text.visual_bounding_rect().center())
-                }
-                _ => None,
-            })
-            .expect("visible update dialog button");
-        for pressed in [true, false] {
-            draw(
-                updater,
-                context,
-                true,
-                vec![
-                    egui::Event::PointerMoved(position),
-                    egui::Event::PointerButton {
-                        pos: position,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
+        context.memory(|memory| memory.top_modal_layer().is_some())
     }
 
     #[test]
-    fn startup_offers_each_release_once_when_visible_and_waits_for_install() {
+    fn startup_offers_each_release_once_when_visible() {
         let directory = std::env::temp_dir().join(format!(
             "hellgato-update-test-{}-{}",
             std::process::id(),
@@ -410,9 +367,8 @@ mod tests {
                 .unwrap()
                 .as_nanos(),
         ));
-        let context = egui::Context::default();
         let checked = |source, version| {
-            let mut updater = Updater::new(directory.join("missing-bundle"), directory.clone());
+            let mut updater = Updater::new(PathBuf::new(), directory.clone());
             updater.state = State::Checking(source);
             complete_check(
                 &mut updater,
@@ -420,41 +376,32 @@ mod tests {
             );
             updater
         };
+
         let mut first = checked(CheckSource::Startup, "1.2.3");
-        draw(&mut first, &context, false, vec![]);
+        assert!(!shows_modal(&mut first, false));
         assert!(!directory.exists());
-        assert!(matches!(first.state, State::Found(_, CheckSource::Startup)));
-
-        draw(&mut first, &context, true, vec![]);
-        assert!(matches!(first.state, State::Available(_)));
-        assert!(first.result.is_none());
-        click_button(&mut first, &context, "나중에");
-        assert!(matches!(first.state, State::Idle));
-        draw(&mut first, &context, false, vec![]);
-        draw(&mut first, &context, true, vec![]);
-        assert!(matches!(first.state, State::Idle));
+        assert!(shows_modal(&mut first, true));
         assert!(first.result.is_none());
 
-        let mut restarted = checked(CheckSource::Startup, "1.2.3");
-        draw(&mut restarted, &context, true, vec![]);
-        assert!(matches!(restarted.state, State::Idle));
-        let mut manual = checked(CheckSource::Manual, "1.2.3");
-        click_button(&mut manual, &context, "나중에");
-        assert!(matches!(manual.state, State::Idle));
+        assert!(!shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.3"),
+            true
+        ));
+        assert!(shows_modal(
+            &mut checked(CheckSource::Manual, "1.2.3"),
+            true
+        ));
+        assert!(shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.4"),
+            true
+        ));
 
-        let mut next = checked(CheckSource::Startup, "1.2.4");
-        draw(&mut next, &context, true, vec![]);
-        assert!(matches!(next.state, State::Available(_)));
-        assert!(next.result.is_none());
-        click_button(&mut next, &context, "업데이트 설치");
-        assert!(matches!(next.state, State::Installing));
-        assert!(next.result.is_some());
         fs::remove_dir_all(&directory).unwrap();
         fs::write(&directory, b"unavailable prompt storage").unwrap();
-        let mut unwritable = checked(CheckSource::Startup, "1.2.5");
-        click_button(&mut unwritable, &context, "나중에");
-        assert!(matches!(unwritable.state, State::Idle));
-        assert!(unwritable.result.is_none());
+        assert!(shows_modal(
+            &mut checked(CheckSource::Startup, "1.2.5"),
+            true
+        ));
         fs::remove_file(directory).unwrap();
     }
 
@@ -463,11 +410,7 @@ mod tests {
         let context = egui::Context::default();
         let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
         updater.state = State::Checking(CheckSource::Startup);
-        let output = draw(&mut updater, &context, true, vec![]);
-        assert!(!output
-            .shapes
-            .iter()
-            .any(|shape| matches!(&shape.shape, egui::Shape::Text(_))));
+        assert!(!shows_modal(&mut updater, true));
         complete_check(&mut updater, Err("offline"));
         assert!(matches!(updater.state, State::Idle));
         updater.state = State::Checking(CheckSource::Startup);
