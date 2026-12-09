@@ -88,19 +88,27 @@ export function inspectAdapterPackage(path) {
 }
 
 export function installAdapterPackage(path, destination, expectedHash) {
+  return installAdapterPackageWithReceipt(path, destination, expectedHash).manifestPath;
+}
+
+export function installAdapterPackageWithReceipt(path, destination, expectedHash) {
   const parsed = readAdapterPackage(path);
   requireValue(expectedHash === parsed.packageHash, 'Review this exact adapter package before installation');
-  const folder = resolve(destination, parsed.profile?.id ?? parsed.manifest.id, parsed.manifest.version + '-' + parsed.packageHash.slice(0, 16));
-  const manifestPath = resolve(folder, 'adapter.json');
+  const id = parsed.profile?.id ?? parsed.manifest.id;
+  const folder = resolve(destination, id, parsed.manifest.version + '-' + parsed.packageHash.slice(0, 16));
+  const manifestHash = sha256(parsed.files.get('adapter.json'));
+  const installed = { id, manifestPath: resolve(folder, 'adapter.json'), manifestHash };
   if (existsSync(folder)) {
-    inspectFrameAdapter(manifestPath, { expectedManifestHash: sha256(parsed.files.get('adapter.json')) });
-    return manifestPath;
+    inspectFrameAdapter(installed.manifestPath, { expectedManifestHash: manifestHash });
+    return { ...installed, created: false };
   }
   const temporary = resolve(destination, '.install-' + randomUUID()); mkdirSync(temporary, { recursive: true });
   try {
     for (const [name, data] of parsed.files) { const file = resolve(temporary, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, data, { flag: 'wx' }); }
-    inspectFrameAdapter(resolve(temporary, 'adapter.json'));
-    mkdirSync(dirname(folder), { recursive: true }); renameSync(temporary, folder); return manifestPath;
+    inspectFrameAdapter(resolve(temporary, 'adapter.json'), { expectedManifestHash: manifestHash });
+    mkdirSync(dirname(folder), { recursive: true });
+    renameSync(temporary, folder);
+    return { ...installed, created: true };
   } finally {
     const within = relative(resolve(destination), temporary);
     if (within && !within.startsWith('..') && !isAbsolute(within)) rmSync(temporary, { recursive: true, force: true });
@@ -115,7 +123,7 @@ export function removeInstalledPackage(destination, record) {
       realpathSync(folder) !== resolve(realpathSync(destination), record.id, basename(folder))) return;
   const manifestBytes = readFileSync(record.manifestPath);
   if (sha256(manifestBytes) !== record.manifestHash) return;
-  const manifest = JSON.parse(manifestBytes);
+  const manifest = JSON.parse(manifestBytes.toString('utf8').replace(/^\uFEFF/, ''));
   const entries = Object.entries(manifest.files ?? {});
   const directories = new Set([folder]);
   for (const [name, digest] of entries) {

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { adapterFixture, until } from './helpers/frame-runtime-fixture.mjs';
-import { inspectAdapterPackage, installAdapterPackage, packAdapter } from '../apps/stream-dog/node/frame-adapter-package.mjs';
+import { inspectAdapterPackage, installAdapterPackage, installAdapterPackageWithReceipt, packAdapter } from '../apps/stream-dog/node/frame-adapter-package.mjs';
 import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
 import { encodeLineups, preferredUsbProductId } from '../apps/stream-dog/node/frame-lineup-config.mjs';
@@ -55,9 +55,13 @@ test('hga review warns for DLLs, pins the reviewed bytes and installs an indepen
   assert.deepEqual(review.entry, f.manifest.entry);
   assert.deepEqual(review.dlls,['vendor/transport.dll']);
   assert.throws(()=>installAdapterPackage(path,join(f.root,'installed'),'0'.repeat(64)),/Review this exact/);
-  const installed=installAdapterPackage(path,join(f.root,'installed'),review.packageHash);
-  assert.equal(JSON.parse(readFileSync(installed)).id,f.manifest.id);
-  assert.equal(installAdapterPackage(path,join(f.root,'installed'),review.packageHash),installed);
+  const installed=installAdapterPackageWithReceipt(path,join(f.root,'installed'),review.packageHash);
+  const manifestBytes = readFileSync(installed.manifestPath);
+  assert.deepEqual(installed, { id: f.manifest.id, manifestPath: installed.manifestPath,
+    manifestHash: createHash('sha256').update(manifestBytes).digest('hex'), created: true });
+  assert.equal(JSON.parse(manifestBytes).id, f.manifest.id);
+  assert.deepEqual(installAdapterPackageWithReceipt(path,join(f.root,'installed'),review.packageHash), { ...installed, created: false });
+  assert.equal(installAdapterPackage(path,join(f.root,'installed'),review.packageHash), installed.manifestPath);
   const damaged=Buffer.from(readFileSync(path));damaged[60]^=1;writeFileSync(join(f.root,'broken.hga'),damaged);
   assert.throws(()=>inspectAdapterPackage(join(f.root,'broken.hga')));
 });
@@ -78,6 +82,93 @@ test('the running manager reviews in a worker, requires confirmation and keeps u
   assert.equal(manager.getState().adapters[0].source,'user');assert.equal(manager.getState().adapters[0].available,true);
   const official=new FrameRuntimeManager({stateDir:join(f.root,'official'),settingsPath:join(f.root,'official/settings.json'),builtInAdapters:[f.path]});t.after(()=>official.close());
   await assert.rejects(official.command('install-package',{path,packageHash:review.packageHash,acknowledgeExternalCode:true}),/cannot replace/);
+});
+
+test('failed host registration removes only newly extracted adapter files and can be retried', async t => {
+  const fixture = await adapterFixture(t);
+  const unrelated = await adapterFixture(t, 'other-adapter');
+  const adapterId = fixture.manifest.id;
+  const destination = join(fixture.root, 'adapters');
+  const settingsPath = join(fixture.root, 'settings.json');
+  let rejectHost = () => false;
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath }, { syncHost: async adapters => {
+    if (rejectHost(adapters)) throw new Error('Host not ready for this adapter');
+  } });
+  t.after(() => manager.close());
+
+  function packageIn(root, filename) {
+    const path = join(root, filename);
+    const { packageHash, id, version } = packAdapter(root, path);
+    return { path, packageHash, acknowledgeExternalCode: true,
+      folder: join(destination, id, `${version}-${packageHash.slice(0, 16)}`) };
+  }
+  const original = packageIn(fixture.root, 'original.hga');
+  const other = packageIn(unrelated.root, 'other.hga');
+  await manager.command('install-package', original);
+  await manager.command('install-package', other);
+  const saved = readFileSync(settingsPath);
+  const snapshot = folder => Object.fromEntries(['adapter.json', ...Object.keys(fixture.manifest.files)]
+    .map(file => [file, readFileSync(join(folder, file))]));
+  const originalFiles = snapshot(original.folder);
+  const otherFiles = snapshot(other.folder);
+
+  fixture.manifest.name = 'Replacement with the same version';
+  await fixture.save();
+  const replacement = packageIn(fixture.root, 'replacement.hga');
+  rejectHost = adapters => adapters.some(adapter => adapter.id === adapterId && adapter.name === fixture.manifest.name);
+  await assert.rejects(manager.command('install-package', replacement), /Host not ready/);
+  assert.equal(existsSync(replacement.folder), false);
+  assert.deepEqual(readFileSync(settingsPath), saved);
+  assert.deepEqual(snapshot(original.folder), originalFiles);
+  assert.deepEqual(snapshot(other.folder), otherFiles);
+
+  rejectHost = () => false;
+  assert.deepEqual(await manager.command('install-package', replacement), { adapterId });
+  assert.deepEqual(snapshot(replacement.folder)['adapter.json'], readFileSync(fixture.path));
+
+  rejectHost = adapters => adapters.some(adapter => adapter.id === adapterId && adapter.name === 'Fixture adapter');
+  await assert.rejects(manager.command('install-package', original), /Host not ready/);
+  assert.deepEqual(snapshot(original.folder), originalFiles);
+  assert.deepEqual(snapshot(other.folder), otherFiles);
+  assert.equal(manager.getState().adapters.find(adapter => adapter.id === adapterId).name, fixture.manifest.name);
+});
+
+test('failed profile connection cleans up even when host recovery also fails', async t => {
+  const fixture = await adapterFixture(t);
+  const profile = JSON.parse(readFileSync(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const path = join(fixture.root, 'profile.hga');
+  writeFileSync(path, '\uFEFF' + JSON.stringify(profile));
+  const { packageHash } = inspectAdapterPackage(path);
+  const folder = join(fixture.root, 'adapters', profile.id, `${profile.version}-${packageHash.slice(0, 16)}`);
+  const settingsPath = join(fixture.root, 'settings.json');
+  let ready = false;
+  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath, fake: true, hostTransport: 'usb' }, {
+    syncHost: async adapters => {
+      if (!ready && adapters.length === 0) throw new Error('Host recovery failed');
+    },
+    createSession: async () => {
+      if (!ready) throw new Error('USB host is not ready');
+      let stop;
+      const completion = new Promise(resolve => { stop = resolve; });
+      return { stop, completion };
+    },
+  });
+  t.after(() => manager.close());
+
+  const params = { path, packageHash, connect: true };
+  await assert.rejects(manager.command('install-package', params), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors.map(cause => cause.message), ['USB host is not ready', 'Host recovery failed']);
+    return true;
+  });
+  assert.equal(existsSync(folder), false);
+  assert.deepEqual(manager.getState().adapters, []);
+  assert.deepEqual(JSON.parse(readFileSync(settingsPath)).adapters, []);
+
+  ready = true;
+  assert.deepEqual(await manager.command('install-package', params), { adapterId: profile.id });
+  assert.equal(manager.getState().runtime.state, 'running');
+  assert.equal(existsSync(folder), true);
 });
 
 test('data-only profiles bind to the bundled driver and survive registry reload', async t => {
@@ -152,6 +243,8 @@ test('a reviewed virtual profile connects, retains identity across updates and r
     geometry: { ...profile.geometry, rows: 2, columns: 5, touchWidth: 800, touchHeight: 100 } };
   await install(second);
   await assert.rejects(install({ ...second, id: 'conflict' }), /conflicts/);
+  const conflictFolder = join(fixture.root, 'adapters', 'conflict');
+  assert.ok(!existsSync(conflictFolder) || readdirSync(conflictFolder).length === 0);
   assert.equal(manager.getState().sessions[0].layout.keys.length, 10);
   assert.equal(manager.getState().settings.identity.childSerial, connected.settings.identity.childSerial);
   await manager.command('unregister', { adapterId: second.id });
