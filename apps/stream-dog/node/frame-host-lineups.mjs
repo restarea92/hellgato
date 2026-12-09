@@ -9,6 +9,8 @@ import { closeHostScript } from './frame-host-close.mjs';
 
 const execute = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const nativeUiFiles = ['HellgatoNativeUiV2.dll', 'HellgatoNativeUi.json'];
+const ownsNativeUi = manifest => nativeUiFiles.some(name => manifest.files?.[name] !== undefined);
 
 export async function hasPreparedHostLineups(config, lineups) {
   const directory = dirname(config.host.executable);
@@ -20,13 +22,14 @@ export async function hasPreparedHostLineups(config, lineups) {
     const hostDigest = plan ? digest(await readFile(config.host.executable)) : config.host.executableSha256.toLowerCase();
     if (manifest.executableSha256 !== hostDigest) return false;
     if (config.nativeUi) {
-      const ui = await readFile(join(directory, 'HellgatoNativeUiV2.dll'));
-      const descriptor = await readFile(join(directory, 'HellgatoNativeUi.json'));
-      if (digest(ui) !== manifest.files?.['HellgatoNativeUiV2.dll'] ||
-          digest(descriptor) !== manifest.files?.['HellgatoNativeUi.json'] ||
+      const [dll, configuration] = nativeUiFiles;
+      const ui = await readFile(join(directory, dll));
+      const descriptor = await readFile(join(directory, configuration));
+      if (digest(ui) !== manifest.files?.[dll] ||
+          digest(descriptor) !== manifest.files?.[configuration] ||
           !ui.equals(await readFile(config.nativeUi.dllPath)) ||
           JSON.parse(descriptor).runtimeConfig !== config.nativeUi.configPath) return false;
-    }
+    } else if (ownsNativeUi(manifest)) return false;
     const installed = await readFile(join(directory, file));
     if (!installed.subarray(0, lineups.length).equals(lineups) || manifest.files?.[file] !== digest(installed))
       return false;
@@ -76,7 +79,7 @@ export function createHostLineupVerifier(config, verify = hasPreparedHostLineups
       if (!config.nativeUi && files.bundle && command && plan && proxy) {
         const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
         const receipt = manifest.verifiedInputs;
-        if (manifest.owner === 'Hellgato.Startup.VERSION/1' && receipt?.schema === 1 &&
+        if (manifest.owner === 'Hellgato.Startup.VERSION/1' && !ownsNativeUi(manifest) && receipt?.schema === 1 &&
             receipt.lineup === digest(lineups) && entries.every(([name]) => name === 'manifest' ||
               JSON.stringify(receipt.files?.[name]) === JSON.stringify(stamps[name]))) {
           cached = { key, lineups: Buffer.from(lineups) };

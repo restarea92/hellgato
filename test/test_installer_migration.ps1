@@ -110,6 +110,7 @@ try {
         Assert-True (-not (Test-Path (Join-Path $env:ProgramW6432 'USBip\usbip.exe'))) 'Run this case on a clean Windows runner.'
         $bundle = New-Item -ItemType Directory -Path (Join-Path $fixture 'bundle')
         Set-Content -LiteralPath (Join-Path $bundle.FullName 'runtime.json') -Value '{"adapters":["adapters/current/adapter.json"]}'
+        Set-Content -LiteralPath (Join-Path $bundle.FullName 'bundle-manifest.json') -Value '{}'
         $marker = Join-Path $fixture 'executed.txt'
         $stub = Join-Path $fixture 'prerequisite.exe'
         Add-Type -OutputAssembly $stub -OutputType ConsoleApplication -TypeDefinition @"
@@ -122,6 +123,8 @@ public class SetupFixture {
 }
 "@
         Copy-Item $stub (Join-Path $bundle.FullName 'HellgatoStreamDog.exe')
+        [IO.Directory]::CreateDirectory((Join-Path $bundle.FullName 'native')) | Out-Null
+        Copy-Item -LiteralPath $stub -Destination (Join-Path $bundle.FullName 'native/HellgatoHostWorker.exe')
         $scriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\stream-dog-rust.iss'
         & $Iscc /Q "/O$fixture" /FSetup "/DBundleDir=$($bundle.FullName)" "/DStreamDeckExe=$stub" "/DUsbIpInstaller=$stub" $scriptPath
         Assert-True ($LASTEXITCODE -eq 0) 'The production installer script must compile.'
