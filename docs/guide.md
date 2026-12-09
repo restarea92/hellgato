@@ -12,7 +12,11 @@ The Windows x64 release bundles a Rust management app, the Node core and the Mir
 
 Use **Prepare Stream Deck** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
 
-Choose **File → Check for updates** to check the latest stable release. If an update is available, confirm installation to download the verified installer and open setup. Older releases remain available for rollback.
+Windows upgrades are supported from Hellgato **v0.4.0 and later**. That version introduced **File → Check for updates**, the manual check for the latest stable release. Confirm an available update to download the verified installer and open setup. Automatic checks on app startup are planned separately.
+
+If you use a version older than v0.4.0, download `Hellgato-<version>-Setup.exe` from the [latest stable Windows release](https://github.com/restarea92/hellgato/releases/latest) and run it manually.
+
+Upgrades must preserve Stream Deck profiles and settings, Hellgato settings and device identities, and existing backups in the default backup folder or a location you selected. This includes data created by an older version that a supported version still uses.
 
 ## Everyday use
 
