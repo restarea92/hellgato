@@ -1,4 +1,4 @@
-param([ValidateSet('ReadAutostart','Preflight','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0')
+param([ValidateSet('ReadAutostart','Preflight','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0',[string]$ExpectedStartupShortcut)
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -ContextFile $ContextFile
@@ -29,8 +29,9 @@ function Get-ValidatedStartupShortcut([string]$startup,[string[]]$targets,$shell
 function Write-UpgradeContext([string]$Path,[string]$Shortcut,[bool]$StreamDeckWasRunning,[string]$PreflightError) {
     if(-not $Path){return}
     if((Test-Path -LiteralPath $Path) -and (Get-Content -LiteralPath $Path -Raw) -match '(?m)^StreamDeckWasRunning=1\r?$'){$StreamDeckWasRunning=$true}
-    $outcome = if($PreflightError){"PreflightError=$($PreflightError -replace '[\r\n]+',' ')"}else{"StartupShortcut=$Shortcut"}
-    [IO.File]::WriteAllText($Path,"[User]`r`n$outcome`r`nStreamDeckWasRunning=$([int]$StreamDeckWasRunning)`r`n",[Text.Encoding]::Unicode)
+    $lines = @('[User]', "StartupShortcut=$Shortcut", "StreamDeckWasRunning=$([int]$StreamDeckWasRunning)")
+    if($PreflightError){$lines += "PreflightError=$($PreflightError -replace '[\r\n]+',' ')"}
+    [IO.File]::WriteAllText($Path,($lines -join "`r`n") + "`r`n",[Text.Encoding]::Unicode)
 }
 
 function Start-DesktopApp([string]$executable) {
@@ -156,7 +157,8 @@ function Invoke-RustUserSetup {
     }
     if($taskMode -eq 'Prepare'){
         $shortcut = Get-ValidatedStartupShortcut $startup $targets $shell
-        Close-RustUpgradeApps $destination $ContextFile $shortcut (Join-Path $PSScriptRoot 'HellgatoStreamDog.exe')
+        if($shortcut -ine $ExpectedStartupShortcut){throw 'The Startup shortcut path changed after preflight. Restart Setup.'}
+        Close-RustUpgradeApps $destination $ContextFile $ExpectedStartupShortcut (Join-Path $PSScriptRoot 'HellgatoStreamDog.exe')
     } else {
         $exe=Join-Path $destination 'HellgatoStreamDog.exe'
         if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'New app executable is missing'}
@@ -181,7 +183,7 @@ if($MyInvocation.InvocationName -ne '.') {
     }catch{
         $reason = $_.Exception.Message
         Write-SetupLog ($_|Out-String)
-        if($taskMode -in @('Preflight','Prepare')){Write-UpgradeContext $ContextFile '' $false $reason}
+        if($taskMode -in @('Preflight','Prepare')){Write-UpgradeContext $ContextFile $ExpectedStartupShortcut $false $reason}
         [Console]::Error.WriteLine($reason)
         exit 1
     }

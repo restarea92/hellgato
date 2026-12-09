@@ -133,11 +133,12 @@ end;
 function GetStartupShortcut(Param: String): String;
 begin Result := StartupShortcut; end;
 function UserSetup(const Mode: String): Boolean;
-var Code: Integer;
+var Code: Integer; Params: String;
 begin
-  Result := ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
-    '" -Mode ' + Mode + ' -InstallDir "' + ExpandConstant('{app}') + '" -ContextFile "' + UserContext + '" -Autostart ' + IntToStr(Ord(WizardIsTaskSelected('autostart'))),
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
+    '" -Mode ' + Mode + ' -InstallDir "' + ExpandConstant('{app}') + '" -ContextFile "' + UserContext + '" -Autostart ' + IntToStr(Ord(WizardIsTaskSelected('autostart')));
+  if Mode = 'Prepare' then Params := Params + ' -ExpectedStartupShortcut "' + StartupShortcut + '"';
+  Result := ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params,
     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code);
   if Result then Result := Code = 0;
 end;
@@ -245,7 +246,7 @@ begin
     exit;
   end;
   StartupShortcut := GetIniString('User','StartupShortcut','',UserContext);
-  if (ExtractFileName(StartupShortcut) <> 'Hellgato Stream Dog.lnk') or (Pos(':\',StartupShortcut) <> 2) then begin
+  if (ExtractFileName(StartupShortcut) <> 'Hellgato Stream Dog.lnk') or (Pos(':\',StartupShortcut) <> 2) or (Pos('"',StartupShortcut) <> 0) then begin
     Result := CustomMessage('SetupPathsUnavailable');
     Log(Result);
     exit;
@@ -259,7 +260,6 @@ begin
     Log(Result);
     exit;
   end;
-  StartupShortcut := GetIniString('User','StartupShortcut',StartupShortcut,UserContext);
   if FileExists(ExpandConstant('{app}\runtime.json')) then begin
     ExtractTemporaryFile('new-runtime.json');
     if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),

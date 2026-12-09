@@ -136,6 +136,24 @@ public class SetupFixture {
         Assert-Throws { Get-ValidatedStartupShortcut $startup @($app) $shell } 'An unrelated shortcut must be rejected before shutdown.'
         Assert-True ($foreign.TargetPath -eq (Join-Path $fixture 'Other.exe') -and $script:closeCalls -eq 0 -and $script:stopCalls -eq 0) 'Preflight must leave the shortcut and the running apps intact.'
 
+        & {
+            function Test-RustInstallPath { $destination }
+            function Get-ValidatedStartupShortcut { Join-Path $resolvedStartup 'Hellgato Stream Dog.lnk' }
+            $resolvedStartup = $startup
+            $ContextFile = Join-Path $fixture 'changed-startup.ini'
+            Write-UpgradeContext $ContextFile $shortcut $true
+            $taskMode = 'Preflight'
+            Invoke-RustUserSetup
+            $ExpectedStartupShortcut = $shortcut
+            $originalContext = Get-Content -LiteralPath $ContextFile -Raw
+            $resolvedStartup = Join-Path $fixture 'ChangedStartup'
+            $taskMode = 'Prepare'
+            $reason = try { Invoke-RustUserSetup } catch { $_.Exception.Message }
+            Assert-True ($reason -eq 'The Startup shortcut path changed after preflight. Restart Setup.') 'Prepare must report a changed Startup path.'
+            Assert-True ($script:stopCalls -eq 0 -and $script:closeCalls -eq 0) 'Prepare must reject the change before either stop request.'
+            Assert-True ((Get-Content -LiteralPath $ContextFile -Raw) -eq $originalContext) 'A rejected Prepare must preserve the validated path and restart intent.'
+        }
+
         $context=Join-Path $fixture 'rust-upgrade.ini'
         Close-RustUpgradeApps (Join-Path $fixture 'new') $context $shortcut $candidate
         Assert-True ($script:stopCalls -eq 1 -and $script:closeCalls -eq 1) 'Valid setup must send the candidate stop request and close Stream Deck.'
