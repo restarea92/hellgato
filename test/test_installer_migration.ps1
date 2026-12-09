@@ -29,17 +29,23 @@ public class SetupFixture {
         $scriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\stream-dog-rust.iss'
         & $Iscc /Q "/O$fixture" /FSetup "/DBundleDir=$($bundle.FullName)" "/DStreamDeckExe=$stub" "/DUsbIpInstaller=$stub" $scriptPath
         Assert-True ($LASTEXITCODE -eq 0) 'The production installer script must compile.'
-        $log = Join-Path $fixture 'silent.log'
-        $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LANG=english', '/TASKS=!autostart',
-            ('/LOG="' + $log + '"'), ('/DIR="' + $fixture + '\installed"'))
-        $setup = Start-Process (Join-Path $fixture 'Setup.exe') -PassThru -ArgumentList $arguments
-        $null = $setup.Handle
-        if (-not $setup.WaitForExit(30000)) {
-            taskkill /PID $setup.Id /T /F
-            throw 'Silent setup timed out.'
+        $cases = @(
+            @{ Name = 'rejected-path'; Extra = @(('/DIR="' + $fixture + '\not-canonical"')); Reason = 'Only the canonical Hellgato installation directory can be upgraded.' },
+            @{ Name = 'missing-usbip'; Extra = @(); Reason = 'Install or repair the official usbip-win2 client' }
+        )
+        foreach ($case in $cases) {
+            $log = Join-Path $fixture ($case.Name + '.log')
+            $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LANG=english', '/TASKS=!autostart', ('/LOG="' + $log + '"')) + $case.Extra
+            $setup = Start-Process (Join-Path $fixture 'Setup.exe') -PassThru -ArgumentList $arguments
+            $null = $setup.Handle
+            if (-not $setup.WaitForExit(30000)) {
+                taskkill /PID $setup.Id /T /F
+                throw "Silent setup timed out for $($case.Name)."
+            }
+            $result = Get-Content -LiteralPath $log -Raw
+            Assert-True ($setup.ExitCode -eq 7 -and $result.Contains($case.Reason)) "Unexpected setup result for $($case.Name): $result"
+            Assert-True (-not (Test-Path $marker)) "Setup reached the stop or driver operation for $($case.Name)."
         }
-        Assert-True ($setup.ExitCode -eq 7 -and (Get-Content -LiteralPath $log -Raw) -match 'usbip-win2') 'Silent setup must stop at the missing USB/IP prerequisite.'
-        Assert-True (-not (Test-Path $marker)) 'Silent setup must leave the driver installer and app untouched.'
     }
     $script:PersistentLog = Join-Path $fixture 'setup.log'
     [IO.File]::WriteAllText($script:PersistentLog, ('x' * (3 * 1024 * 1024)))
@@ -106,16 +112,58 @@ public class SetupFixture {
         . (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\setup-rust-user.ps1') -Mode Prepare
         $script:hostRunning=$true
         $script:closeCalls=0
+        $script:stopCalls=0
+        $candidate = Join-Path $fixture 'candidate.exe'
+        function Start-Process {
+            param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, [switch]$Wait)
+            Assert-True ($FilePath -eq $candidate -and $ArgumentList -eq '--stop') 'The candidate must send the first stop request.'
+            $script:stopCalls++
+            [pscustomobject]@{ExitCode=0}
+        }
         function Get-StreamDeckProcesses { if($script:hostRunning){[pscustomobject]@{Name='StreamDeck.exe';ProcessId=42;StartTime=1}} }
         function Close-StreamDeck {$script:closeCalls++;$script:hostRunning=$false}
+        $startup = Join-Path $fixture 'Startup'
+        [IO.Directory]::CreateDirectory($startup) | Out-Null
+        $shortcut = Join-Path $startup 'Hellgato Stream Dog.lnk'
+        Assert-True ((Get-ValidatedStartupShortcut $startup @($app) $shell) -eq $shortcut) 'A local Startup folder must be accepted.'
+        $redirect = Join-Path $fixture 'RedirectedStartup'
+        New-Item -ItemType Junction -Path $redirect -Target $startup | Out-Null
+        try { Assert-Throws { Get-ValidatedStartupShortcut $redirect @($app) $shell } 'A redirected Startup folder must be rejected.' }
+        finally { (Get-Item -LiteralPath $redirect).Delete() }
+        $foreign = $shell.CreateShortcut($shortcut)
+        $foreign.TargetPath = Join-Path $fixture 'Other.exe'
+        $foreign.Save()
+        Assert-Throws { Get-ValidatedStartupShortcut $startup @($app) $shell } 'An unrelated shortcut must be rejected before shutdown.'
+        Assert-True ($foreign.TargetPath -eq (Join-Path $fixture 'Other.exe') -and $script:closeCalls -eq 0 -and $script:stopCalls -eq 0) 'Preflight must leave the shortcut and the running apps intact.'
+
+        & {
+            function Test-RustInstallPath { $destination }
+            function Get-ValidatedStartupShortcut { Join-Path $resolvedStartup 'Hellgato Stream Dog.lnk' }
+            $resolvedStartup = $startup
+            $ContextFile = Join-Path $fixture 'changed-startup.ini'
+            Write-UpgradeContext $ContextFile $shortcut $true
+            $taskMode = 'Preflight'
+            Invoke-RustUserSetup
+            $ExpectedStartupShortcut = $shortcut
+            $originalContext = Get-Content -LiteralPath $ContextFile -Raw
+            $resolvedStartup = Join-Path $fixture 'ChangedStartup'
+            $taskMode = 'Prepare'
+            $reason = try { Invoke-RustUserSetup } catch { $_.Exception.Message }
+            Assert-True ($reason -eq 'The Startup shortcut path changed after preflight. Restart Setup.') 'Prepare must report a changed Startup path.'
+            Assert-True ($script:stopCalls -eq 0 -and $script:closeCalls -eq 0) 'Prepare must reject the change before either stop request.'
+            Assert-True ((Get-Content -LiteralPath $ContextFile -Raw) -eq $originalContext) 'A rejected Prepare must preserve the validated path and restart intent.'
+        }
+
         $context=Join-Path $fixture 'rust-upgrade.ini'
-        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
-        Assert-True ($script:closeCalls -eq 1) 'Stream Deck must close automatically even when Hellgato is absent.'
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $shortcut $candidate
+        Assert-True ($script:stopCalls -eq 1 -and $script:closeCalls -eq 1) 'Valid setup must send the candidate stop request and close Stream Deck.'
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=1') 'The installer must remember to reopen Stream Deck.'
-        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
+        Write-UpgradeContext $context '' $false 'Path rejected'
+        Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'PreflightError=Path rejected') 'Path validation must record a specific rejection.'
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $shortcut $candidate
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=1') 'An installation retry must retain restart intent.'
         $context=Join-Path $fixture 'rust-no-host.ini'
-        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $fixture
+        Close-RustUpgradeApps (Join-Path $fixture 'new') $context $shortcut $candidate
         Assert-True ((Get-Content -LiteralPath $context -Raw) -match 'StreamDeckWasRunning=0') 'An app that was not running must remain closed.'
     }
     Write-Output 'Installer checks passed: path and shortcut ownership, original-user context, host shutdown and retry-safe restart intent.'

@@ -38,14 +38,19 @@ function Get-FullPath([string]$Path) {
     return [IO.Path]::GetFullPath($Path).TrimEnd('\')
 }
 
-function Assert-PlainDirectory([string]$Directory) {
+function Assert-UnredirectedDirectory([string]$Directory) {
     $current = Get-Item -LiteralPath $Directory -Force
+    if (-not $current.PSIsContainer) { throw "Not a directory: $Directory" }
     while ($null -ne $current) {
         if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw 'The installation directory must not contain redirected paths.'
+            throw "Redirected directory: $($current.FullName)"
         }
         $current = $current.Parent
     }
+}
+
+function Assert-PlainDirectory([string]$Directory) {
+    Assert-UnredirectedDirectory $Directory
     $redirected = Get-ChildItem -LiteralPath $Directory -Force -Recurse |
         Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
         Select-Object -First 1
