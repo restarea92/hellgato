@@ -29,21 +29,21 @@ Hellgato officially supports Elgato Stream Deck **7.6.0** (build `7.6.0.23012`) 
 | **MiraBox N4 Pro E** ![Official adapter](apps/site/assets/official-adapter.svg) | `V4.N4 Pro E.02.010` |
 | **MiraBox N4 Pro CN** ![Official adapter](apps/site/assets/official-adapter.svg) | `V4.N4 Pro_HJDF.02.015` |
 
-Both models use the N4 Pro adapter included in Hellgato for Windows. An N4 Pro CN owner confirmed automatic detection and operation on the firmware shown above.
+Both models use the included N4 Pro adapter. See the [hardware evidence and per-model limitations](docs/guide.md#compatibility-and-limitations).
 
 ### USB IDs and other MiraBox models
 
-The bundled adapter in v0.6.1 looks for USB ID `5548:1021`. The N4 Pro CN owner's report did not include a USB ID. The SDK also lists N4 Pro USB IDs `5548:1008` and `5548:1023`. [Bundled adapter USB ID](adapters/mirabox-rust/src/model.rs) · [SDK USB IDs](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/src/StreamDock/ProductIDs.py#L19-L75)
+The bundled adapter looks for USB ID `5548:1021`. The SDK also lists N4 Pro USB IDs `5548:1008` and `5548:1023`. [Bundled adapter USB ID](adapters/mirabox-rust/src/model.rs) · [SDK USB IDs](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/src/StreamDock/ProductIDs.py#L19-L75)
 
 The SDK supports full-screen JPEG streaming on XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`). Hellgato expects these devices to work with a matching `.hga` and is awaiting hardware verification. [SDK streaming support](https://github.com/MiraboxSpace/StreamDock-Device-SDK/blob/87ff56674cb3772dc2a13376d174c33c37964607/Python-SDK/README.md#L243-L262)
 
 Models without full-frame streaming cannot display Hellgato's output. For example, N4 CN (`6602:1001`) showed a black screen in the full-screen JPEG test. Hellgato has no per-key or per-strip fallback. [N4 CN hardware test](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
-Untested versions can show compatibility warnings. Concurrent use of multiple physical devices remains unverified. Simultaneous use with a genuine Stream Deck +, physical dial holds and standby-image upload are unsupported.
+Untested versions can show compatibility warnings. Concurrent use of multiple physical devices remains unverified.
 
 Startup support adjusts Stream Deck process memory on launch and leaves `StreamDeck.exe` intact. Choose **File → Check for updates** to check for a newer release.
 
-## Custom adapter layouts in the Windows beta
+## Custom adapter layouts
 
 A custom `.hga` adapter can name a compatible device and declare its key grid, dials and touch strip. Stream Deck then shows that layout in the device picker and editor. These two examples show the numbered keys after each one has been pressed.
 

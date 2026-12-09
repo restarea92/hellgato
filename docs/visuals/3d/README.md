@@ -8,7 +8,7 @@ Self-contained glTF 2.0 binary models from the Hellgato architecture scene. Each
 | [n4-pro.glb](n4-pro.glb) | Black N4 Pro with ten keys, a touch strip, and four dials |
 | [usb-worker.glb](usb-worker.glb) | Mirabox SDK and DisplayMirror circuit-board illustration |
 | [stream-deck-app.glb](stream-deck-app.glb) | App monitor, keyboard, mouse, and platform |
-| [virtual-stream-deck.glb](virtual-stream-deck.glb) | Translucent device identity exposed by CORA to the app |
+| [virtual-stream-deck.glb](virtual-stream-deck.glb) | Translucent virtual device from the historical CORA diagram |
 
 Hellgato, N4 Pro, and Virtual Stream Deck have no separate floor platform. Their integral device stands remain. The virtual device represents how the app recognizes Hellgato; it is not an additional physical device or process.
 

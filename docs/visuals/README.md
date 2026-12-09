@@ -1,4 +1,6 @@
-# Architecture visuals
+# Historical Network Device visuals
+
+These diagrams show the earlier CORA/TCP Network Device path. See the [current Windows USB/IP architecture](../architecture/0002-full-frame-runtime.md).
 
 - [hellgato-network.gif](hellgato-network.gif) shows the network flow in a 12-frame, 800×800 loop at 24 fps.
 - [hellgato-network.png](hellgato-network.png): static preview.

@@ -49,7 +49,7 @@
 <p>Both models use the included N4 Pro adapter. The N4 Pro CN owner confirmed that Hellgato detected their device automatically and it worked with this adapter.</p>
 <p>The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hardware verification with matching adapters is pending.</p>
 <p>The standard N4 CN (<code>6602:1001</code>) showed a black screen in the full-screen JPEG test. <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">N4 CN hardware test</a> · <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a></p>
-<p>N4 Pro E controls, screensaver restoration and knob brightness were also verified with Stream Deck <strong>7.6.0.23012</strong>. The Windows editor and virtual input tests passed on <strong>7.6.1.23033</strong>. <a href="{{REPO_URL}}/blob/main/docs/adapters/layout-examples.md">Editor test results</a></p>
+<p>Physical N4 Pro E checks used Stream Deck <strong>7.6.0.23012</strong>. Windows editor tests used five virtual models on <strong>7.6.1.23033</strong>. <a href="{{REPO_URL}}/blob/main/docs/guide.md#compatibility-and-limitations">Hardware evidence</a> · <a href="{{REPO_URL}}/blob/main/docs/adapters/layout-examples.md">Editor test results</a></p>
 <p>Independent sessions are tested in simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session sends frames to its selected USB device.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
@@ -65,7 +65,7 @@
 <p><a href="{{REPO_URL}}/blob/main/docs/adapters/frame-adapter-guide.md">Develop an adapter</a> · <a href="{{REPO_URL}}/blob/main/apps/stream-dog/rust/README.md">Build and test</a> · <a href="{{REPO_URL}}/issues">Report an issue</a></p>
 </section>
 <section id="limits"><h2>Before you install</h2>
-<p>Startup support adjusts Stream Deck process memory on launch, even with USB unplugged; <code>StreamDeck.exe</code> stays unchanged on disk. A genuine <strong>Stream Deck + cannot be used simultaneously</strong> with this shared layout patch.</p>
+<p>Startup support registers virtual USB models at launch. <code>StreamDeck.exe</code> stays unchanged on disk, and the genuine Stream Deck + retains its model definition.</p>
 <p>Physical dial holds/releases, RGB lighting effects and standby/boot-logo uploads are not implemented. The current GUI uses Korean labels. Automatic updates are not enabled.</p>
 <p>Read the <a href="{{REPO_URL}}/blob/main/docs/guide.md#compatibility-and-limitations">full compatibility notes</a> for model-specific limits.</p>
 </section>

@@ -10,7 +10,7 @@ The Windows x64 release bundles a Rust management app, the Node core and the Mir
 4. Open Stream Dog and select the included MiraBox N4 Pro adapter for N4 Pro E or N4 Pro CN. Discover the USB device and connect it. Close other software using the same USB device, including REA Bridge.
 5. Stream Deck lists the device under the name in its adapter. The included adapter appears as **Stream Dog N4 Pro**, with ten keys, four dials and a touch strip. No Network Device pairing is needed.
 
-Use **Prepare Stream Deck** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
+Use **설정 → Stream Deck 준비** when startup support needs installation or repair. Hellgato checks ownership and will not overwrite another product's startup DLL. Resolve that conflict through the owning product. Untested host versions warn rather than being rejected solely by version or hash; native layout changes still depend on compatible executable structures.
 
 Windows upgrades are supported from Hellgato **v0.4.0 and later**. That version introduced **File → Check for updates**, the manual check for the latest stable release. Confirm an available update to download the verified installer and open setup. Automatic checks on app startup are planned separately.
 
@@ -32,7 +32,7 @@ Each device retains its own virtual identity, session and canvas. The core compo
 
 **Use virtual device** is off by default and independently enables the floating controller. Turn it off to close its windows and release their frame polling, decoded images and textures; physical output and connection retention are unaffected. When enabled, **Show / hide** controls visibility without changing the connection. Open it from the selected device or its adapter card, including when no USB device is present.
 
-In **Settings → Performance**, choose **Maximum performance** (0.125 ms), **High performance** (4 ms, the Stream Dog default), or **Off** (Elgato's 50 ms default). These modes set the Stream Deck input delay on the verified 7.6.0.23012 host. The N4 Pro E's USB input endpoint advertises a maximum polling rate of 8,000 Hz. The FPS limit applies to the selected device.
+In **설정 → 성능 → Stream Deck 성능 모드**, choose **최고 성능 (0.125 ms)**, **고성능 (4 ms)** (the Stream Dog default), or **사용하지 않음 (Elgato 기본값)** (50 ms). These presets set the Stream Deck host input delay on the verified 7.6.0.23012 build. The adapter reads input through Windows HID completion events when available, with a separate 5 ms compatibility wait. The N4 Pro E USB endpoint advertises up to 8,000 Hz. The FPS limit applies to the selected device.
 
 The native virtual controller displays the composed canvas using the adapter's coordinates. Click keys and dial centers, use dial minus/plus triangles, or drag a dial along its fixed eight-direction grid. Touch regions support tap, hold and swipe. Drag empty body areas to move the window without changing the active application. Idle opacity applies to the whole window and stays fully visible during a held gesture. Settings controls its DPI-aware size in 25% steps, with 50% as the default.
 
@@ -52,26 +52,25 @@ You can back up while Stream Deck is running. If a source file changes while Hel
 
 ## Additional adapters
 
-Adapter Management lists installed adapters and their installation state. Choose **Add .hga**, review the external-code warning and bundled DLL inventory, then confirm registration. Discovery executes the adapter.
+In **어댑터 관리 → .hga 추가…**, review the profile or executable adapter before confirming. For executable adapters, check the external-code warning and the DLL list. **기기 검색** runs the adapter worker.
 
-An `.hga` is a ZIP package containing an adapter executable, dependencies and a hashed manifest. Inventory checks establish integrity, not malware safety. External adapters can execute native code; packed or obfuscated DLLs cannot be established safe by these checks. Only install packages from sources you trust. See the [adapter guide](adapters/frame-adapter-guide.md) to develop one.
+A data-only HGA uses a built-in driver. An executable HGA contains a worker and its dependencies and can run external code. Only install executable packages from sources you trust. See the [adapter guide](adapters/frame-adapter-guide.md) for formats and verification.
 
 ## Compatibility and limitations
 
 The shared MiraBox worker sends one full-screen JPEG per frame to each device. Physical output is confirmed on the following N4 Pro models.
 
-| Model | Verified firmware |
-| --- | --- |
-| N4 Pro E | `V4.N4 Pro E.02.010` |
-| N4 Pro CN | `V4.N4 Pro_HJDF.02.015` |
+| Model | Firmware | Physical evidence |
+| --- | --- | --- |
+| N4 Pro E | `V4.N4 Pro E.02.010` | Display, keys, dials, touch, screensaver restoration and independent knob brightness on Stream Deck 7.6.0.23012. [Hardware record](https://github.com/restarea92/hellgato/blob/main/docs/releases/0.2.0.md#beta-verification-and-limits) |
+| N4 Pro CN | `V4.N4 Pro_HJDF.02.015` | Owner reported automatic detection and successful use. The report omitted the USB ID and per-control results. [Firmware recognition](https://github.com/restarea92/hellgato/blob/main/docs/releases/0.6.2.md) |
 
-Both models use the included official N4 Pro adapter. The N4 Pro CN owner confirmed automatic detection and successful use on firmware 02.015. The report did not include a USB ID.
+Both use the bundled N4 Pro adapter and its **Stream Dog N4 Pro** host model. The **Mirabox N4 CN** editor example represents the separate, standard N4 CN.
 
 The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hellgato output on these USB variants awaits hardware verification with matching adapters. On the standard N4 CN (`6602:1001`), the full-screen JPEG test showed a black screen. [MiraBox compatibility table and USB IDs](https://github.com/restarea92/hellgato#compatibility) · [Standard N4 CN hardware test](https://github.com/restarea92/hellgato/issues/107#issuecomment-7473016343)
 
-- Stream Deck 7.6.0.23012 (Qt 6.11.1) was used for the N4 Pro E hardware tests. Stream Deck 7.6.1.23033 passed the Windows editor and virtual input tests. Native features have separate build checks. Private automatic rescan requires a verified host structure, and the core can continue if optional native UI attachment fails. [Windows editor test results](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md)
-- Startup support registers the adapter's model at Stream Deck launch without changing `StreamDeck.exe` on disk. The genuine Stream Deck + keeps its own model definition. The reviewed installer currently supports one added Plus-protocol lineup with two rows, four or five columns, four dials and an 800×100 touch strip.
-- The included N4 Pro E adapter supports independent knob brightness. Its firmware 02.006 or newer supports device-stored vibration through the **On** and **Off** buttons beneath the knob brightness slider. Hellgato saves the last successful setting for each device and applies it once per USB connection. The current state is unknown until a write succeeds. RGB colors/effects, physical dial release/hold/press-and-turn and standby/boot-logo uploads are not implemented.
+- Stream Deck 7.6.1.23033 passed [Windows editor and virtual key tests](https://github.com/restarea92/hellgato/blob/main/docs/adapters/layout-examples.md) with five distinct models. Startup support registers custom models without changing `StreamDeck.exe` on disk. The genuine Stream Deck + retains its own model definition. Private automatic rescan requires a verified host structure, and the core can continue if optional native UI attachment fails.
+- Supported N4 Pro E firmware 02.006 or newer enables device-stored vibration. Hellgato saves the last successful setting for each device and applies it once per USB connection. The N4 Pro CN firmware uses a different prefix and does not expose this vibration control. Dial clicks produce pulses. Physical dial release, hold and press-and-turn, RGB effects and standby/boot-logo uploads remain unsupported.
 - Independent sessions and recovery passed simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session owns the selected USB interface while it is open.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.
 
