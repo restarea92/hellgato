@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, on, once } from 'node:events';
 import sharp from 'sharp';
 import { createSession } from '../packages/hellgato/index.mjs';
 import { createButtonSimulator, createNonN4Simulator, createSimulatorProfile, replayInputs, runAdapterConformance } from '../packages/hellgato/src/testing/index.mjs';
@@ -198,12 +198,18 @@ test('frames and controls are delivered in order and unsupported operations fail
     { type: 'frame', surfaceId, width, height, format, data: jpeg.toString('base64') },
     { type: 'control', control: 'wake' },
   ];
+  const delivered = on(f.session, 'output');
   events.forEach((event, index) => f.bridges[0].emit('output', { ...envelope(f.session), ...event, sequence: index + 1 }));
-  await tick(); assert.deepEqual(f.adapter.controls.map(item => item.control), ['sleep', 'wake']);
+  for await (const [event] of delivered) {
+    if (event.control === 'wake') break;
+  }
+  assert.deepEqual(f.adapter.controls.map(item => item.control), ['sleep', 'wake']);
   assert.deepEqual(f.adapter.calls.slice(firstCall), ['setControl', 'setOutput', 'setControl']);
   assert.equal(f.adapter.outputs[0].data, events[1].data);
+  const stateChanged = once(f.session, 'state');
   f.bridges[0].emit('output', { ...envelope(f.session), sequence: 4, type: 'control', control: 'firmwareWrite' });
-  await tick(); assert.equal(f.session.state, 'failed');
+  const [status] = await stateChanged;
+  assert.equal(status.state, 'failed');
 });
 
 test('bounded output queue stops instead of silently dropping partial updates', async () => {
