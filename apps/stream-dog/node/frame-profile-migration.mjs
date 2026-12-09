@@ -1,11 +1,28 @@
 import { lstat, readdir, readFile, writeFile, mkdir, copyFile, rename, rm } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const PROFILE = /^[A-Fa-f0-9-]{36}\.sdProfile$/;
 const SERIAL = /^HGMOCK\d{6}$/;
 const oldDevice = serial => `@(128)[4057/132/${serial}]`;
+
+function destinationName(source, modelId, targetUuid) {
+  // A UUIDv8 derived from the migration identity lets concurrent setup runs converge.
+  const bytes = createHash('sha256').update(JSON.stringify(['hellgato-network-profile', source.toLowerCase(), modelId, targetUuid])).digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex', 0, 16).toUpperCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}.sdProfile`;
+}
+
+async function matchesDestination(directory, modelId, uuid) {
+  try {
+    if (!(await lstat(directory)).isDirectory()) return false;
+    const target = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
+    return target.Device?.Model === modelId && target.Device?.UUID === uuid;
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
 
 async function copyPlainTree(source, destination) {
   const info = await lstat(source);
@@ -38,11 +55,9 @@ export async function migrateNetworkProfiles({ profileRoot, statePath, serial, m
     const previous = state.entries[folder];
     if (previous !== undefined && (typeof previous !== 'string' || !PROFILE.test(previous)))
       throw new Error('Invalid profile migration destination');
-    if (existing.includes(previous)) {
-      const target = JSON.parse(await readFile(join(root, previous, 'manifest.json'), 'utf8'));
-      if (target.Device?.Model === modelId && target.Device?.UUID === targetUuid) continue;
-    }
-    const newFolder = previous && !existing.includes(previous) ? previous : `${randomUUID().toUpperCase()}.sdProfile`;
+    if (previous && await matchesDestination(join(root, previous), modelId, targetUuid)) continue;
+    const newFolder = previous && !existing.includes(previous) ? previous : destinationName(folder, modelId, targetUuid);
+    const destination = join(root, newFolder);
     const staging = join(root, `.hellgato-migrate-${randomUUID()}.partial`);
     try {
       await copyPlainTree(source, staging);
@@ -60,7 +75,12 @@ export async function migrateNetworkProfiles({ profileRoot, statePath, serial, m
           await rename(temporary, statePath);
         } finally { await rm(temporary, { force: true }); }
       }
-      await rename(staging, join(root, newFolder));
+      try { await rename(staging, destination); }
+      catch (error) {
+        if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code) ||
+            !await matchesDestination(destination, modelId, targetUuid)) throw error;
+        continue;
+      }
     } finally { await rm(staging, { recursive: true, force: true }); }
     imported++;
   }

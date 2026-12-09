@@ -21,7 +21,8 @@ test('network profiles copy to the independent USB identity once and preserve so
   const unavailableRecord = { ...args, statePath: join(root, 'missing', 'migration.json') };
   await assert.rejects(migrateNetworkProfiles(unavailableRecord), { code: 'ENOENT' });
   assert.equal((await readdir(profiles)).length, 2);
-  assert.equal((await migrateNetworkProfiles(args)).imported, 1);
+  const runs = await Promise.all([migrateNetworkProfiles(args), migrateNetworkProfiles(args)]);
+  assert.equal(runs.reduce((sum, run) => sum + run.imported, 0), 1);
   const copied = (await readdir(profiles)).filter(name => name.endsWith('.sdProfile') && name !== source.split(/[\\/]/).at(-1) && name !== unrelated.split(/[\\/]/).at(-1));
   assert.equal(copied.length, 1);
   const migrated = join(profiles, copied[0]);
