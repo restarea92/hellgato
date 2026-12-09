@@ -101,6 +101,8 @@ function versionOnlyCommit(root, sourceSha, parent, version) {
     }
   }
   check(hasNotes && packagePaths.has(VERSION_FILE), 'Version commit must add its own notes and increase the Windows package version');
+  const parentRustPaths = git(root, 'ls-tree', '-r', '--name-only', parent, '--', RUST_MANIFEST, RUST_LOCK).split('\n').filter(Boolean);
+  for (const path of parentRustPaths) check(changed.includes(`M\t${path}`), `Missing Rust release metadata update: ${path}`);
   for (const path of packagePaths) {
     const before = jsonBlob(root, parent, path), after = jsonBlob(root, sourceSha, path);
     check(compareVersions(after.version, before.version) >= 0, `Package version decreased: ${path}`);

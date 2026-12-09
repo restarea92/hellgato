@@ -9,18 +9,20 @@ import { REPOSITORY, sha256, preflight, readBuild, prepareDraft, createGitHubApi
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 async function put(root, path, value) { await mkdir(resolve(root, path, '..'), { recursive: true }); await writeFile(resolve(root, path), typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value, null, 2) + '\n'); }
 async function commit(root) { git(root, 'add', '.'); git(root, 'commit', '-qm', 'Fixture version'); return git(root, 'rev-parse', 'HEAD'); }
-async function setVersion(root, version, { newNotes = true, changes = '- Fix a Windows device connection and preserve diagnostic details.' } = {}) {
+async function setVersion(root, version, { newNotes = true, rustMetadata = true, changes = '- Fix a Windows device connection and preserve diagnostic details.' } = {}) {
   await put(root, 'packages/windows-release/package.json', { name: '@hellgato/windows-release', version, private: true });
   await put(root, 'app/release.json', { version, channel: 'stable' });
   await put(root, 'apps/site/release.json', { version });
-  await put(root, 'apps/stream-dog/rust/Cargo.toml', `[package]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
-  await put(root, 'apps/stream-dog/rust/Cargo.lock', `[[package]]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
+  if (rustMetadata) {
+    await put(root, 'apps/stream-dog/rust/Cargo.toml', `[package]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
+    await put(root, 'apps/stream-dog/rust/Cargo.lock', `[[package]]\nname = "hellgato-stream-dog"\nversion = "${version}"\n`);
+  }
   await put(root, 'installer/version.iss', `; Generated metadata.\n#define AppVersion "${version}"\n#define AppVersionNumeric "${version}.65535"\n`);
   const entry = `### Patch Changes\n\n${changes}`;
   await put(root, 'packages/windows-release/CHANGELOG.md', `# @hellgato/windows-release\n\n## ${version}\n\n${entry}\n`);
   if (newNotes) await put(root, `docs/releases/${version}.md`, `# Hellgato ${version}\n\n${entry}\n`);
 }
-async function fixture(t, { version = '0.1.4', sourceEdit = false, changes } = {}) {
+async function fixture(t, { version = '0.1.4', sourceEdit = false, changes, rustMetadata = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hellgato-draft-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   git(root, 'init', '-q', '--initial-branch=main');
@@ -30,9 +32,9 @@ async function fixture(t, { version = '0.1.4', sourceEdit = false, changes } = {
   await put(root, 'app/main.py', '# reviewed source\n');
   await put(root, '.changeset/fix-windows.md', '---\n"@hellgato/windows-release": patch\n---\n\nFix Windows.\n');
   await put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
-  await setVersion(root, '0.1.3');
+  await setVersion(root, '0.1.3', { rustMetadata });
   const before = await commit(root);
-  await setVersion(root, version, { changes });
+  await setVersion(root, version, { changes, rustMetadata });
   await rm(resolve(root, '.changeset/fix-windows.md'));
   if (sourceEdit) await put(root, 'app/main.py', '# unreviewed source in version commit\n');
   const sourceSha = await commit(root);
@@ -160,6 +162,27 @@ test('manual retry pins an earlier merged version commit, not later unversioned 
   assert.throws(() => preflight({ ...f, context: { ...f.context, expectedVersion: '0.1.3' } }), /Manual retry/);
   assert.throws(() => preflight({ ...f, context: { ...f.context, sourceSha: latest, event: { ...f.context.event, inputs: { source_sha: latest, version: f.version } } } }), /itself increase/);
 });
+
+test('manual retry accepts a source commit that predates the Rust release metadata', async t => {
+  const f = await fixture(t, { rustMetadata: false });
+  f.context = { ...f.context, eventName: 'workflow_dispatch', expectedVersion: f.version, event: { repository: { full_name: REPOSITORY }, inputs: { source_sha: f.sourceSha, version: f.version } } };
+  assert.equal(preflight(f).sourceSha, f.sourceSha);
+});
+
+for (const path of ['apps/stream-dog/rust/Cargo.toml', 'apps/stream-dog/rust/Cargo.lock']) {
+  test(`preflight rejects unchanged ${path} for a new Windows version`, async t => {
+    const f = await fixture(t);
+    await put(f.root, path, git(f.root, 'show', `${f.before}:${path}`) + '\n');
+    git(f.root, 'add', path); git(f.root, 'commit', '--amend', '--no-edit', '-q');
+    const sha = git(f.root, 'rev-parse', 'HEAD'); git(f.root, 'update-ref', 'refs/remotes/origin/main', sha);
+    f.context.workflowSha = f.context.sourceSha = f.context.event.after = sha;
+    assert.throws(() => preflight(f), { message: `Missing Rust release metadata update: ${path}` });
+
+    f.context = { ...f.context, eventName: 'workflow_dispatch', expectedVersion: f.version,
+      event: { repository: { full_name: REPOSITORY }, inputs: { source_sha: sha, version: f.version } } };
+    assert.throws(() => preflight(f), { message: `Missing Rust release metadata update: ${path}` });
+  });
+}
 
 test('invalid metadata or notes fail before a build', async t => {
   for (const path of ['app/release.json', 'installer/version.iss', 'docs/releases/0.1.4.md', 'packages/windows-release/CHANGELOG.md']) {
@@ -401,6 +424,7 @@ test('workflow gates publication on main version preflight and uses exact build 
   assert.match(build, /ref: \$\{\{ inputs\.source-sha \|\| github\.sha \}\}/);
   assert.match(build, /artifact-digest: \$\{\{ steps\.artifact\.outputs\.artifact-digest \}\}/);
   assert.match(build, /'Build source changed'/);
+  assert.match(build, /pnpm install --frozen-lockfile[^\n]*\n[^\n]*'Dependency installation failed'[^\n]*\n(?:[^\n]*\n)*? *pnpm run --if-present release:metadata:check\n *if\(\$LASTEXITCODE\)\{throw 'Release metadata verification failed'\}/);
   assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
   const [publication, closure] = workflow.split('\n  close-released-issues:\n');
   assert.equal((publication.match(/GH_TOKEN:/g) ?? []).length, 1);
