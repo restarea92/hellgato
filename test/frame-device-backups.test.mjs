@@ -156,7 +156,7 @@ function interruptBackup(params, setup, operation) {
   const module = new URL('../apps/stream-dog/node/frame-device-backups.mjs', import.meta.url);
   const script = `
     import fs from 'node:fs/promises';
-    import { join } from 'node:path';
+    import { dirname, join } from 'node:path';
     import { syncBuiltinESMExports } from 'node:module';
     import { createDeviceBackup, manageDeviceBackup } from ${JSON.stringify(module.href)};
     const params = JSON.parse(process.argv[1]);
@@ -227,4 +227,86 @@ test('recovery reclaims only abandoned managed staging and is safe alongside lis
   const abandonedLater = await stage(abandonedPid);
   await listDeviceBackups(root, serial);
   await assert.rejects(access(abandonedLater.wrapper), { code: 'ENOENT' });
+});
+
+test('interrupting deletion preserves the indexed state and other snapshots', async t => {
+  for (const [phase, method, condition, committed] of [
+    ['snapshot moved to trash', 'rename', 'to === trash', false],
+    ['index committed', 'rename', "to === join(folder, 'index.json')", true],
+    ['first payload removed', 'rm', 'dirname(from) === trash', true],
+    ['manifest moved out of trash', 'rename', "to === trash + '.json'", true],
+    ['empty trash directory removed', 'rmdir', 'from === trash', true],
+  ]) {
+    await t.test(phase, async t => {
+      const params = await managedBackupFixture(t);
+      const { root, device: { serial } } = params;
+      const folder = join(root, serial);
+      const deleted = await createDeviceBackup(params);
+      const retained = await createDeviceBackup(params);
+      const original = (await manageDeviceBackup({ root, serial, id: deleted.id, action: 'rename', name: 'Before update' })).entries;
+      const manifest = await readFile(join(retained.path, 'backup.json'));
+      interruptBackup({ root, serial, id: deleted.id, action: 'delete' }, `
+        const folder = join(params.root, params.serial);
+        const trash = join(folder, '.deleted-' + params.id);
+        const original = fs.${method};
+        fs.${method} = async (from, to) => {
+          const result = await original(from, to);
+          if (${condition}) interrupt();
+          return result;
+        };`, 'manageDeviceBackup');
+
+      assert.equal((await readdir(folder)).includes(deleted.id), false);
+      const saved = JSON.parse(await readFile(join(folder, 'index.json'), 'utf8'));
+      assert.deepEqual(saved, committed ? [original[0]] : original);
+      await recoverInterruptedBackups(root);
+      assert.deepEqual((await listDeviceBackups(root, serial)).entries, saved);
+      if (committed) {
+        await assert.rejects(access(deleted.path), { code: 'ENOENT' });
+      } else {
+        assert.equal(await readFile(join(deleted.path, 'Hellgato/settings.json'), 'utf8'), '{}');
+        await manageDeviceBackup({ root, serial, id: deleted.id, action: 'delete' });
+      }
+      assert.deepEqual(await readdir(folder).then(names => names.sort()), ['index.json', retained.id].sort());
+      assert.deepEqual(await readFile(join(retained.path, 'backup.json')), manifest);
+      assert.deepEqual((await listDeviceBackups(root, serial)).entries, [original[0]]);
+    });
+  }
+});
+
+test('deletion leaves conflicting paths and foreign tombstones untouched', async t => {
+  const params = await managedBackupFixture(t);
+  const backup = await createDeviceBackup(params);
+  const { root, device: { serial } } = params;
+  const folder = join(root, serial);
+  const collision = join(folder, `.deleted-${backup.id}`);
+  const foreignId = randomUUID();
+  const foreign = join(folder, `.deleted-${foreignId}`);
+  await mkdir(collision);
+  await mkdir(foreign);
+  await writeFile(join(foreign, 'payload'), 'unmanaged');
+  const manifest = JSON.parse(await readFile(join(backup.path, 'backup.json'), 'utf8'));
+  await writeFile(join(foreign, 'backup.json'), JSON.stringify({ ...manifest, id: foreignId, device: { serial: 'HGMOCK000004' } }));
+  await assert.rejects(manageDeviceBackup({ root, serial, id: backup.id, action: 'delete' }), /already in use/);
+  await recoverInterruptedBackups(root);
+  assert.deepEqual((await listDeviceBackups(root, serial)).entries.map(entry => entry.id), [backup.id]);
+  assert.deepEqual(await readdir(collision), []);
+  assert.equal(await readFile(join(foreign, 'payload'), 'utf8'), 'unmanaged');
+  assert.equal(await readFile(join(backup.path, 'Hellgato/settings.json'), 'utf8'), '{}');
+});
+
+test('recovery keeps a moved backup until the index can establish whether deletion committed', async t => {
+  const params = await managedBackupFixture(t);
+  const backup = await createDeviceBackup(params);
+  const { root, device: { serial } } = params;
+  const folder = join(root, serial), path = join(folder, 'index.json');
+  const trash = join(folder, `.deleted-${backup.id}`);
+  const original = await readFile(path);
+  await rename(backup.path, trash);
+  await rm(path);
+  await recoverInterruptedBackups(root);
+  assert.equal(await readFile(join(trash, 'Hellgato/settings.json'), 'utf8'), '{}');
+  await writeFile(path, original);
+  await recoverInterruptedBackups(root);
+  assert.equal(await readFile(join(backup.path, 'Hellgato/settings.json'), 'utf8'), '{}');
+  assert.deepEqual(await readFile(path), original);
 });
