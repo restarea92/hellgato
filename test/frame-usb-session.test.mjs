@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { startFullFrameSession } from '../apps/stream-dog/node/frame-session.mjs';
 import { until } from './helpers/frame-runtime-fixture.mjs';
+import { rgbPixel } from './helpers/rgb-pixel.mjs';
 
 async function importDevice(port, busId) {
   const socket = connect({ port, host: '127.0.0.1' });
@@ -104,11 +105,12 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
     await host.transfer(2, 0, report.length, { data: report });
   }
   await until(() => session.getState().keySurfaces['key:9'] === 1 && frames.length > beforeKeyImage);
-  const pixels = await sharp(frames.at(-1)).removeAlpha().raw().toBuffer();
-  const sample = (x, y) => pixels.subarray((y * 160 + x) * 3, (y * 160 + x) * 3 + 3);
-  const [red, green, blue] = sample(144, 48);
+  const { data, info } = await sharp(frames.at(-1)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [160, 64]);
+  const frame = { data, ...info };
+  const [red, green, blue] = rgbPixel(frame, 144, 48);
   assert.ok(red > 200 && green < 60 && blue < 60);
-  assert.ok(sample(112, 48).every(channel => channel < 20));
+  assert.ok(rgbPixel(frame, 112, 48).every(channel => channel < 20));
   assert.equal(session.getState().keyInputForwarded, 1);
   assert.deepEqual(listen.mock.calls.map(call => call.arguments[0]), [{ host: '127.0.0.1', port: 0 }]);
   await session.input({ type: 'key', index: 9, state: 'down' });
