@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import sharp from 'sharp';
+import { rgbPixel } from './helpers/rgb-pixel.mjs';
 
 const layout = {
   width: 800, height: 480, rotation: 180,
@@ -57,8 +58,7 @@ async function decode(bytes) {
 }
 
 function near(frame, x, y, expected) {
-  const offset = (y * frame.width + x) * 3;
-  const actual = [...frame.data.subarray(offset, offset + 3)];
+  const actual = [...rgbPixel(frame, x, y)];
   assert.ok(actual.every((value, index) => Math.abs(value - expected[index]) <= 8),
     `Expected RGB near ${expected} at ${x},${y}, received ${actual}`);
 }

@@ -4,6 +4,7 @@ $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 $Evidence=(Resolve-Path $Evidence).Path
+. "$PSScriptRoot/composite-frame.ps1"
 $expected=$env:EXPECTED_PRODUCT_SHA
 if(-not $expected){throw 'An explicit product SHA is required'}
 if((git -C $SourceRoot rev-parse HEAD) -ne $expected){throw 'Wrong product source SHA'}
@@ -17,7 +18,7 @@ function Wait-Until([scriptblock]$Check,[string]$Failure){
 }
 function Command([string]$Action,$Parameters){
  # Installing a model restarts the host and reconnects existing USB sessions.
- $timeout=if($Action -eq 'install-package'){300}else{120}
+ $timeout=switch($Action){'install-package'{300} 'virtual-frame'{3} default{120}}
  $timer=[Diagnostics.Stopwatch]::StartNew()
  Write-Host "Command begin: $Action (timeout ${timeout}s)"
  try {
@@ -39,33 +40,6 @@ function Snapshot([string]$Label){
  if(Test-Path $profileDirectory){
   @(Get-ChildItem $profileDirectory -Recurse -Filter manifest.json|ForEach-Object {@{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)}})|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
  }
-}
-function Save-Composite([string]$Label,$Item,[long]$After=0){
- try {
-  $deadline=(Get-Date).AddSeconds(8)
-  do {
-   $frame=(Command 'virtual-frame' @{adapterId=$Item.id;deviceId="virtual:$($Item.id)";after=0}).result
-   if($frame.jpeg -and [long]$frame.sequence -gt $After){break}
-   Start-Sleep -Milliseconds 300
-  }while((Get-Date) -lt $deadline)
-  if(-not $frame.jpeg){Write-Warning "No runtime composite for $Label";return 0}
-  $bytes=[Convert]::FromBase64String($frame.jpeg)
-  if($frame.rotation -in @(90,180,270)){
-   # Match the virtual controller's display of the rotated USB wire image.
-   [IO.File]::WriteAllBytes("$Evidence/$Label-wire.jpg",$bytes)
-   Add-Type -AssemblyName System.Drawing
-   $stream=New-Object IO.MemoryStream(,$bytes)
-   $bitmap=[Drawing.Bitmap]::FromStream($stream)
-   try {
-    $rotation=switch([int]$frame.rotation){90{[Drawing.RotateFlipType]::Rotate270FlipNone}180{[Drawing.RotateFlipType]::Rotate180FlipNone}270{[Drawing.RotateFlipType]::Rotate90FlipNone}}
-    $bitmap.RotateFlip($rotation)
-    $bitmap.Save("$Evidence/$Label-composite.jpg",[Drawing.Imaging.ImageFormat]::Jpeg)
-   }finally{$bitmap.Dispose();$stream.Dispose()}
-  }else{[IO.File]::WriteAllBytes("$Evidence/$Label-composite.jpg",$bytes)}
-  $frame.layout|ConvertTo-Json -Depth 20|Set-Content "$Evidence/$Label-layout.json"
-  Write-Host "Composite $Label sequence=$($frame.sequence) previous=$After rotation=$($frame.rotation)"
-  return [long]$frame.sequence
- } catch {Write-Warning "Runtime composite unavailable for $Label";return 0}
 }
 function Test-FolderInput($item){
  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
@@ -118,9 +92,8 @@ function Test-SquareInput($item){
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$last;state='up'}}|Out-Null
   Start-Sleep -Seconds 2
   $label="$($item.id)-after-input"
-  $afterSequence=Save-Composite $label $item $beforeSequence
+  [void](Save-Composite $label $item $beforeSequence)
   Snapshot $label
-  if($beforeSequence -lt 1 -or $afterSequence -le $beforeSequence){throw 'No new composite frame after the square key press'}
   foreach($phase in @('before-input','after-input')){
     $stem="$Evidence/$($item.id)-$phase"
     $composite=[Drawing.Bitmap]::FromFile("$stem-composite.jpg")
@@ -217,10 +190,10 @@ function Prepare-TestModel($item){
 function Test-AllSquareAssignments($item){
  Prepare-TestModel $item
  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+ $before=(Wait-CompositeFrame "$($item.label)-before-assignment" $item).sequence
  & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label
  $initial=($item.label -replace '^grid-','coexist-')+'-initial'
- Start-Sleep -Seconds 2
- [void](Save-Composite $initial $item)
+ [void](Save-Composite $initial $item $before)
  Snapshot $initial
  $status[$item.label]="all $($item.rows*$item.columns) numbered key actions assigned"
  Save-Status
@@ -261,10 +234,9 @@ function Test-AllKeyInputs($item){
   Start-Sleep -Milliseconds 150
  }
  Start-Sleep -Seconds 2
- $updated=Save-Composite $after $item $seq
+ [void](Save-Composite $after $item $seq)
  Snapshot $after
  Assert-KeyColors $after $true $count
- if($seq -lt 1 -or $updated -le $seq){throw "$($item.name) did not return a new runtime frame after all key presses"}
  foreach($label in @($before,$after)){
   foreach($suffix in @('streamdeck.png','composite.jpg')){
    if(-not (Test-Path "$Evidence/$label-$suffix")){throw "Missing paired capture: $label-$suffix"}
