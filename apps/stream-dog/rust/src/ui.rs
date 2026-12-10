@@ -2,6 +2,7 @@ use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
     update::{CheckSource, Updater},
+    virtual_device::VirtualInputQueue,
 };
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
 use serde_json::{json, Value};
@@ -53,6 +54,7 @@ pub struct View {
 }
 pub struct StreamDog {
     backend: Backend,
+    virtual_inputs: VirtualInputQueue,
     view: View,
     updater: Updater,
     closing: bool,
@@ -140,9 +142,11 @@ impl StreamDog {
         if !fake {
             updater.check(&cc.egui_ctx, CheckSource::Startup);
         }
+        let backend = Backend::start(bundle, state, fake, cc.egui_ctx.clone());
         Self {
             updater,
-            backend: Backend::start(bundle, state, fake, cc.egui_ctx.clone()),
+            virtual_inputs: VirtualInputQueue::new(backend.commands.clone()),
+            backend,
             view: View::new(&cc.egui_ctx),
             closing: false,
             hidden,
@@ -1045,10 +1049,10 @@ impl eframe::App for StreamDog {
                 if let Ok(mut window) = window.lock() { window.shutdown(context); }
             }
         }
+        self.virtual_inputs.flush();
         for window in self.virtuals.values() {
             if let Ok(mut window) = window.lock() {
                 if let Some(scale) = scale { window.set_preferred_scale(scale as f32, context); }
-                window.flush();
                 window.reveal_when_sized(context);
             }
         }
@@ -1086,7 +1090,7 @@ impl eframe::App for StreamDog {
             let Some(scale) = state.value["settings"]["virtualDeviceScale"].as_f64() else { continue };
             let window = self.virtuals.entry(format!("{adapter}:{id}")).or_insert_with(|| {
                 crate::virtual_device::VirtualDevice::start(adapter, id, scale as f32,
-                    self.backend.commands.clone(), self.backend.state.clone(), ui.ctx().clone())
+                    self.virtual_inputs.clone(), self.backend.state.clone(), ui.ctx().clone())
             });
             if let Ok(mut window) = window.lock() { window.visible = true; }
         }

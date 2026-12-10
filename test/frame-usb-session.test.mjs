@@ -111,6 +111,14 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
   assert.ok(sample(112, 48).every(channel => channel < 20));
   assert.equal(session.getState().keyInputForwarded, 1);
   assert.deepEqual(listen.mock.calls.map(call => call.arguments[0]), [{ host: '127.0.0.1', port: 0 }]);
+  await session.input({ type: 'key', index: 9, state: 'down' });
+  await session.input({ type: 'key', index: 9, state: 'up' });
+  await session.input({ type: 'key', index: 8, state: 'down' });
+  const bothPressed = await host.transfer(1, 1, 512);
+  assert.deepEqual([...bothPressed.subarray(12, 14)], [1, 1]);
+  await session.input({ type: 'key', index: 8, state: 'up' });
+  const physicalStillPressed = await host.transfer(1, 1, 512);
+  assert.deepEqual([...physicalStillPressed.subarray(12, 14)], [0, 1]);
   const initialWorker = adapter;
   await setHostRunning(false);
   assert.equal(initialWorker.exitCode, 0);
