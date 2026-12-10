@@ -10,6 +10,8 @@
 #include <QDialog>
 #include <QCheckBox>
 
+#include <functional>
+
 class ESDDeviceComboBox : public QWidget {
     Q_OBJECT
 public:
@@ -89,6 +91,19 @@ int reconnectContract(QApplication &app) {
     return 0;
 }
 
+bool waitFor(const std::function<bool()> &condition) {
+    if (condition()) return true;
+    QEventLoop loop;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+        if (condition()) loop.quit();
+    });
+    poll.start(5);
+    QTimer::singleShot(2500, &loop, &QEventLoop::quit);
+    loop.exec();
+    return condition();
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--reconnect-contract")) return reconnectContract(app);
@@ -98,6 +113,8 @@ int main(int argc, char **argv) {
     const QString endpoint = "http://127.0.0.1:" + QString::number(server.serverPort());
     QJsonArray requests;
     QJsonArray vibrationRequests;
+    bool holdVibrationReplies = false;
+    std::vector<std::function<void()>> heldVibrationReplies;
     QJsonArray fastInputRequests;
     QElapsedTimer fastInputClock;
     fastInputClock.start();
@@ -119,12 +136,16 @@ int main(int argc, char **argv) {
             if (split < 0) return;
             const auto headers = buffer->left(split);
             int length = 0;
-            for (const auto &line : headers.split('\n'))
+            bool authenticated = false;
+            for (const auto &line : headers.split('\n')) {
                 if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                if (line.toLower().startsWith("authorization:"))
+                    authenticated = line.mid(14).trimmed() == "Bearer " + token.toUtf8();
+            }
             if (buffer->size() < split + 4 + length) return;
-            const bool authenticated = headers.contains("Authorization: Bearer " + token.toUtf8());
             QJsonObject result;
             bool delayFastInputReply = false;
+            bool holdReply = false;
             if (headers.startsWith("GET /state")) {
                 result = state;
                 const auto intervalMs = state["fastInputIntervalMs"].toDouble(-1.0);
@@ -139,6 +160,7 @@ int main(int argc, char **argv) {
                 payload["authenticated"] = authenticated;
                 if (payload["action"].toString() == "vibration") {
                     vibrationRequests.append(payload);
+                    holdReply = holdVibrationReplies;
                     const bool accepted = authenticated && payload["serial"] == state["serial"] && payload["value"] == true;
                     if (accepted) state["vibrationEnabled"] = true;
                     result = QJsonObject{{"ok", accepted}, {"state", state}};
@@ -165,7 +187,8 @@ int main(int argc, char **argv) {
                 }
             }
             const auto body = QJsonDocument(result).toJson(QJsonDocument::Compact);
-            const auto send = [socket, body] {
+            const auto send = [socket = QPointer<QTcpSocket>(socket), body] {
+                if (!socket) return;
                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
                               QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 socket->disconnectFromHost();
@@ -175,10 +198,13 @@ int main(int argc, char **argv) {
                     firstFastInputReplySent = true;
                     send();
                 });
-            } else send();
+            } else if (holdReply) heldVibrationReplies.push_back(send);
+            else send();
         });
         QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     });
+    QTemporaryDir runtimeDirectory;
+    const auto runtimePath = runtimeDirectory.filePath("runtime.json");
     QWidget window;
     window.setObjectName("MainWindow");
     auto *layout = new QVBoxLayout(&window);
@@ -300,7 +326,12 @@ int main(int argc, char **argv) {
                                                    firmware->maximumSize() == QSize(200, 40);
         serial->setText("HGMOCK000003");
         token = QString(40, 'y');
-        extension->configure(QJsonObject{{"endpoint", endpoint}, {"token", token}, {"serial", "HGMOCK000003"}});
+        QFile runtime(runtimePath);
+        if (runtime.open(QIODevice::WriteOnly))
+            runtime.write(QJsonDocument(QJsonObject{{"endpoint", endpoint}, {"token", token}}).toJson());
+        runtime.close();
+        extension->configure(QJsonObject{{"endpoint", endpoint}, {"token", token}, {"serial", "HGMOCK000003"},
+                                         {"runtimeConfig", runtimePath}});
     });
     QTimer::singleShot(4100, &app, [&] {
         results["reconfigurationKeepsOneRow"] = window.findChildren<QWidget *>("hellgatoKnobBrightnessRow").size() == 1;
@@ -369,10 +400,36 @@ int main(int argc, char **argv) {
         results["fastInputReportsStockInterval"] = stock["authenticated"].toBool() &&
             stock["status"].toString() == "unsupported" && stock["intervalMs"].toDouble(-1.0) == 50;
         results["fastInputIgnoresUnlistedPresets"] = unlistedPresetServed && zeroPresetServed && fastInputRequests.size() == 4;
-        const auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
-        const auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
+        auto *on = window.findChild<QPushButton *>("hellgatoVibrationOn");
+        auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
         results["newVibrationSessionHasUnknownState"] = on && off && on->isVisible() && off->isVisible() &&
             on->isEnabled() && off->isEnabled() && !on->isChecked() && !off->isChecked();
+        holdVibrationReplies = true;
+        if (off) off->click();
+        const bool firstHeld = waitFor([&] { return heldVibrationReplies.size() == 1; });
+        state["serial"] = "HGMOCK000004";
+        serial->setText("HGMOCK000004");
+        const bool nextReady = waitFor([&] { return on && on->isEnabled(); });
+        if (nextReady) on->click();
+        const bool secondHeld = waitFor([&] { return heldVibrationReplies.size() == 2; });
+        results["deviceChangeAcceptsVibrationWhilePreviousReplyIsPending"] = firstHeld && nextReady && secondHeld &&
+            vibrationRequests.last().toObject()["serial"] == "HGMOCK000004";
+        if (secondHeld) {
+            auto *network = extension->findChild<QNetworkAccessManager *>();
+            int completed = 0;
+            const auto connection = QObject::connect(network, &QNetworkAccessManager::finished, &app, [&](QNetworkReply *reply) {
+                if (reply->url().path() == "/control") ++completed;
+            });
+            heldVibrationReplies[0]();
+            results["staleVibrationReplyPreservesNewRequest"] = waitFor([&] { return completed == 1; }) &&
+                !on->isEnabled();
+            heldVibrationReplies[1]();
+            results["newDeviceAcknowledgesVibration"] = waitFor([&] { return completed == 2 && on->isEnabled(); }) &&
+                on->isChecked();
+            QObject::disconnect(connection);
+        }
+        holdVibrationReplies = false;
+        serial->setText("HGMOCK000003");
         delete extension;
         extension = nullptr;
         state["serial"] = "HGMOCK000003";

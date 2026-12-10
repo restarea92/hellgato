@@ -170,16 +170,25 @@ public:
     }
 
     void configure(const QJsonObject &config) {
-        ++configEpoch_;
-        revokeFastInput();
-        vibrationPending_ = false;
         config_ = config;
-        state_ = QJsonObject();
+        resetDeviceState();
         refresh();
         readState();
     }
 
 private:
+    void resetDeviceState() {
+        ++configEpoch_;
+        revokeFastInput();
+        state_ = QJsonObject();
+        vibrationPending_ = false;
+        for (const auto &entry : controls_) {
+            entry->pendingValue = -1;
+            entry->editing = false;
+            entry->vibrationError = false;
+        }
+    }
+
     QString labelText() const {
         return QLocale().language() == QLocale::Korean ? QString::fromUtf8("노브 밝기:") : QStringLiteral("Knob brightness:");
     }
@@ -600,13 +609,10 @@ private:
                 }
             }
             if (config_["token"].toString() != token || config_["serial"].toString() != serial) {
-                ++configEpoch_;
                 config_["token"] = token;
                 config_["endpoint"] = next["endpoint"];
                 config_["serial"] = serial;
-                state_ = QJsonObject();
-                revokeFastInput();
-                for (const auto &entry : controls_) { entry->pendingValue = -1; entry->editing = false; }
+                resetDeviceState();
                 readState();
             }
         }
