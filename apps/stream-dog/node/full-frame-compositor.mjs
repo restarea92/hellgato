@@ -186,7 +186,7 @@ export class FullFrameCompositor {
     }
     return { changed: this.#revision !== previous, visibleChanged: this.#revision !== previous, revision: this.#revision, overlayActive: false };
   }
-  snapshot() {
+  snapshot({ includeStrip = true } = {}) {
     const { width, height, strip } = this.#layout;
     const data = this.overlayActive ? Buffer.from(this.#overlay) : Buffer.alloc(width * height * 3);
     if (!this.overlayActive) {
@@ -196,7 +196,7 @@ export class FullFrameCompositor {
       if (strip) paintSurface(data, width, this.#strip, strip.logicalWidth, strip.logicalHeight, this.#stripContentRect);
     }
     return { revision: this.#revision, width, height, data, overlayActive: this.overlayActive,
-      strip: strip ? { width: strip.logicalWidth, height: strip.logicalHeight, data: Buffer.from(this.#strip) } : null };
+      strip: includeStrip && strip ? { width: strip.logicalWidth, height: strip.logicalHeight, data: Buffer.from(this.#strip) } : null };
   }
 }
 
