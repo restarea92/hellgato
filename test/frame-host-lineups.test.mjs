@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
-import { createHostLineupVerifier, hasPreparedHostLineups, prepareHostLineups } from '../apps/stream-dog/node/frame-host-lineups.mjs';
+import { createHostLineupVerifier, hasPreparedHostLineups, prepareHostLineups, requestDesktopHostRestart } from '../apps/stream-dog/node/frame-host-lineups.mjs';
 
 test('host preparation includes persistent UI startup without storing the runtime token', async t => {
   const stateDir = await mkdtemp(join(tmpdir(), 'host-ui-test-'));
@@ -188,4 +189,23 @@ test('a cold launch uses a persisted receipt until a prepared file is removed or
   assert.equal(await first(lineup), false);
   await writeFile(paths['version.dll'], 'version.dll');
   assert.equal(await coldStart()(lineup), false);
+});
+
+test('desktop host restarts require confirmation for the current request', async () => {
+  const replies = new PassThrough();
+  const requests = new PassThrough();
+  let fail = false;
+  requests.on('data', bytes => {
+    const { event, request, ...extra } = JSON.parse(bytes);
+    assert.equal(event, 'restart-configured-host');
+    assert.deepEqual(extra, {});
+    replies.write(JSON.stringify({ request: request - 1, error: 'stale reply' }) + '\n');
+    replies.write(JSON.stringify({ request, error: fail ? 'Access denied' : null }) + '\n');
+  });
+  await requestDesktopHostRestart(replies, requests);
+  fail = true;
+  await assert.rejects(requestDesktopHostRestart(replies, requests), /Access denied/);
+  requests.removeAllListeners('data');
+  requests.once('data', () => replies.end());
+  await assert.rejects(requestDesktopHostRestart(replies, requests), /did not confirm/);
 });
