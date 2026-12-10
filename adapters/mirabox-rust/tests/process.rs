@@ -148,6 +148,9 @@ fn a_declared_grid_uses_its_own_canvas_and_control_count() {
         json!([750, 240, 120, 120])
     );
     assert_eq!(result["capabilities"]["dials"], 3);
+    profile["layout"]["display"]["strip"] =
+        json!({"x":0,"y":360,"width":900,"height":120,"logicalWidth":800,"logicalHeight":100});
+    profile["layout"]["display"]["height"] = json!(480);
     let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
         .args(["--n4-profile", &profile.to_string(), "--fake"])
         .stdin(Stdio::piped())
@@ -156,7 +159,7 @@ fn a_declared_grid_uses_its_own_canvas_and_control_count() {
         .unwrap();
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 85)
-        .encode_image(&RgbImage::new(900, 360))
+        .encode_image(&RgbImage::new(900, 480))
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     writeln!(
@@ -165,7 +168,8 @@ fn a_declared_grid_uses_its_own_canvas_and_control_count() {
         json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}})
     )
     .unwrap();
-    writeln!(input, "{}", json!({"id":2,"method":"frame","params":{"width":900,"height":360,"jpeg":STANDARD.encode(jpeg)}})).unwrap();
+    writeln!(input, "{}", json!({"id":2,"method":"frame","params":{"width":900,"height":480,"jpeg":STANDARD.encode(jpeg)}})).unwrap();
+    writeln!(input, "{}", json!({"id":3,"method":"discover"})).unwrap();
     drop(input);
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
@@ -175,6 +179,13 @@ fn a_declared_grid_uses_its_own_canvas_and_control_count() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(messages[2]["result"]["status"], "applied");
+    assert_eq!(messages[0]["capabilities"]["touch"], false);
+    let capabilities = &messages[3]["result"]["devices"][0]["capabilities"];
+    assert!(capabilities.get("touch").is_none());
+    assert!(capabilities["displays"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"id":"touch","width":800,"height":100,"format":"jpeg","partial":true})));
     profile["layout"]["dialInputs"][0][0] = json!(1);
     assert!(!describe(&profile).status.success());
 }
