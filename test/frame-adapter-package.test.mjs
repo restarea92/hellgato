@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,11 +66,42 @@ test('hga review warns for DLLs, pins the reviewed bytes and installs an indepen
   assert.throws(()=>inspectAdapterPackage(join(f.root,'broken.hga')));
 });
 
-test('hga rejects traversal and native special entries before extraction', async t=>{
-  const f=await adapterFixture(t),path=join(f.root,'adapter.hga');packAdapter(f.root,path);
-  const original=readFileSync(path);const changed=Buffer.from(original);
-  for(let at=0;at<changed.length-46;at++)if(changed.readUInt32LE(at)===0x02014b50){const length=changed.readUInt16LE(at+28);if(length>=3){changed.write('../',at+46);break;}}
-  writeFileSync(join(f.root,'unsafe.hga'),changed);assert.throws(()=>inspectAdapterPackage(join(f.root,'unsafe.hga')),/unsafe/);
+async function adapterPackageEntryFixture(t) {
+  const { root } = await adapterFixture(t);
+  const path = join(root, 'adapter.hga');
+  packAdapter(root, path);
+  const bytes = readFileSync(path);
+  const end = bytes.length - 22;
+  assert.equal(bytes.readUInt32LE(end), 0x06054b50);
+  const entry = bytes.readUInt32LE(end + 16);
+  assert.equal(bytes.readUInt32LE(entry), 0x02014b50);
+  assert.equal(bytes.toString('utf8', entry + 46, entry + 46 + bytes.readUInt16LE(entry + 28)), 'adapter.json');
+  return { root, path, bytes, entry };
+}
+
+function assertPackageRejectedBeforeExtraction({ root, path, bytes }) {
+  writeFileSync(path, bytes);
+  const destination = join(root, 'installed');
+  mkdirSync(destination);
+  const expectedError = { message: 'Adapter contains an unsafe, duplicate or special file' };
+  assert.throws(() => inspectAdapterPackage(path), expectedError);
+  const packageHash = createHash('sha256').update(bytes).digest('hex');
+  assert.throws(() => installAdapterPackage(path, destination, packageHash), expectedError);
+  assert.deepEqual(readdirSync(destination), []);
+}
+
+test('hga rejects traversal names before extraction', async t => {
+  const fixture = await adapterPackageEntryFixture(t);
+  fixture.bytes.write('../', fixture.entry + 46);
+  assertPackageRejectedBeforeExtraction(fixture);
+});
+
+test('hga rejects a special file mode on an otherwise regular entry before extraction', async t => {
+  const fixture = await adapterPackageEntryFixture(t);
+  const unixFifoMode = 0o010644;
+  // The upper half of the ZIP external attributes stores the Unix file type and permissions.
+  fixture.bytes.writeUInt16LE(unixFifoMode, fixture.entry + 40);
+  assertPackageRejectedBeforeExtraction(fixture);
 });
 
 test('the running manager reviews in a worker, requires confirmation and keeps user trust separate',async t=>{
