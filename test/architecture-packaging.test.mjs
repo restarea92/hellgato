@@ -34,16 +34,26 @@ test('Windows staging binds SDK versions, exact files and source identity', () =
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('Windows staging refuses untracked files and workspace links', t => {
+test('Windows staging refuses untracked files', t => {
   const root = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(resolve(root, 'unexpected.exe'), 'unapproved');
+  assert.throws(() => verifyWindowsSdkStage(root), /inventory\/digest mismatch/);
+});
+
+test('Windows staging refuses workspace links', t => {
+  const root = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const windows = process.platform === 'win32';
+  const target = windows ? 'node_modules' : 'legacy-server.mjs';
   try {
-    writeFileSync(resolve(root, 'unexpected.exe'), 'unapproved');
-    assert.throws(() => verifyWindowsSdkStage(root), /inventory\/digest mismatch/);
-    rmSync(resolve(root, 'unexpected.exe'));
-    try { symlinkSync(resolve(root, 'legacy-server.mjs'), resolve(root, 'link.mjs')); }
-    catch (error) { if (error.code === 'EPERM') { t.diagnostic('Symlink creation unavailable on this host'); return; } throw error; }
-    assert.throws(() => verifyWindowsSdkStage(root), /links/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    symlinkSync(resolve(root, target), resolve(root, 'workspace-link'), windows ? 'junction' : 'file');
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) throw error;
+    t.skip(`Workspace link creation is unavailable (${error.code})`);
+    return;
+  }
+  assert.throws(() => verifyWindowsSdkStage(root), { message: 'Windows SDK staging cannot include links' });
 });
 
 test('Windows-only SDK staging stays internal and mixed plans preserve npm intent', async () => {
