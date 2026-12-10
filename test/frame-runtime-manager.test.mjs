@@ -696,7 +696,7 @@ test('persistent legacy settings preserve paired IDs after temporary IPC configu
 
 
 test('native virtual input uses the selected session and rejects out-of-range key, touch and dial data',async t=>{
-  const f=await managerFixture(t);await f.manager.command('discover',{adapterId:f.manifest.id});
+  const f=await managerFixture(t, { knobBrightness: true });await f.manager.command('discover',{adapterId:f.manifest.id});
   await f.manager.command('settings', { virtualDeviceEnabled: true });
   const params={adapterId:f.manifest.id,deviceId:f.devices[0].id};await f.manager.command('select',params);await f.manager.command('connect');
   await until(()=>f.manager.getState().runtime.state==='running');
@@ -704,6 +704,21 @@ test('native virtual input uses the selected session and rejects out-of-range ke
   assert.equal(f.inputs.length,4);assert.equal(f.inputs[1].state,'up');
   for(const input of [{type:'key',index:10,state:'down'},{type:'dial',index:4,kind:'pulse'},{type:'touch',gesture:'tap',x:800,y:0}])await assert.rejects(f.manager.command('virtual-input',{...params,input}),/Invalid virtual/);
   assert.equal(f.inputs.length,4);
+
+  await writeFile(join(f.root, 'worker.bin'), 'changed fixture executable');
+  const checked = await f.manager.command('check-adapters');
+  assert.equal(checked.adapters[0].available, false);
+  assert.equal(f.manager.nativeState().knobBrightnessSupported, true);
+  const input = { type: 'key', index: 9, state: 'down' };
+  await f.manager.command('virtual-input', { ...params, input });
+  assert.deepEqual(f.inputs.at(-1), input);
+
+  await f.manager.command('settings', { keepConnected: false });
+  await until(() => f.manager.getState().runtime.state === 'waiting');
+  assert.match(f.manager.getState().runtime.error, /Adapter artifact digest mismatch/);
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.manager.nativeState().knobBrightnessSupported, false);
+  await assert.rejects(f.manager.command('virtual-input', { ...params, input }), /Virtual device is not connected/);
 });
 
 test('only a bundled replacement may take over a matching individual device', async t => {

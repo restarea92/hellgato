@@ -1,5 +1,5 @@
 import { createHostLineupVerifier, prepareHostLineups } from './frame-host-lineups.mjs';
-import { encodeLineups, hostKnobBrightness, modelIdForProduct } from './frame-lineup-config.mjs';
+import { collectDeviceLineups, encodeLineups, hostKnobBrightness, modelIdForProduct } from './frame-lineup-config.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -31,6 +31,12 @@ const HOST_INPUT_INTERVAL_MS = 50;
 const FAST_INPUT_PRESETS_MS = [0.125, DEFAULT_FAST_INPUT_INTERVAL_MS, HOST_INPUT_INTERVAL_MS];
 const validFastInputInterval = value => FAST_INPUT_PRESETS_MS.includes(value);
 const newChildSerial = () => `HGMOCK${String(randomBytes(3).readUIntBE(0, 3) % 999999 + 1).padStart(6, '0')}`;
+
+function nativeAdapterControls(adapter) {
+  const { lineup, protocol, config } = adapter.target;
+  return { hostModelId: lineup?.modelId ?? (protocol === 'virtual-usb' ? modelIdForProduct(config.productId) : ''),
+    knobBrightnessSupported: hostKnobBrightness(adapter) };
+}
 
 function migrateFastInputInterval(settings) {
   if (!Object.hasOwn(settings, 'fastInputIntervalMs')) {
@@ -95,6 +101,8 @@ export class FrameRuntimeManager {
   #children = new Map();
   #hostWarnings = [];
   #lineups = [];
+  #adapterControls;
+  #sessionTarget;
   #fastInputReport;
   #backups = { serial: null, entries: [], busy: false, error: null, lastPath: null };
   #backupTask = Promise.resolve();
@@ -160,12 +168,15 @@ export class FrameRuntimeManager {
       if (installed && installed.source !== 'official' && installed.manifestPath !== entry.manifestPath) continue;
       this.#registry.register(path, { source: 'official' });
     }
-    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
+    this.#refreshAdapters();
     if (adapterRegistry && !this.#adapters.some(adapter => adapter.id === settings.selectedAdapterId)) {
       settings.connectionDesired = false;
     }
     this.#supervisor = new FrameSessionSupervisor({ start: context => this.#start(context), retryMs: config.retryMs });
-    this.#supervisor.on('state', () => this.#publish());
+    this.#supervisor.on('state', ({ state }) => {
+      if (state !== 'running') this.#sessionTarget = undefined;
+      this.#publish();
+    });
     if (!config.fleetChild && settings.linkedSessions) {
       settings.linkedSessions = settings.linkedSessions.filter(record => this.#link(record));
     }
@@ -211,8 +222,15 @@ export class FrameRuntimeManager {
     settings.knownDevices = structuredClone(devices);
     writeRuntimeJson(this.#config.settingsPath, settings);
   }
+  #refreshAdapters() {
+    this.#adapters = this.#registry.list();
+    const adapters = this.#registry.availableAdapters();
+    this.#lineups = collectDeviceLineups(adapters);
+    this.#adapterControls = new Map(adapters.map(adapter => [adapter.id, nativeAdapterControls(adapter)]));
+    for (const child of this.#children.values()) child.#adapterControls = this.#adapterControls;
+  }
   #saveAdapterRegistry() {
-    this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups();
+    this.#refreshAdapters();
     this.#save();
     for (const child of this.#children.values()) {
       child.#adapters = this.#adapters; child.#lineups = this.#lineups;
@@ -305,19 +323,16 @@ export class FrameRuntimeManager {
       return owner?.nativeState() ?? { serial, available: false, connected: false };
     }
     const session = this.#sessionState;
-    let hostModelId = '', knobBrightnessSupported = false;
-    try {
-      const adapter = this.#registry.resolve(this.#settings.selectedAdapterId);
-      hostModelId = adapter.target.lineup?.modelId ??
-        (adapter.target.protocol === 'virtual-usb' ? modelIdForProduct(adapter.target.config.productId) : '');
-      knobBrightnessSupported = hostKnobBrightness(adapter);
-    } catch { /* A removed package cannot declare host controls. */ }
-    const physical = session?.deviceConnected === true && this.#supervisor.status().state === 'running';
+    const { state, desired } = this.#supervisor.status();
+    const running = state === 'running';
+    const { hostModelId = '', knobBrightnessSupported = false } =
+      this.#sessionTarget?.controls ?? this.#adapterControls.get(this.#settings.selectedAdapterId) ?? {};
+    const physical = session?.deviceConnected === true && running;
     const available = physical && session.knobBrightnessSupported === true;
     const vibration = physical && session.vibrationSupported === true;
     return { serial: this.#settings.identity.childSerial, model: session?.modelId ?? '', hostModelId, knobBrightnessSupported,
-      connected: session?.deviceConnected === true || this.#settings.keepConnected && session?.networkListening === true && this.#supervisor.status().state === 'running', hostConnected: session?.hostConnected === true,
-      networkListening: session?.networkListening === true, connectionDesired: this.#supervisor.status().desired,
+      connected: session?.deviceConnected === true || this.#settings.keepConnected && session?.networkListening === true && running, hostConnected: session?.hostConnected === true,
+      networkListening: session?.networkListening === true, connectionDesired: desired,
       fastInputIntervalMs: this.#nativeFastInputInterval(),
       available, capabilities: { knobBrightness: available, vibration },
       knobBrightness: session?.knobBrightness ?? this.#settings.knobBrightness ?? this.#settings.brightness,
@@ -369,9 +384,12 @@ export class FrameRuntimeManager {
       host: this.#config.host, hostProbe: this.#config.hostProbe, port: this.#config.port, childPort: this.#config.childPort,
       logPath: resolve(this.#config.stateDir, 'frame-events.jsonl'), resultPath: resolve(this.#config.stateDir, 'last-session.json') };
     const start = this.#createSession ?? (await import('./frame-session.mjs')).startFullFrameSession;
-    return start(sessionConfig, { fake: this.#config.fake === true, sharedPreview: this.#preview, signal,
+    const sessionTarget = { geometry: { ...target.geometry }, controls: nativeAdapterControls(adapter) };
+    const session = await start(sessionConfig, { fake: this.#config.fake === true, sharedPreview: this.#preview, signal,
       getVibrationSetting: deviceId => this.#settings.vibrationByDevice[JSON.stringify([adapter.id, deviceId])] ?? null,
       onFrame: frame => { this.#frame = { ...frame, sequence: ++this.#frameSequence }; }, onState: state => { this.#sessionState = state; } });
+    if (!signal.aborted) this.#sessionTarget = sessionTarget;
+    return session;
   }
   #legacyUsbSelection() {
     return this.#config.hostTransport === 'usb' && !this.#config.fake && this.#settings.selectedAdapterId === 'mirabox' &&
@@ -517,7 +535,9 @@ export class FrameRuntimeManager {
         if (!this.#settings.virtualDeviceEnabled && !(params.input?.type === 'key' && params.input.state === 'up')) throw new Error('Virtual device is disabled');
         const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
         if (!owner) throw new Error('Unknown virtual device');
-        const event = params.input, geometry = owner.#registry.resolve(params.adapterId).target.geometry;
+        const geometry = owner.#sessionTarget?.geometry;
+        if (!geometry) throw new Error('Virtual device is not connected');
+        const event = params.input;
         if (!event || !['key', 'dial', 'touch'].includes(event.type)) throw new Error('Invalid virtual input');
         if (event.type === 'key' && (!Number.isInteger(event.index) || event.index < 0 || event.index >= geometry.keyCount || !['down', 'up'].includes(event.state))) throw new Error('Invalid virtual key');
         if (event.type === 'dial' && (!Number.isInteger(event.index) || event.index < 0 || event.index >= geometry.encoderCount || !['rotate', 'pulse'].includes(event.kind) || event.kind === 'rotate' && (!Number.isInteger(event.delta) || !event.delta || Math.abs(event.delta) > 30))) throw new Error('Invalid virtual dial');
@@ -707,7 +727,7 @@ export class FrameRuntimeManager {
           removeInstalledPackage(destination, previous);
         return { adapterId: adapter.id };
       }
-      case 'check-adapters': this.#adapters = this.#registry.list(); this.#lineups = this.#registry.lineups(); return this.getState();
+      case 'check-adapters': this.#refreshAdapters(); return this.getState();
       case 'register': {
         if (this.#adapters.some(adapter => adapter.source === 'official' && adapter.manifestPath === params.path)) throw new Error('Bundled adapters are managed by the app');
         const adapter = await this.#registerAdapter(params.path);
@@ -758,8 +778,8 @@ export class FrameRuntimeManager {
         this.#devices = this.#withPairedDevices(discovered, false);
         this.#save();
         return { devices: structuredClone(this.#devices) }; }
-      case 'select':
-        this.#registry.resolve(params.adapterId);
+      case 'select': {
+        const adapter = this.#registry.resolve(params.adapterId);
         if (this.#config.hostTransport === 'usb' && this.#settings.selectedDeviceId &&
             (this.#settings.selectedDeviceId !== params.deviceId || this.#settings.selectedAdapterId !== params.adapterId)) {
           throw new Error('This USB serial is already paired to another device');
@@ -768,7 +788,9 @@ export class FrameRuntimeManager {
         await this.#supervisor.disconnect();
         this.#settings.connectionDesired = false;
         this.#settings.selectedAdapterId = params.adapterId; this.#settings.selectedDeviceId = params.deviceId;
+        this.#adapterControls.set(adapter.id, nativeAdapterControls(adapter));
         this.#preview?.update({ frameJpeg: null }); this.#save(); break;
+      }
       case 'connect':
         this.#registry.resolve(this.#settings.selectedAdapterId);
         if (!this.#settings.selectedDeviceId) throw new Error('Select a discovered device');
