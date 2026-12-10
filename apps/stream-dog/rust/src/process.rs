@@ -2,9 +2,10 @@ use crate::http;
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -13,7 +14,7 @@ use std::os::windows::process::CommandExt;
 
 pub struct CoreProcess {
     child: Child,
-    _stdin: Option<ChildStdin>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
     pub endpoint: String,
     pub token: String,
     stopped: bool,
@@ -113,6 +114,20 @@ impl CoreProcess {
                 .ok_or("Invalid service configuration")?
                 .remove("nativeUi");
         }
+        let restart_host = if cfg!(windows) && !fake && config["hostTransport"] == "usb" {
+            let executable = Path::new(
+                config["host"]["executable"]
+                    .as_str()
+                    .ok_or("Missing configured Stream Deck executable")?,
+            );
+            if !executable.is_absolute() {
+                return Err("Stream Deck executable must have an absolute path".into());
+            }
+            Some(executable.to_path_buf())
+        } else {
+            None
+        };
+        config["desktopRestartsHost"] = serde_json::json!(restart_host.is_some());
         fs::create_dir_all(state_dir).map_err(|error| error.to_string())?;
         let config_path = state_dir.join("runtime-config.json");
         fs::write(
@@ -140,7 +155,8 @@ impl CoreProcess {
                 return Err(error);
             }
         };
-        let stdin = child.stdin.take();
+        let stdin = Arc::new(Mutex::new(child.stdin.take()));
+        let reply_pipe = Arc::clone(&stdin);
         let stdout = child.stdout.take().ok_or("Missing runtime output")?;
         let stderr = child.stderr.take().ok_or("Missing runtime diagnostics")?;
         let (ready_sender, ready_receiver) = std::sync::mpsc::sync_channel(1);
@@ -152,6 +168,23 @@ impl CoreProcess {
                 if let Ok(value) = serde_json::from_str::<Value>(&line) {
                     if value["event"] == "service-ready" || value["event"] == "service-failed" {
                         let _ = ready_sender.try_send(value);
+                    } else if value["event"] == "restart-configured-host" {
+                        if let (Some(host), Some(request)) =
+                            (&restart_host, value["request"].as_u64())
+                        {
+                            // Only the configured GUI host belongs outside the runtime job.
+                            let result = Command::new(host)
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn();
+                            let reply = serde_json::json!({
+                                "request": request, "error": result.err().map(|error| error.to_string())
+                            });
+                            if let Some(input) = reply_pipe.lock().unwrap().as_mut() {
+                                let _ = writeln!(input, "{reply}");
+                            }
+                        }
                     }
                 }
             }
@@ -196,7 +229,7 @@ impl CoreProcess {
         };
         Ok(Self {
             child,
-            _stdin: stdin,
+            stdin,
             stopped: false,
             endpoint: descriptor["endpoint"].as_str().unwrap().into(),
             token: descriptor["token"]
@@ -220,7 +253,7 @@ impl CoreProcess {
             &self.token,
             Some(("shutdown", &serde_json::json!({}))),
         );
-        self._stdin.take();
+        self.stdin.lock().unwrap().take();
         let deadline = Instant::now() + Duration::from_secs(6);
         while self.child.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));

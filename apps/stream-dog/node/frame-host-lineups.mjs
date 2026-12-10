@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeLineups } from './frame-lineup-config.mjs';
@@ -106,7 +107,32 @@ async function launchHost(executable) {
   child.unref();
 }
 
-export async function prepareHostLineups(config, adapters, { run = execute, start = launchHost } = {}) {
+let nextRestartRequest = 0;
+
+export async function requestDesktopHostRestart(input = process.stdin, output = process.stdout) {
+  const request = ++nextRestartRequest;
+  const replies = createInterface({ input });
+  const lines = replies[Symbol.asyncIterator]();
+  const timeout = setTimeout(() => replies.close(), 10000);
+  try {
+    output.write(JSON.stringify({ event: 'restart-configured-host', request }) + '\n');
+    for await (const line of lines) {
+      const reply = JSON.parse(line);
+      if (reply.request !== request) continue;
+      if (reply.error === null) return;
+      throw new Error(`Could not restart Stream Deck: ${reply.error}`);
+    }
+    throw new Error('The desktop app did not confirm the Stream Deck restart');
+  } finally {
+    clearTimeout(timeout);
+    replies.close();
+    // Closing readline pauses the pipe. Keep listening for the desktop owner's EOF.
+    input.resume();
+  }
+}
+
+export async function prepareHostLineups(config, adapters, { run = execute,
+  start = config.desktopRestartsHost ? () => requestDesktopHostRestart() : launchHost } = {}) {
   if (!config.hostPreparation) return;
   const { command, proxy, plan } = config.hostPreparation;
   const { executable, executableSha256 } = config.host;
