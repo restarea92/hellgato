@@ -159,6 +159,7 @@ export async function runAdapterConformance(adapter, options) {
     }
     const report = { adapterId: adapter.descriptor.id, checks: [], physicalHardwareVerified: false };
     const unsubscribers = [];
+    const errors = [];
     let opened = false;
     try {
         await adapter.preflight?.({ signal: options.signal });
@@ -195,17 +196,35 @@ export async function runAdapterConformance(adapter, options) {
             report.checks.push('control-contract');
         }
     }
-    finally {
-        for (const unsubscribe of unsubscribers.reverse())
-            unsubscribe();
+    catch (error) {
+        errors.push(error);
+    }
+    for (const unsubscribe of unsubscribers.reverse()) {
         try {
-            if (opened)
-                await adapter.close();
+            await unsubscribe();
         }
-        finally {
-            await adapter.stop?.();
+        catch (error) {
+            errors.push(error);
         }
     }
+    if (opened) {
+        try {
+            await adapter.close();
+        }
+        catch (error) {
+            errors.push(error);
+        }
+    }
+    try {
+        await adapter.stop?.();
+    }
+    catch (error) {
+        errors.push(error);
+    }
+    if (errors.length === 1)
+        throw errors[0];
+    if (errors.length > 1)
+        throw new AggregateError(errors, 'Multiple adapter conformance failures');
     report.checks.push('cleanup');
     return report;
 }
