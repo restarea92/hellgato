@@ -236,6 +236,24 @@ test('button and non-N4 adapter conformance clean up and do not claim physical v
   }
 });
 
+test('conformance preserves check and teardown errors and releases each acquired resource', async () => {
+  const adapter = createButtonSimulator();
+  const openError = new Error('partial open');
+  const unsubscribeError = new Error('unsubscribe failed');
+  const calls = [];
+  adapter.onState = () => () => { calls.push('state'); throw unsubscribeError; };
+  adapter.onInput = () => () => { calls.push('input'); };
+  adapter.open = async () => { throw openError; };
+  adapter.close = async () => { calls.push('close'); };
+  adapter.stop = async () => { calls.push('stop'); };
+  await assert.rejects(runAdapterConformance(adapter, { deviceId: adapter.device.id }), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [openError, unsubscribeError]);
+    return true;
+  });
+  assert.deepEqual(calls, ['state', 'input', 'close', 'stop']);
+});
+
 test('N4 binding is explicit, pulse-only and marked hardware-gated', () => {
   assert.throws(() => createN4ProMappingProfile(), /virtualSerial/);
   const profile = createN4ProMappingProfile({ virtualSerial: 'EXPLICITDOCK', childSerial: 'EXPLICITCHILD' });

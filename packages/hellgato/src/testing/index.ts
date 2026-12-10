@@ -155,6 +155,7 @@ export async function runAdapterConformance(adapter: Adapter, options: Operation
   }
   const report: { adapterId: string; checks: string[]; physicalHardwareVerified: false } = { adapterId: adapter.descriptor.id, checks: [], physicalHardwareVerified: false };
   const unsubscribers: Array<() => void> = [];
+  const errors: unknown[] = [];
   let opened = false;
   try {
     await adapter.preflight?.({ signal: options.signal }); report.checks.push('preflight');
@@ -174,10 +175,18 @@ export async function runAdapterConformance(adapter: Adapter, options: Operation
     report.checks.push('explicit-open');
     if (options.output) { assertDisplayFrame(options.output); await adapter.setOutput(options.output); report.checks.push('output-contract'); }
     if (options.control) { assertControlCommand(options.control); await adapter.setControl(options.control); report.checks.push('control-contract'); }
-  } finally {
-    for (const unsubscribe of unsubscribers.reverse()) unsubscribe();
-    try { if (opened) await adapter.close(); } finally { await adapter.stop?.(); }
+  } catch (error) {
+    errors.push(error);
   }
+  for (const unsubscribe of unsubscribers.reverse()) {
+    try { await unsubscribe(); } catch (error) { errors.push(error); }
+  }
+  if (opened) {
+    try { await adapter.close(); } catch (error) { errors.push(error); }
+  }
+  try { await adapter.stop?.(); } catch (error) { errors.push(error); }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, 'Multiple adapter conformance failures');
   report.checks.push('cleanup');
   return report;
 }
