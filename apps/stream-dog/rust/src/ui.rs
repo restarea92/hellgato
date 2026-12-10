@@ -753,6 +753,22 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                 if self.button(ui, button, label, available) {
                                     actions.push(Action::Api(command, device_params(device, json!({}))));
                                 }
+                                if session["legacyUsbPairing"] == true {
+                                    ui.label("기기를 검색하고 실물 기기를 선택한 뒤 기존 설정으로 연결하세요.");
+                                }
+                                if session.is_null() && string(device, "id").starts_with("n4-serial-") {
+                                    for previous in std::iter::once(value).chain(value["sessions"].as_array().into_iter().flatten())
+                                        .filter(|previous| previous["legacyUsbPairing"] == true &&
+                                            previous["settings"]["selectedAdapterId"] == device["adapterId"]) {
+                                        let settings = &previous["settings"];
+                                        let serial = string(&settings["identity"], "childSerial");
+                                        let label = format!("기존 기기 {serial}의 설정으로 연결");
+                                        if self.button(ui, &format!("reuse-{serial}"), &label, available) {
+                                            actions.push(Action::Api("connect-device", device_params(device,
+                                                json!({"previousSerial":serial}))));
+                                        }
+                                    }
+                                }
                                 if let Some(error)=session["runtime"]["error"].as_str(){ui.colored_label(ERROR,local_error(error));}
                                 if let Some(firmware)=session["firmware"].as_str(){ui.weak(format!("펌웨어  {firmware}"));}
                                 if show_virtual {

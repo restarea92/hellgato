@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FrameRuntimeManager } from '../apps/stream-dog/node/frame-runtime-manager.mjs';
 import { FrameAdapterRegistry } from '../apps/stream-dog/node/frame-adapter-registry.mjs';
@@ -129,36 +129,121 @@ test('new official lineup ignores an unavailable saved adapter during collision 
   assert.equal(registry.list().find(adapter => adapter.id === stale.manifest.id)?.available, false);
 });
 
-test('USB startup preserves the virtual serial while moving a single legacy device pairing to its serial ID', async t => {
+test('USB discovery preserves legacy pairings until the user selects a physical device', async t => {
   const fixture = await adapterFixture(t, 'mirabox');
   fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
   fixture.manifest.hostTarget.config.productId = 1;
   await fixture.save();
-  const settingsPath = join(fixture.root, 'settings.json');
-  const legacyId = `n4-${'a'.repeat(64)}`, serialId = `n4-serial-${'b'.repeat(64)}`;
-  const previous = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
-    builtInAdapters: [fixture.path], fake: true }, { discover: async () => [{ id: legacyId, adapterId: 'mirabox' }] });
-  await previous.command('discover', { adapterId: 'mirabox' });
-  await previous.command('select', { adapterId: 'mirabox', deviceId: legacyId });
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path] };
+  const adapterId = 'mirabox';
+  const legacyId = `n4-${'a'.repeat(64)}`, originalId = `n4-serial-${'b'.repeat(64)}`, otherId = `n4-serial-${'c'.repeat(64)}`;
+  const descriptor = id => ({ id, adapterId, displayName: 'Mirabox N4 Pro E', modelId: 'n4-pro' });
+  const vibrationKey = id => JSON.stringify([adapterId, id]);
+  const previous = new FrameRuntimeManager(config, { discover: async () => [descriptor(legacyId)] });
+  await previous.command('discover', { adapterId });
+  await previous.command('select', { adapterId, deviceId: legacyId });
   await previous.close();
-  const saved = JSON.parse(await readFile(settingsPath, 'utf8'));
+  const saved = JSON.parse(await readFile(config.settingsPath, 'utf8'));
   saved.connectionDesired = true;
-  saved.vibrationByDevice[JSON.stringify(['mirabox', legacyId])] = false;
-  await writeFile(settingsPath, JSON.stringify(saved));
-  const starts = [], done = deferred();
-  const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath,
-    builtInAdapters: [fixture.path], hostTransport: 'usb' }, {
-    discover: async () => [{ id: serialId, adapterId: 'mirabox' }],
-    checkUsbClient: async () => join(fixture.root, 'usbip.exe'),
-    createSession: async config => { starts.push(config); return { stop: async () => done.resolve(), completion: done.promise }; },
-  });
+  saved.knobBrightness = 31;
+  saved.vibrationByDevice[vibrationKey(legacyId)] = false;
+  await writeFile(config.settingsPath, JSON.stringify(saved));
+
+  let attached = [descriptor(otherId)];
+  const starts = [];
+  config.hostTransport = 'usb';
+  const dependencies = { discover: async () => attached, checkUsbClient: async () => 'usbip.exe',
+    createSession: async config => {
+      starts.push(config);
+      const done = deferred();
+      return { stop: async () => done.resolve(), completion: done.promise };
+    } };
+  let manager = new FrameRuntimeManager(config, dependencies);
   t.after(() => manager.close());
   manager.resume();
-  await until(() => starts.length === 1);
-  assert.equal(starts[0].deviceId, serialId);
-  assert.equal(manager.getState().settings.identity.childSerial, saved.identity.childSerial);
-  assert.equal(manager.getState().settings.vibrationByDevice[JSON.stringify(['mirabox', serialId])], false);
-  assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).selectedDeviceId, serialId);
+  await until(() => manager.getState().runtime.state === 'running');
+  assert.equal(starts[0].deviceId, legacyId);
+  assert.deepEqual(starts[0].knownDevice, descriptor(legacyId));
+  await manager.command('discover', { adapterId });
+  const retained = JSON.parse(await readFile(config.settingsPath, 'utf8'));
+  assert.equal(retained.selectedDeviceId, legacyId);
+  assert.deepEqual(retained.identity, saved.identity);
+  assert.equal(retained.knobBrightness, 31);
+  assert.deepEqual(retained.vibrationByDevice, saved.vibrationByDevice);
+  assert.equal(manager.getState().legacyUsbPairing, true);
+
+  await manager.command('connect-device', { adapterId, deviceId: otherId });
+  await until(() => manager.getState().sessions[0]?.runtime.state === 'running');
+  const other = manager.getState().sessions[0].settings;
+  assert.notEqual(other.identity.childSerial, saved.identity.childSerial);
+  assert.equal(other.knobBrightness, null);
+  assert.deepEqual(other.vibrationByDevice, {});
+  const confirm = deviceId => manager.command('connect-device', { adapterId, deviceId, previousSerial: saved.identity.childSerial });
+  await assert.rejects(confirm(otherId), /unpaired USB device/);
+  await assert.rejects(confirm(originalId), /uniquely identified/);
+  attached = [descriptor(originalId), descriptor(originalId)];
+  await assert.rejects(confirm(originalId), /uniquely identified/);
+  assert.equal(manager.getState().settings.selectedDeviceId, legacyId);
+
+  attached = [descriptor(otherId), descriptor(originalId)];
+  await manager.command('discover', { adapterId });
+  await confirm(originalId);
+  await until(() => manager.getState().runtime.state === 'running');
+  const migrated = JSON.parse(await readFile(config.settingsPath, 'utf8'));
+  assert.equal(migrated.selectedDeviceId, originalId);
+  assert.deepEqual(migrated.identity, saved.identity);
+  assert.equal(migrated.knobBrightness, 31);
+  assert.equal(migrated.vibrationByDevice[vibrationKey(originalId)], false);
+  assert.deepEqual(migrated.knownDevices.map(device => device.id).sort(), [originalId, otherId].sort());
+  await manager.close();
+  starts.length = 0;
+  manager = new FrameRuntimeManager(config, dependencies);
+  manager.resume();
+  await until(() => starts.length === 2);
+  assert.equal(manager.getState().legacyUsbPairing, false);
+  assert.deepEqual(Object.fromEntries(starts.map(config => [config.deviceId, config.target.config.childSerialNumber])),
+    { [originalId]: saved.identity.childSerial, [otherId]: other.identity.childSerial });
+});
+
+test('a linked legacy pairing survives a failed settings write and retries with its own virtual serial', async t => {
+  const fixture = await adapterFixture(t, 'mirabox');
+  const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
+    hostTransport: 'usb', builtInAdapters: [fixture.path] };
+  const adapterId = 'mirabox', legacyId = `n4-${'d'.repeat(64)}`, serialId = `n4-serial-${'e'.repeat(64)}`;
+  let devices = [{ id: 'first', adapterId }, { id: legacyId, adapterId }];
+  const dependencies = { discover: async () => devices, checkUsbClient: async () => 'usbip.exe',
+    createSession: async () => { const done = deferred(); return { stop: done.resolve, completion: done.promise }; } };
+  let manager = new FrameRuntimeManager(config, dependencies);
+  await manager.command('discover', { adapterId });
+  for (const { id } of devices) await manager.command('connect-device', { adapterId, deviceId: id });
+  const [linked] = manager.getState().sessions;
+  await manager.close();
+  const path = join(fixture.root, 'devices', linked.id, 'settings.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  delete saved.knownDevices;
+  await writeFile(path, JSON.stringify(saved));
+  manager = new FrameRuntimeManager(config, dependencies);
+  t.after(() => manager.close());
+  devices = [{ id: serialId, adapterId }];
+  await manager.command('discover', { adapterId });
+  const confirm = () => manager.command('connect-device', { adapterId, deviceId: serialId, previousSerial: saved.identity.childSerial });
+  await rename(path, path + '.saved');
+  await mkdir(path);
+  await assert.rejects(confirm());
+  assert.equal(manager.getState().sessions[0].settings.selectedDeviceId, legacyId);
+  await rmdir(path);
+  await rename(path + '.saved', path);
+  await manager.close();
+  manager = new FrameRuntimeManager(config, dependencies);
+  assert.equal(manager.getState().sessions[0].settings.selectedDeviceId, legacyId);
+  await confirm();
+  const state = manager.getState();
+  assert.equal(state.settings.selectedDeviceId, 'first');
+  assert.equal(state.devices.some(device => device.id === legacyId), false);
+  const migrated = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(migrated.identity, saved.identity);
+  assert.equal(migrated.selectedDeviceId, serialId);
+  assert.deepEqual(migrated.knownDevices, devices);
 });
 
 test('native knob controls authenticate, save only final values and restore the paired device setting', async t => {

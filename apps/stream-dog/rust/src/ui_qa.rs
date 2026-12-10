@@ -414,6 +414,32 @@ mod tests {
         assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
     }
     #[test]
+    fn choosing_a_legacy_pairing_identifies_both_devices() {
+        let context = egui::Context::default();
+        chrome::configure(&context);
+        let mut view = View::new(&context);
+        let mut state = fixture(false);
+        let device_id = format!("n4-serial-{}", "b".repeat(64));
+        let previous_id = format!("n4-{}", "a".repeat(64));
+        state.value["hostTransport"] = json!("usb");
+        state.value["devices"][0]["id"] = json!(device_id);
+        state.value["settings"]["selectedDeviceId"] = json!(previous_id);
+        state.value["legacyUsbPairing"] = json!(true);
+        for _ in 0..3 {
+            draw(&context, &mut view, &state, vec![]);
+        }
+        assert_eq!(
+            click(&context, &mut view, &state, "reuse-HGMOCK000003"),
+            vec![Action::Api("connect-device", json!({
+                "adapterId":"mirabox", "deviceId":device_id, "previousSerial":"HGMOCK000003"
+            }))]
+        );
+        assert_eq!(
+            click(&context, &mut view, &state, "connect"),
+            vec![Action::Api("connect-device", json!({"adapterId":"mirabox","deviceId":device_id}))]
+        );
+    }
+    #[test]
     fn usb_connection_preserves_existing_controller_and_performance_controls() {
         let context = egui::Context::default();
         chrome::configure(&context);

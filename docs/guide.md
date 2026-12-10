@@ -18,6 +18,8 @@ If you use a version older than v0.4.0, download `Hellgato-<version>-Setup.exe` 
 
 Upgrades must preserve Stream Deck profiles and settings, Hellgato settings and device identities, and existing backups in the default backup folder or a location you selected. This includes data created by an older version that a supported version still uses.
 
+Older N4 Pro pairings identify a USB path. After upgrading, discover and select the physical device. If identical units are hard to distinguish, attach only the intended unit for discovery. Choose **기존 기기 …의 설정으로 연결** with the matching virtual serial to reuse its profiles and settings. Choose **연결 (Connect)** to give a new device its own serial and keep the old pairing for later.
+
 ## Everyday use
 
 The sidebar lists devices and connection state. Select a device to see its model, virtual serial, connection controls and stream statistics. Stream Deck owns action assignment, profiles and plugins. The GUI currently uses Korean labels.
