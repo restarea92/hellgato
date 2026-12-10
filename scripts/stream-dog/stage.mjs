@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkoutSdkIdentity, verifyWindowsSdkStage } from '../stage-windows-sdk.mjs';
 
+import n4 from 'hellgato/adapters/mirabox-n4-pro/geometry.json' with { type: 'json' };
 import { installedRuntime, packageName, runtimeVersion } from './pack-windows-runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -67,8 +68,8 @@ export function stageStreamDogRust({ destination, sdk = resolve(root, 'work/stre
   const adapterRoot = resolve(destination, 'adapters/mirabox');
   cpSync(resolve(installedRuntime, 'mirabox/HellgatoMiraboxRustWorker.exe'), resolve(adapterRoot, 'HellgatoMiraboxRustWorker.exe'));
   for (const entry of readdirSync(vendor)) if (/\.dll$/i.test(entry)) cpSync(resolve(vendor, entry), resolve(adapterRoot, 'vendor', entry));
-  const target = { id: 'streamdeck-plus-ten-key', displays: [{ id: 'lcd', width: 800, height: 480, format: 'jpeg', partial: false }],
-    geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4, touchWidth: 800, touchHeight: 100, productName: usbip ? 'Stream Dog N4 Pro' : 'Stream Deck +' },
+  const target = { id: 'streamdeck-plus-ten-key', displays: [{ id: 'lcd', ...n4.canvas, format: 'jpeg', partial: false }],
+    geometry: { ...n4.geometry, keyCount: n4.geometry.rows * n4.geometry.columns, productName: usbip ? 'Stream Dog N4 Pro' : 'Stream Deck +' },
     config: { dockFirmwareVersion: '1.01.016', childFirmwareVersion: '2.00.026', productId: usbip ? 1 : 132 },
     ...(usbip ? { lineup: { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 } } : {}) };
   writeJson(resolve(adapterRoot, 'adapter.json'), { schemaVersion: 1, kind: 'hellgato-frame-adapter', protocolVersion: 1,

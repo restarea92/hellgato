@@ -1,0 +1,8 @@
+{
+  "canvas": { "width": 800, "height": 480 },
+  "geometry": {
+    "rows": 2, "columns": 5,
+    "keyWidth": 120, "keyHeight": 120,
+    "encoderCount": 4, "touchWidth": 800, "touchHeight": 100
+  }
+}

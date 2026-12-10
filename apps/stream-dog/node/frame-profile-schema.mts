@@ -1,3 +1,5 @@
+import n4 from 'hellgato/adapters/mirabox-n4-pro/geometry.json' with { type: 'json' };
+
 function fields(value: unknown, names: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).every(key => names.includes(key));
@@ -42,8 +44,7 @@ export function inspectVirtualProfile(value: unknown) {
       !integer(geometry.touchHeight, 0, 4096) || Boolean(geometry.touchWidth) !== Boolean(geometry.touchHeight))
     throw new TypeError('Invalid virtual USB geometry');
   const { rows, columns, keyWidth, keyHeight, encoderCount, touchWidth, touchHeight } = geometry;
-  if (value.hostTargetRef && (rows !== 2 || columns !== 5 || keyWidth !== 120 || keyHeight !== 120 ||
-      encoderCount !== 4 || touchWidth !== 800 || touchHeight !== 100))
+  if (value.hostTargetRef && Object.entries(n4.geometry).some(([field, expected]) => geometry[field] !== expected))
     throw new TypeError('The bundled ten-key host target requires its exact control geometry');
   const placement = value.layout === undefined ? {} : value.layout;
   if (!fields(placement, ['width', 'height', 'keys', 'strip', 'dials'])) throw new TypeError('Invalid virtual display layout');

@@ -1,4 +1,39 @@
 use std::sync::OnceLock;
+
+#[derive(serde::Deserialize)]
+struct N4Display {
+    canvas: Canvas,
+    geometry: HostGeometry,
+}
+
+#[derive(serde::Deserialize)]
+struct Canvas {
+    width: u32,
+    height: u32,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostGeometry {
+    rows: u16,
+    columns: u16,
+    key_width: u16,
+    key_height: u16,
+    encoder_count: u16,
+    touch_width: u16,
+    touch_height: u16,
+}
+
+fn n4_display() -> &'static N4Display {
+    static DISPLAY: OnceLock<N4Display> = OnceLock::new();
+    DISPLAY.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../packages/hellgato/src/adapters/mirabox-n4-pro/geometry.json"
+        ))
+        .expect("invalid built-in N4 geometry")
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Model {
     Pro,
@@ -119,7 +154,7 @@ impl Model {
         if let Some(layout) = self.profile_layout() {
             return layout.canvas();
         }
-        (800, 480)
+        (n4_display().canvas.width, n4_display().canvas.height)
     }
 }
 
@@ -130,18 +165,51 @@ pub fn descriptor() -> serde_json::Value {
         return layout.descriptor(model.id());
     }
     let (width, height) = model.canvas();
-    let keys: Vec<_> = (0..10)
+    let geometry = &n4_display().geometry;
+    let key_count = geometry.rows * geometry.columns;
+    let pro = model == Model::Pro;
+    let (left, top, row_step, key_width, key_height) = if pro {
+        (3, 3, 172, geometry.key_width, geometry.key_height)
+    } else {
+        (7, 5, 174, 112, 112)
+    };
+    let keys: Vec<_> = (0..key_count)
         .map(|index| {
-            json!({
-                "id": format!("key:{index}"),
-                "rect": [7 + (index % 5) * 169, 5 + (index / 5) * 174, 112, 112],
-                "sourceWidth": 120, "sourceHeight": 120
-            })
+            let x = left + (index % geometry.columns) * 169;
+            let y = top + (index / geometry.columns) * row_step;
+            json!({"id":format!("key:{index}"),"rect":[x,y,key_width,key_height],
+                "sourceWidth":geometry.key_width,"sourceHeight":geometry.key_height})
         })
         .collect();
-    json!({"adapterId":model.id(),"modelId":"n4","protocolVersion":1,"firmware":model.firmware(),"beta":true,"hardwareVerified":false,
+    let strip_rect = [0, 353, width, 112];
+    let [x, y, strip_width, strip_height] = strip_rect;
+    let mut descriptor = json!({
+        "adapterId":model.id(), "modelId":if pro { "n4-pro" } else { "n4" },
+        "protocolVersion":1,"firmware":model.firmware(),
         "layout":{"width":width,"height":height,"rotation":180,"keys":keys,
-            "strip":{"x":0,"y":353,"width":800,"height":112,"logicalWidth":800,"logicalHeight":100},
+            "strip":{"x":x,"y":y,"width":strip_width,"height":strip_height,
+                "logicalWidth":geometry.touch_width,"logicalHeight":geometry.touch_height},
             "dials":[[104,545],[302,545],[500,545],[698,545]]},
-        "capabilities":{"keys":10,"dials":4,"touch":true,"fullFrameOnly":true,"hardwareFullFrame":true,"width":width,"height":height,"maxFrameBytes":crate::MAX_FRAME_BYTES,"format":"jpeg"}})
+        "capabilities":{"keys":key_count,"dials":geometry.encoder_count,"touch":true,
+            "fullFrameOnly":true,"width":width,"height":height,"maxFrameBytes":crate::MAX_FRAME_BYTES,"format":"jpeg"}
+    });
+    if pro {
+        descriptor["verifiedFirmware"] = json!(crate::VERIFIED_PRO_FIRMWARE);
+        let layout = &mut descriptor["layout"];
+        layout["stripRect"] = json!(strip_rect);
+        layout["strip"]["contentFit"] = json!("contain");
+        layout["logicalTouch"] =
+            json!({"width":geometry.touch_width,"height":geometry.touch_height});
+        layout["touchCoordinates"] = json!("normalized-local-strip");
+        let capabilities = &mut descriptor["capabilities"];
+        capabilities["frameRotation"] = json!("caller-supplied-wire-180");
+        capabilities["dialPress"] = json!("pulse");
+        capabilities["dialRelease"] = json!("unavailable");
+        capabilities["verification"] = json!("native-submission-unconfirmed");
+    } else {
+        descriptor["beta"] = json!(true);
+        descriptor["hardwareVerified"] = json!(false);
+        descriptor["capabilities"]["hardwareFullFrame"] = json!(true);
+    }
+    descriptor
 }

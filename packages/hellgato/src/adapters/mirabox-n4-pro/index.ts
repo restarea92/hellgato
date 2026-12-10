@@ -1,6 +1,7 @@
 import type { AdapterDescriptor, MappingProfile } from '@hellgato/core/contracts';
 import type { SidecarOptions, SidecarAdapter, RuntimeManifest } from '../../../index.js';
 import { createSidecarAdapter } from '../../sidecar/index.mjs';
+import n4 from './geometry.json' with { type: 'json' };
 import packageManifest from '../../../package.json' with { type: 'json' };
 import { assertMappingProfile } from '@hellgato/core/contracts';
 
@@ -28,20 +29,20 @@ export function createN4ProMappingProfile(options: { virtualSerial: string; chil
   if (!options || typeof options.virtualSerial !== 'string' || typeof options.childSerial !== 'string') {
     throw new TypeError('N4 mapping requires caller-owned virtualSerial and childSerial');
   }
+  const keyCount = n4.geometry.rows * n4.geometry.columns;
   return assertMappingProfile({
     id: options.id ?? 'mirabox-n4-pro-ten-key', version: '1.0.0',
     target: {
       id: 'streamdeck-plus-ten-key',
-      displays: [{ id: 'lcd', width: 800, height: 480, format: 'jpeg', partial: false }],
-      geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4,
-        touchWidth: 800, touchHeight: 100, productName: 'Stream Deck +' },
+      displays: [{ id: 'lcd', ...n4.canvas, format: 'jpeg', partial: false }],
+      geometry: { ...n4.geometry, keyCount, productName: 'Stream Deck +' },
       config: { serialNumber: options.virtualSerial, childSerialNumber: options.childSerial,
         dockFirmwareVersion: '1.01.016', childFirmwareVersion: '2.00.026', productId: 0x0084,
         macAddress: [...(options.macAddress ?? [2, 0, 0, 0, 0, 2])] },
     },
-    controls: { keys: Array.from({ length: 10 }, (_, index) => index), dials: [0, 1, 2, 3] },
+    controls: { keys: Array.from({ length: keyCount }, (_, index) => index), dials: Array.from({ length: n4.geometry.encoderCount }, (_, index) => index) },
     touch: { rotation: 0 },
-    displays: [...Array.from({ length: 10 }, (_, index) => ({ source: `key:${index}`, target: `key:${index}` })),
+    displays: [...Array.from({ length: keyCount }, (_, index) => ({ source: `key:${index}`, target: `key:${index}` })),
       { source: 'touch', target: 'touch' }, { source: 'lcd', target: 'lcd' }],
     requirements: { capabilities: ['keys', 'dials', 'touch', 'dialPress'], hostPreparation: ['streamdeck-plus-ten-key'] },
   });

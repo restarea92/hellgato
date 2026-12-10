@@ -70,6 +70,7 @@ export const PACKAGE_LAYOUT = {
         "types": "./src/adapters/mirabox-n4-pro/index.d.ts",
         "import": "./src/adapters/mirabox-n4-pro/index.mjs"
       },
+      "./adapters/mirabox-n4-pro/geometry.json": "./src/adapters/mirabox-n4-pro/geometry.json",
       "./testing": {
         "types": "./src/testing/index.d.ts",
         "import": "./src/testing/index.mjs"
@@ -85,6 +86,7 @@ export const PACKAGE_LAYOUT = {
       "src/session/index.d.mts",
       "src/testing/index.mjs",
       "src/testing/index.d.ts",
+      "src/adapters/mirabox-n4-pro/geometry.json",
       "src/adapters/mirabox-n4-pro/index.mjs",
       "src/adapters/mirabox-n4-pro/index.d.ts",
       "src/sidecar/index.mjs",
