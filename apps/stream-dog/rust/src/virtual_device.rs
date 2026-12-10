@@ -40,6 +40,40 @@ enum Press {
     },
 }
 
+#[derive(Clone)]
+pub struct VirtualInputQueue {
+    commands: SyncSender<Command>,
+    pending: Arc<Mutex<VecDeque<Value>>>,
+}
+
+impl VirtualInputQueue {
+    pub fn new(commands: SyncSender<Command>) -> Self {
+        Self { commands, pending: Arc::default() }
+    }
+
+    fn push(&self, params: Value) {
+        self.pending.lock().unwrap().push_back(params);
+    }
+
+    pub fn flush(&self) -> bool {
+        let mut pending = self.pending.lock().unwrap();
+        while let Some(params) = pending.pop_front() {
+            match self.commands.try_send(Command::Api("virtual-input", params)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(Command::Api(_, params))) => {
+                    pending.push_front(params);
+                    return false;
+                }
+                Err(_) => {
+                    pending.clear();
+                    break;
+                }
+            }
+        }
+        true
+    }
+}
+
 pub struct VirtualDevice {
     pub visible: bool,
     stopped: Arc<AtomicBool>,
@@ -51,8 +85,7 @@ pub struct VirtualDevice {
     layout: Value,
     pressed: Option<Press>,
     hovered_dial: Option<usize>,
-    pending: VecDeque<Value>,
-    commands: SyncSender<Command>,
+    inputs: VirtualInputQueue,
     interactive: bool,
     native_reveal_pending: bool,
     native_configured: bool,
@@ -65,7 +98,7 @@ impl VirtualDevice {
         adapter: String,
         device: String,
         scale: f32,
-        commands: SyncSender<Command>,
+        inputs: VirtualInputQueue,
         status: Arc<Mutex<Status>>,
         context: egui::Context,
     ) -> Arc<Mutex<Self>> {
@@ -82,8 +115,7 @@ impl VirtualDevice {
             layout: Value::Null,
             pressed: None,
             hovered_dial: None,
-            pending: VecDeque::new(),
-            commands,
+            inputs,
             interactive: true,
             native_reveal_pending: true,
             native_configured: false,
@@ -186,26 +218,7 @@ impl VirtualDevice {
         state
     }
     fn event(&mut self, event: Value) {
-        self.pending
-            .push_back(json!({"adapterId":self.adapter,"deviceId":self.device,"input":event}));
-    }
-    pub fn flush(&mut self) {
-        while let Some(params) = self.pending.pop_front() {
-            match self
-                .commands
-                .try_send(Command::Api("virtual-input", params))
-            {
-                Ok(()) => {}
-                Err(TrySendError::Full(Command::Api(_, params))) => {
-                    self.pending.push_front(params);
-                    break;
-                }
-                Err(_) => {
-                    self.pending.clear();
-                    break;
-                }
-            }
-        }
+        self.inputs.push(json!({"adapterId":self.adapter,"deviceId":self.device,"input":event}));
     }
     pub fn hide(&mut self) {
         window::release(&self.native_title());
@@ -215,7 +228,7 @@ impl VirtualDevice {
         self.visible = false;
         self.native_reveal_pending = true;
         self.native_configured = false;
-        self.flush();
+        self.inputs.flush();
     }
     pub fn shutdown(&mut self, context: &egui::Context) {
         self.stopped.store(true, Ordering::Release);
@@ -227,8 +240,7 @@ impl VirtualDevice {
     }
     pub fn show_viewport(state: Arc<Mutex<Self>>, context: &egui::Context) {
         let (id, title, size, visible) = {
-            let Ok(mut state) = state.lock() else { return };
-            state.flush();
+            let Ok(state) = state.lock() else { return };
             (
                 viewport_id(&state.adapter, &state.device),
                 state.native_title(),
@@ -801,7 +813,7 @@ impl VirtualDevice {
                 }
             }
         }
-        self.flush();
+        let inputs_flushed = self.inputs.flush();
         if self.texture.is_none() {
             painter.text(
                 transform.project(pos2(width / 2.0, height / 2.0), 0.0),
@@ -811,7 +823,7 @@ impl VirtualDevice {
                 Color32::GRAY,
             );
         }
-        if self.pressed.is_some() || !self.pending.is_empty() {
+        if self.pressed.is_some() || !inputs_flushed {
             context.request_repaint_after(Duration::from_millis(16));
         }
     }
@@ -927,8 +939,7 @@ impl VirtualDevice {
             pressed: (scenario == "virtual-knob-pressed")
                 .then_some(Press::Arrow { index: 1, side: 1 }),
             hovered_dial: scenario.starts_with("virtual-knob").then_some(1),
-            pending: VecDeque::new(),
-            commands,
+            inputs: VirtualInputQueue::new(commands),
             interactive: false,
             native_reveal_pending: false,
             native_configured: false,
@@ -1099,12 +1110,20 @@ fn dial_arrows(center: Pos2, scale: f32) -> [Rect; 2] {
 mod tests {
     use super::*;
     #[test]
-    fn disabling_releases_prepared_frames_and_sends_a_held_key_up() {
+    fn disabling_releases_frames_and_delivers_key_up_after_the_queue_drains() {
         let context = egui::Context::default();
         let mut device = VirtualDevice::fixture(&context, "virtual-2d");
-        let (commands, events) = std::sync::mpsc::sync_channel(16);
-        device.commands = commands;
-        device.pressed = Some(Press::Key(2));
+        let (commands, events) = std::sync::mpsc::sync_channel(1);
+        let inputs = VirtualInputQueue::new(commands);
+        device.inputs = inputs.clone();
+        device.interactive = true;
+        inactive_frame(&context, &mut device, vec![egui::Event::PointerButton {
+            pos: pos2(40.0, 60.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(device.pressed, Some(Press::Key(0))));
         device.latest.lock().unwrap().pixels = Some(egui::ColorImage::filled([2, 2], Color32::WHITE));
         device.shutdown(&context);
         assert!(!device.visible);
@@ -1112,7 +1131,18 @@ mod tests {
         assert!(device.texture.is_none());
         assert!(device.latest.lock().unwrap().pixels.is_none());
         assert!(device.layout.is_null());
-        assert!(matches!(events.try_recv(), Ok(Command::Api("virtual-input", value)) if value["input"] == json!({"type":"key","index":2,"state":"up"})));
+        drop(device);
+
+        let received_input = || match events.try_recv().unwrap() {
+            Command::Api("virtual-input", params) => params,
+            _ => panic!("expected virtual input"),
+        };
+        let key = |state| json!({"adapterId":"mirabox","deviceId":"native-qa","input":{"type":"key","index":0,"state":state}});
+        assert!(!inputs.flush());
+        assert_eq!(received_input(), key("down"));
+        assert!(inputs.flush());
+        assert_eq!(received_input(), key("up"));
+        assert!(events.try_recv().is_err());
     }
     fn inactive_frame(
         context: &egui::Context,
@@ -1144,7 +1174,7 @@ mod tests {
         let context = egui::Context::default();
         let mut device = VirtualDevice::fixture(&context, "virtual-2d");
         let (commands, events) = std::sync::mpsc::sync_channel(16);
-        device.commands = commands;
+        device.inputs = VirtualInputQueue::new(commands);
         device.interactive = true;
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -1214,7 +1244,7 @@ mod tests {
         let context = egui::Context::default();
         let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
         let state = Arc::new(Mutex::new(Status::default()));
-        let window = VirtualDevice::start("fixture".into(), "selected".into(), 1.25, commands, state, context);
+        let window = VirtualDevice::start("fixture".into(), "selected".into(), 1.25, VirtualInputQueue::new(commands), state, context);
         assert_eq!(window.lock().unwrap().scale, 1.25);
     }
     #[test]
@@ -1225,7 +1255,7 @@ mod tests {
         let state = Arc::new(Mutex::new(Status::default()));
         let id = viewport_id("fixture", "selected");
         let window = VirtualDevice::start(
-            "fixture".into(), "selected".into(), 1.25, commands, state, context.clone(),
+            "fixture".into(), "selected".into(), 1.25, VirtualInputQueue::new(commands), state, context.clone(),
         );
         let draw = |input| {
             let mut output = context.run_ui(input, |ui| {
@@ -1298,7 +1328,7 @@ mod tests {
         let mut device = VirtualDevice::fixture(&context, "virtual-2d");
         let (commands, events) = std::sync::mpsc::sync_channel(16);
         device.layout["keys"].as_array_mut().unwrap().swap(0, 5);
-        device.commands = commands;
+        device.inputs = VirtualInputQueue::new(commands);
         device.interactive = true;
         let mut draw = |point: Pos2, pressed: bool| {
             let input = egui::RawInput {
