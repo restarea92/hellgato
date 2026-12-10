@@ -220,6 +220,98 @@ test('bounded output queue stops instead of silently dropping partial updates', 
   release({ status: 'applied' }); await tick(); assert.equal(f.session.state, 'failed'); assert.equal(f.session.status.lastError.code, 'OUTPUT_OVERFLOW');
 });
 
+function partialFrameFixture(maxOutputQueueBytes) {
+  const device = createButtonSimulator().device;
+  const surface = device.capabilities.displays[0];
+  Object.assign(surface, { format: 'rgb888', partial: true });
+  const f = fixture({ adapter: createButtonSimulator({ device }), maxOutputQueueBytes });
+  const patch = sequence => f.bridges.at(-1).emit('output', { ...envelope(f.session), sequence, type: 'frame',
+    surfaceId: surface.id, width: surface.width, height: surface.height, format: surface.format,
+    region: { x: sequence, y: 0, width: 1, height: 1 }, data: 'AQID' });
+  const writing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const setOutput = f.adapter.setOutput;
+  f.adapter.setOutput = async frame => {
+    const result = await setOutput(frame);
+    if (frame.sequence === 1) { writing.resolve(); await release.promise; }
+    return result;
+  };
+  return { ...f, patch, writing: writing.promise, release: release.resolve };
+}
+
+test('frame byte budget admits exact capacity and preserves patch and control order behind a slow write', async () => {
+  const f = partialFrameFixture(8);
+  await f.session.start();
+  const delivered = on(f.session, 'output');
+  try {
+    f.patch(1);
+    await f.writing;
+    f.patch(2);
+    f.bridges[0].emit('output', { ...envelope(f.session), sequence: 3, type: 'control', control: 'clear' });
+    f.patch(4);
+    f.release();
+    const sequences = [];
+    for await (const [event] of delivered) {
+      sequences.push(event.sequence);
+      if (event.sequence === 4) break;
+    }
+    assert.deepEqual(sequences, [1, 2, 3, 4]);
+    assert.deepEqual(f.adapter.outputs.map(frame => frame.region.x), [1, 2, 4]);
+    assert.deepEqual(f.adapter.controls.map(control => control.control), ['clear']);
+    const next = once(f.session, 'output');
+    f.patch(5);
+    assert.equal((await next)[0].sequence, 5);
+  } finally { f.release(); await f.session.stop(); }
+});
+
+test('one excess queued byte fails the session and restart has the full allowance', async () => {
+  const f = partialFrameFixture(7);
+  await f.session.start();
+  try {
+    f.patch(1);
+    await f.writing;
+    f.patch(2);
+    const failed = once(f.session, 'state');
+    f.patch(3);
+    assert.equal(f.session.status.lastError?.code, 'OUTPUT_OVERFLOW');
+    f.release();
+    assert.equal((await failed)[0].state, 'failed');
+    assert.deepEqual(f.adapter.outputs.map(frame => frame.sequence), [1]);
+    await f.session.reconnect();
+    const next = once(f.session, 'output');
+    f.patch(4);
+    assert.equal((await next)[0].sequence, 4);
+  } finally { f.release(); await f.session.stop(); }
+});
+
+for (const disconnectFirst of [false, true]) {
+  test(`child ${disconnectFirst ? 'reconnect' : 'replacement'} releases queued frame bytes`, async () => {
+    const f = partialFrameFixture(4);
+    await f.session.start();
+    try {
+      const bridge = f.bridges[0];
+      f.patch(1);
+      await f.writing;
+      f.patch(2);
+      if (disconnectFirst) bridge.emit('clientDisconnected', { role: 'child' });
+      bridge.emit('clientConnected', { role: 'child' });
+      f.patch(3);
+      const delivered = on(f.session, 'output');
+      f.release();
+      for await (const [event] of delivered) {
+        if (event.sequence === 3) break;
+      }
+      assert.deepEqual(f.adapter.outputs.map(frame => frame.sequence), [1, 3]);
+    } finally { f.release(); await f.session.stop(); }
+  });
+}
+
+test('session validates the configured frame byte budget', () => {
+  for (const maxOutputQueueBytes of [0, -1, 1.5, Infinity, 64 * 1024 * 1024 + 1, '4', null]) {
+    assert.throws(() => fixture({ maxOutputQueueBytes }), { code: 'INVALID_OPTIONS' });
+  }
+});
+
 test('replay validates entire fixture before delivery and retains generation unless explicitly remapped', async () => {
   const event = { deviceId: 'fixture', generation: 1, sequence: 1, type: 'key', index: 0, state: 'down' };
   const events = [];

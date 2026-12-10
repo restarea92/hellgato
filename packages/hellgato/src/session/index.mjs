@@ -16,6 +16,9 @@ function fail(code, message) { throw new SessionError(code, message); }
 const abortCheck = (signal) => { if (signal?.aborted)
     throw signal.reason ?? new SessionError('ABORTED', 'Session start cancelled'); };
 const clone = (value) => structuredClone(value);
+const DEFAULT_OUTPUT_QUEUE_BYTES = 4 * 1024 * 1024;
+const MAX_OUTPUT_QUEUE_BYTES = 64 * 1024 * 1024;
+const framePayloadBytes = (output) => output.type === 'frame' ? output.data.length : 0;
 const adapterOwners = new WeakMap();
 function assertAdapter(adapter) {
     if (!adapter || typeof adapter !== 'object')
@@ -146,6 +149,7 @@ class Session extends EventEmitter {
     #output = [];
     #draining = null;
     #hostReady = false;
+    #queuedFrameBytes = 0;
     #hostCheck = null;
     #connectionEpoch = 0;
     #failurePending = false;
@@ -164,6 +168,10 @@ class Session extends EventEmitter {
         const queueLimit = options.maxOutputQueue ?? 32;
         if (!Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 1024)
             fail('INVALID_OPTIONS', 'maxOutputQueue must be between 1 and 1024');
+        const { maxOutputQueueBytes = DEFAULT_OUTPUT_QUEUE_BYTES } = options;
+        if (!Number.isSafeInteger(maxOutputQueueBytes) || maxOutputQueueBytes < 1 || maxOutputQueueBytes > MAX_OUTPUT_QUEUE_BYTES) {
+            fail('INVALID_OPTIONS', `maxOutputQueueBytes must be between 1 and ${MAX_OUTPUT_QUEUE_BYTES}`);
+        }
         if (options.bridgeFactory !== undefined && typeof options.bridgeFactory !== 'function')
             fail('INVALID_OPTIONS', 'bridgeFactory must be a function');
         if (options.readiness !== undefined && typeof options.readiness !== 'function' && typeof options.readiness?.inspect !== 'function') {
@@ -171,7 +179,7 @@ class Session extends EventEmitter {
         }
         this.#adapter = options.adapter;
         this.#profile = clone(options.profile);
-        this.#options = { ...options, maxOutputQueue: queueLimit };
+        this.#options = { ...options, maxOutputQueue: queueLimit, maxOutputQueueBytes };
         this.id = options.sessionId ?? randomUUID();
         if (typeof this.id !== 'string' || !this.id || this.id.length > 128)
             fail('INVALID_OPTIONS', 'sessionId must be a nonempty string');
@@ -371,7 +379,7 @@ class Session extends EventEmitter {
             this.#connectionEpoch++;
             this.#hostState = 'disconnected';
             this.#releasePressed();
-            this.#output = [];
+            this.#clearOutputQueue();
             this.#hostReady = false;
             this.emit('state', this.status);
         };
@@ -379,7 +387,7 @@ class Session extends EventEmitter {
             if (detail?.role === 'primary')
                 return;
             // A child can replace the previous connection without a disconnect event.
-            this.#output = [];
+            this.#clearOutputQueue();
             this.#pressed.clear();
             const connectionEpoch = ++this.#connectionEpoch;
             this.#hostState = 'connected';
@@ -404,6 +412,10 @@ class Session extends EventEmitter {
         bridge.on('clientDisconnected', disconnected);
         bridge.on('clientConnected', connected);
         this.#unsubscribers.push(() => bridge.off('output', output), () => bridge.off('clientDisconnected', disconnected), () => bridge.off('clientConnected', connected));
+    }
+    #clearOutputQueue() {
+        this.#output = [];
+        this.#queuedFrameBytes = 0;
     }
     #queueOutput(value) {
         try {
@@ -449,8 +461,11 @@ class Session extends EventEmitter {
                     output.surfaceId = mapping.target;
                 }
             }
-            if (this.#output.length >= this.#options.maxOutputQueue)
-                fail('OUTPUT_OVERFLOW', 'Display queue capacity exceeded; session stopped rather than dropping partial regions');
+            const bytes = framePayloadBytes(output);
+            if (this.#output.length >= this.#options.maxOutputQueue || this.#queuedFrameBytes + bytes > this.#options.maxOutputQueueBytes) {
+                fail('OUTPUT_OVERFLOW', 'Display queue capacity exceeded');
+            }
+            this.#queuedFrameBytes += bytes;
             this.#output.push(output);
             this.#drain();
         }
@@ -466,6 +481,7 @@ class Session extends EventEmitter {
                 const frame = this.#output.shift();
                 if (!frame)
                     break;
+                this.#queuedFrameBytes -= framePayloadBytes(frame);
                 const result = frame.type === 'frame' ? await this.#adapter.setOutput(frame) : await this.#adapter.setControl(frame);
                 this.emit('output', { ...frame, result });
             }
@@ -500,7 +516,7 @@ class Session extends EventEmitter {
         this.#deviceOpened = false;
         this.#connectionEpoch++;
         this.#releasePressed();
-        this.#output = [];
+        this.#clearOutputQueue();
         for (const unsubscribe of this.#unsubscribers.splice(0).reverse()) {
             try {
                 unsubscribe();

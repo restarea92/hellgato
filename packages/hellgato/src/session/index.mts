@@ -21,6 +21,9 @@ export class SessionError extends Error {
 function fail(code: string, message: string): never { throw new SessionError(code, message); };
 const abortCheck = (signal?: AbortSignal): void => { if (signal?.aborted) throw signal.reason ?? new SessionError('ABORTED', 'Session start cancelled'); };
 const clone = <T,>(value: T): T => structuredClone(value);
+const DEFAULT_OUTPUT_QUEUE_BYTES = 4 * 1024 * 1024;
+const MAX_OUTPUT_QUEUE_BYTES = 64 * 1024 * 1024;
+const framePayloadBytes = (output: OutputEvent): number => output.type === 'frame' ? output.data.length : 0;
 const adapterOwners = new WeakMap<Adapter, Session>();
 
 function assertAdapter(adapter: Adapter): void {
@@ -112,12 +115,13 @@ function mapInput(event: InputEvent, device: DeviceDescriptor, profile: MappingP
 export function createSession(options: SessionOptions): SessionApi { return new Session(options); }
 
 class Session extends EventEmitter {
-  #options: SessionOptions & { maxOutputQueue: number }; #adapter: Adapter; #profile: MappingProfile; #device: DeviceDescriptor | null = null; #bridge: SessionBridge | null = null;
+  #options: SessionOptions & { maxOutputQueue: number; maxOutputQueueBytes: number }; #adapter: Adapter; #profile: MappingProfile; #device: DeviceDescriptor | null = null; #bridge: SessionBridge | null = null;
   readonly id: string;
   #state: SessionState = 'idle'; #generation = 0; #lastInput = -1; #lastOutput = -1; #inputSequence = 0;
   #operation: Promise<unknown> = Promise.resolve(); #controller: AbortController | null = null; #startPromise: Promise<Session> | null = null; #stopPromise: Promise<void> | null = null;
   #adapterStarted = false; #deviceOpened = false; #openAttempted = false; #bridgeStarted = false;
   #unsubscribers: Array<() => void> = []; #pressed = new Map<string, PressedInput>(); #output: OutputEvent[] = []; #draining: Promise<void> | null = null; #hostReady = false;
+  #queuedFrameBytes = 0;
   #hostCheck: Promise<void> | null = null; #connectionEpoch = 0; #failurePending = false; #lastError: { code?: string; message: string } | null = null;
   #adapterState = 'disconnected'; #hostState = 'disconnected'; #readiness: HostReadiness | null = null;
 
@@ -129,13 +133,17 @@ class Session extends EventEmitter {
     assertMappingProfile(options.profile);
     const queueLimit = options.maxOutputQueue ?? 32;
     if (!Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 1024) fail('INVALID_OPTIONS', 'maxOutputQueue must be between 1 and 1024');
+    const { maxOutputQueueBytes = DEFAULT_OUTPUT_QUEUE_BYTES } = options;
+    if (!Number.isSafeInteger(maxOutputQueueBytes) || maxOutputQueueBytes < 1 || maxOutputQueueBytes > MAX_OUTPUT_QUEUE_BYTES) {
+      fail('INVALID_OPTIONS', `maxOutputQueueBytes must be between 1 and ${MAX_OUTPUT_QUEUE_BYTES}`);
+    }
     if (options.bridgeFactory !== undefined && typeof options.bridgeFactory !== 'function') fail('INVALID_OPTIONS', 'bridgeFactory must be a function');
     if (options.readiness !== undefined && typeof options.readiness !== 'function' && typeof options.readiness?.inspect !== 'function') {
       fail('INVALID_OPTIONS', 'readiness must be a function or an inspect provider');
     }
     this.#adapter = options.adapter;
     this.#profile = clone(options.profile);
-    this.#options = { ...options, maxOutputQueue: queueLimit };
+    this.#options = { ...options, maxOutputQueue: queueLimit, maxOutputQueueBytes };
     this.id = options.sessionId ?? randomUUID();
     if (typeof this.id !== 'string' || !this.id || this.id.length > 128) fail('INVALID_OPTIONS', 'sessionId must be a nonempty string');
   }
@@ -278,14 +286,14 @@ class Session extends EventEmitter {
     };
     const disconnected = (detail: { role?: string } | undefined) => {
       if (detail?.role === 'primary') return;
-      this.#connectionEpoch++; this.#hostState = 'disconnected'; this.#releasePressed(); this.#output = [];
+      this.#connectionEpoch++; this.#hostState = 'disconnected'; this.#releasePressed(); this.#clearOutputQueue();
       this.#hostReady = false;
       this.emit('state', this.status);
     };
     const connected = (detail: { role?: string } | undefined) => {
       if (detail?.role === 'primary') return;
       // A child can replace the previous connection without a disconnect event.
-      this.#output = [];
+      this.#clearOutputQueue();
       this.#pressed.clear();
       const connectionEpoch = ++this.#connectionEpoch;
       this.#hostState = 'connected';
@@ -303,6 +311,10 @@ class Session extends EventEmitter {
       () => bridge.off('clientDisconnected', disconnected), () => bridge.off('clientConnected', connected));
   }
 
+  #clearOutputQueue() {
+    this.#output = [];
+    this.#queuedFrameBytes = 0;
+  }
   #queueOutput(value: OutputEvent) {
     try {
       const device = this.#device;
@@ -333,7 +345,11 @@ class Session extends EventEmitter {
           output.surfaceId = mapping.target;
         }
       }
-      if (this.#output.length >= this.#options.maxOutputQueue) fail('OUTPUT_OVERFLOW', 'Display queue capacity exceeded; session stopped rather than dropping partial regions');
+      const bytes = framePayloadBytes(output);
+      if (this.#output.length >= this.#options.maxOutputQueue || this.#queuedFrameBytes + bytes > this.#options.maxOutputQueueBytes) {
+        fail('OUTPUT_OVERFLOW', 'Display queue capacity exceeded');
+      }
+      this.#queuedFrameBytes += bytes;
       this.#output.push(output); this.#drain();
     } catch (error) { this.#fail(error); }
   }
@@ -343,6 +359,7 @@ class Session extends EventEmitter {
       while (this.#output.length && this.#deviceOpened && this.#hostReady && !this.#failurePending && ['starting', 'ready'].includes(this.#state)) {
         const frame = this.#output.shift();
         if (!frame) break;
+        this.#queuedFrameBytes -= framePayloadBytes(frame);
         const result = frame.type === 'frame' ? await this.#adapter.setOutput(frame) : await this.#adapter.setControl(frame);
         this.emit('output', { ...frame, result });
       }
@@ -363,7 +380,7 @@ class Session extends EventEmitter {
     this.#enqueue(async () => { await this.#cleanup(); this.#setState('failed'); }).catch(() => {});
   }
   async #cleanup() {
-    this.#hostReady = false; this.#deviceOpened = false; this.#connectionEpoch++; this.#releasePressed(); this.#output = [];
+    this.#hostReady = false; this.#deviceOpened = false; this.#connectionEpoch++; this.#releasePressed(); this.#clearOutputQueue();
     for (const unsubscribe of this.#unsubscribers.splice(0).reverse()) { try { unsubscribe(); } catch {} }
     const failures: unknown[] = [];
     const attempt = async (operation: () => unknown, success: () => void) => { try { await operation(); success(); } catch (error) { failures.push(error); } };

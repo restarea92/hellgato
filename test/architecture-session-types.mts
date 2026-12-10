@@ -5,7 +5,7 @@ const adapter: Adapter = createButtonSimulator();
 const compact = createNonN4Simulator();
 const profile = createSimulatorProfile(compact.device);
 const report: HostReadiness = { ready: true, targetId: profile.target.id, profileId: profile.id, preparation: [] };
-const session = createSession({ adapter: compact, deviceId: compact.device.id, profile, port: 0, childPort: 0, readiness: async () => report });
+const session = createSession({ adapter: compact, deviceId: compact.device.id, profile, port: 0, childPort: 0, maxOutputQueueBytes: 8192, readiness: async () => report });
 session.on('input', event => { const delivered: boolean = event.delivered; void delivered; });
 session.on('state', state => { const generation: number = state.generation; void generation; });
 session.on('diagnostic', diagnostic => { const code: string = diagnostic.code; void code; });

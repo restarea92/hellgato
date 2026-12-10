@@ -84,6 +84,7 @@ export interface SessionOptions {
     childPort?: number;
     sleepDuration?: number;
     maxOutputQueue?: number;
+    maxOutputQueueBytes?: number;
     bridgeFactory?: (options: {
         device: DeviceDescriptor;
         target: HostTarget;

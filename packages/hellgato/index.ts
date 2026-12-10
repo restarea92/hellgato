@@ -50,6 +50,7 @@ export interface SessionOptions {
   childPort?: number;
   sleepDuration?: number;
   maxOutputQueue?: number;
+  maxOutputQueueBytes?: number;
   bridgeFactory?: (options: { device: DeviceDescriptor; target: HostTarget; sessionId: string; generation: number; port?: number; childPort?: number; sleepDuration?: number }) => MaybePromise<SessionBridge>;
 }
 export type SessionState = 'idle' | 'starting' | 'ready' | 'stopping' | 'stopped' | 'failed';
