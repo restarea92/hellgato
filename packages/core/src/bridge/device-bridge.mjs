@@ -64,6 +64,8 @@ class DeviceBridge extends EventEmitter {
             });
             for (const event of ['log', 'comm', 'clientConnected', 'clientDisconnected', 'operationRejected']) {
                 server.on(event, (...detail) => {
+                    if (role === 'child' && event === 'clientConnected')
+                        this.#clearInputState();
                     if (role === 'child' && event === 'clientDisconnected')
                         this.releaseInputs();
                     this.emit(event, { role, detail });
@@ -203,6 +205,9 @@ class DeviceBridge extends EventEmitter {
             for (const index of this.#pressedDials)
                 this.#child.sendDial({ kind: 'press', index, state: 'up' });
         }
+        this.#clearInputState();
+    }
+    #clearInputState() {
         this.#pressedKeys.clear();
         this.#pressedDials.clear();
         if (this.#child) {

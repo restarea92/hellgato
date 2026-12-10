@@ -378,6 +378,9 @@ class Session extends EventEmitter {
         const connected = (detail) => {
             if (detail?.role === 'primary')
                 return;
+            // A child can replace the previous connection without a disconnect event.
+            this.#output = [];
+            this.#pressed.clear();
             const connectionEpoch = ++this.#connectionEpoch;
             this.#hostState = 'connected';
             if (!this.#options.readiness) {
