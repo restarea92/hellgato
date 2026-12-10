@@ -154,7 +154,7 @@ impl StreamDog {
     fn close(&mut self) {
         if !self.closing {
             self.closing = true;
-            self.backend.send(Command::Shutdown);
+            self.backend.shutdown();
         }
     }
     fn hide(&mut self, context: &egui::Context) {
