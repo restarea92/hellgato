@@ -63,7 +63,7 @@ jobs:
           $paths = @(git -c core.quotepath=false diff --name-only --no-renames "$env:BASE_SHA...$env:HEAD_SHA")
           if ($LASTEXITCODE) { throw 'Regression path lookup failed' }
           $paths = @($paths | Where-Object { $_ -notmatch '\.md$' -or ($_ -like '.changeset/*' -and $_ -ne '.changeset/README.md') })
-          $native = '^(app/assets/icons/|adapters/mirabox-rust/|apps/stream-dog/rust/|host-integrations/streamdeck/windows/|tools/windows-inputs/|vendor/mirabox-sdk/)'
+          $native = '^(packages/hellgato/src/adapters/mirabox-n4-pro/geometry\.json$|app/assets/icons/|adapters/mirabox-rust/|apps/stream-dog/rust/|host-integrations/streamdeck/windows/|tools/windows-inputs/|vendor/mirabox-sdk/)'
           $sdk = '^(packages/(core|hellgato)/|app/cora/|scripts/(build-npm|build-typescript|prepare-cora|cora-paths)\.mjs$|tsconfig\.sdk)'
           $workspace = '^(package\.json|pnpm-[^/]+\.yaml|\.github/workflows/checks\.yml)$'
           if ($paths -match $native -or $paths -contains '.github/workflows/checks.yml') { 'native=true' >> $env:GITHUB_OUTPUT }

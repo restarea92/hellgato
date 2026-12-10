@@ -12,6 +12,7 @@
       "types": "./src/adapters/mirabox-n4-pro/index.d.ts",
       "import": "./src/adapters/mirabox-n4-pro/index.mjs"
     },
+    "./adapters/mirabox-n4-pro/geometry.json": "./src/adapters/mirabox-n4-pro/geometry.json",
     "./testing": {
       "types": "./src/testing/index.d.ts",
       "import": "./src/testing/index.mjs"
@@ -26,6 +27,7 @@
     "src/sidecar/index.d.mts",
     "src/testing/index.mjs",
     "src/testing/index.d.ts",
+    "src/adapters/mirabox-n4-pro/geometry.json",
     "src/adapters/mirabox-n4-pro/index.mjs",
     "src/adapters/mirabox-n4-pro/index.d.ts",
     "LICENSE",
