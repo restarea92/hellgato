@@ -117,6 +117,14 @@ function Test-SquareInput($item){
 function Read-Runtime {
  Invoke-RestMethod "$($control.endpoint)/api/state" -Headers @{Authorization="Bearer $($control.token)"} -TimeoutSec 15
 }
+function Get-SelectedVirtualSerial([string]$AdapterId){
+ $runtime=Read-Runtime
+ $selected=@((@($runtime)+@($runtime.sessions))|Where-Object {
+  $_.hostConnected -and $_.settings.selectedAdapterId -eq $AdapterId -and $_.settings.selectedDeviceId -eq "virtual:$AdapterId"
+ })
+ if($selected.Count -ne 1 -or -not $selected[0].settings.identity.childSerial){throw "Missing connected virtual device identity for $AdapterId"}
+ return $selected[0].settings.identity.childSerial
+}
 function Prepare-FiveModels {
  $runtime=Read-Runtime
  if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Five-model preparation requires a fresh disconnected runtime'}
@@ -190,59 +198,69 @@ function Prepare-TestModel($item){
 function Test-AllSquareAssignments($item){
  Prepare-TestModel $item
  & "$PSScriptRoot/select-editor-device.ps1" -Name $item.name -Evidence $Evidence
+ $serial=Get-SelectedVirtualSerial $item.id
  $before=(Wait-CompositeFrame "$($item.label)-before-assignment" $item).sequence
- & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label
+ & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label -DeviceSerial $serial
  $initial=($item.label -replace '^grid-','coexist-')+'-initial'
  [void](Save-Composite $initial $item $before)
  Snapshot $initial
  $status[$item.label]="all $($item.rows*$item.columns) numbered key actions assigned"
  Save-Status
 }
-function Assert-KeyColors([string]$Label,[bool]$Filled,[int]$Count){
- Add-Type -AssemblyName System.Drawing
- $layout=Get-Content "$Evidence/$Label-layout.json" -Raw|ConvertFrom-Json
- if(@($layout.keys).Count -ne $Count){throw "$Label has the wrong composite key count"}
- $image=[Drawing.Bitmap]::FromFile("$Evidence/$Label-composite.jpg")
+function Test-KeyColors($Frame,[int]$PressedCount,[int]$Count){
+ $layout=$Frame.layout
+ $keys=@($layout.keys|Sort-Object {$_.rect[1]},{$_.rect[0]})
+ if($keys.Count -ne $Count){throw "Expected $Count composite keys, observed $($keys.Count)"}
+ $image=Open-CompositeBitmap ([Convert]::FromBase64String($Frame.jpeg)) $Frame.rotation
  try {
-  foreach($key in $layout.keys){
+  if($image.Width -ne $layout.width -or $image.Height -ne $layout.height){throw 'Runtime composite dimensions differ from the layout'}
+  for($index=0;$index -lt $Count;$index++){
+   $key=$keys[$index]
    $x,$y,$w,$h=$key.rect
+   if($key.id -cne "key:$index" -or $x -lt 0 -or $y -lt 0 -or $w -le 0 -or $h -le 0 -or $x+$w -gt $image.Width -or $y+$h -gt $image.Height){
+    throw "Invalid composite rectangle or row-major position for key $index"
+   }
    $pixel=$image.GetPixel([int]($x+$w*0.25),[int]($y+$h*0.25))
-   if($Filled){
-    if($pixel.R -gt 100 -or $pixel.G -lt 150 -or $pixel.B -lt 150){throw "$Label key $($key.id) background is not filled"}
+   if($index -lt $PressedCount){
+    if($pixel.R -gt 100 -or $pixel.G -lt 150 -or $pixel.B -lt 150){return $false}
    }else{
-    if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){throw "$Label key $($key.id) was not initially empty"}
+    if($pixel.R -gt 60 -or $pixel.G -gt 65 -or $pixel.B -gt 75){return $false}
     $border=$image.GetPixel([int]($x+$w*0.115),[int]($y+$h*0.25))
-    if($border.R -gt 100 -or $border.G -lt 150 -or $border.B -lt 150){throw "$Label key $($key.id) has no initial outline"}
+    if($border.R -gt 100 -or $border.G -lt 150 -or $border.B -lt 150){return $false}
    }
   }
  }finally{$image.Dispose()}
+ return $true
 }
 function Test-AllKeyInputs($item){
  $before="$($item.label)-initial"
  $after="$($item.label)-all-pressed"
  $count=$item.rows*$item.columns
- Start-Sleep -Seconds 2
- $seq=Save-Composite $before $item
+ $frame=Wait-CompositeFrame $before $item -Accept {param($candidate) Test-KeyColors $candidate 0 $count}
+ $initialSequence=$frame.sequence
+ Write-Composite $before $frame
  Snapshot $before
- Assert-KeyColors $before $false $count
- $pressed=@()
+ $presses=@()
  for($index=0;$index -lt $count;$index++){
+  $previousSequence=$frame.sequence
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$index;state='down'}}|Out-Null
   Start-Sleep -Milliseconds 100
   Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$index;state='up'}}|Out-Null
-  $pressed+=$index
-  Start-Sleep -Milliseconds 150
+  $row=[int][Math]::Floor($index/$item.columns)
+  $column=$index%$item.columns
+  $frame=Wait-CompositeFrame "$($item.label) key $index at $column,$row" $item $previousSequence -Accept {
+   param($candidate) Test-KeyColors $candidate ($index+1) $count
+  }
+  $presses+=@{index=$index;column=$column;row=$row;sequence=$frame.sequence}
  }
- Start-Sleep -Seconds 2
- [void](Save-Composite $after $item $seq)
+ Write-Composite $after $frame $previousSequence
  Snapshot $after
- Assert-KeyColors $after $true $count
  foreach($label in @($before,$after)){
   foreach($suffix in @('streamdeck.png','composite.jpg')){
    if(-not (Test-Path "$Evidence/$label-$suffix")){throw "Missing paired capture: $label-$suffix"}
   }
  }
- @{adapter=$item.id;keys=$count;pressed=$pressed;initial=$before;filled=$after}|ConvertTo-Json -Depth 5|Set-Content "$Evidence/$($item.label)-key-presses.json"
+ @{adapter=$item.id;keys=$count;pressed=$presses.index;frames=$presses;initial=$before;initialSequence=$initialSequence;filled=$after}|ConvertTo-Json -Depth 5|Set-Content "$Evidence/$($item.label)-key-presses.json"
  $status[$item.label]="all $count numbered keys pressed and backgrounds verified; paired captures saved"
  Save-Status
 }
@@ -377,8 +395,9 @@ try {
   Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Restarted editor has no visible window'
   & "$PSScriptRoot/select-editor-device.ps1" -Name 'Sixteen Key Three Dial' -Evidence $Evidence
   Snapshot 'after'
+  $serial=Get-SelectedVirtualSerial 'sixteen-key-three-dial'
   if($variant -eq 'touch-plugin'){
-   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key' -DeviceSerial $serial -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
    Test-SquareInput @{id='sixteen-key-three-dial';last=15;row=1;col=7;width=960;height=340;sampleX=900;sampleY=180;outlineOffset=-37}
    foreach($suffix in @('streamdeck.png','composite.jpg')){
     $file="$Evidence/sixteen-key-three-dial-after-input-$suffix"
@@ -386,7 +405,7 @@ try {
    }
    $status.touchVariant='square-outline-to-cyan-verified';Save-Status
   }else{
-  & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key'
+  & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 8 -Encoders 3 -Evidence $Evidence -Label 'sixteen-key' -DeviceSerial $serial
   Test-FolderInput @{id='sixteen-key-three-dial';name='Sixteen Key Three Dial';last=15}
   $status.touchVariant='folder-open-and-return-verified';Save-Status
   }
@@ -446,9 +465,10 @@ try {
   Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Square variant editor has no visible window'
   & "$PSScriptRoot/select-editor-device.ps1" -Name 'Square Sixteen Key' -Evidence $Evidence
   Snapshot 'square-editor'
+  $serial=Get-SelectedVirtualSerial $currentAdapter
    $status.runtimePreparation='passed';Save-Status
    if($variant -eq 'square-folder'){
-    & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square'
+    & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -DeviceSerial $serial
     Test-FolderInput @{id=$currentAdapter;name='Square Sixteen Key';last=15}
     # This run uses the built-in folder, not the color-changing plugin.
     foreach($suffix in @('streamdeck.png','composite.jpg')){
@@ -460,7 +480,7 @@ try {
     $status.assignment='stock-folder-persisted-in-official-profiles'
     $status.virtualInput='stock-folder-open-and-return-verified'
    }else{
-   & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+   & "$PSScriptRoot/assign-folder.ps1" -Rows 4 -Columns 4 -Encoders 0 -Evidence $Evidence -Label 'square' -DeviceSerial $serial -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
    Test-SquareInput @{id=$currentAdapter}
    $status.dynamicModel='prepared-and-selected-in-editor'
    $status.editor='geometry-and-dial-counts-passed'
