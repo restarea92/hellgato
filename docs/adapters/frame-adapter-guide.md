@@ -5,7 +5,9 @@ An `.hga` registers a data-only device profile or an executable adapter. See the
 of the core and adapter.
 
 Start with `adapters/simulator/worker.mjs`, or `adapters/mirabox-rust` for a Rust
-implementation wrapping a manufacturer DLL. Other implementation languages are
+implementation wrapping a manufacturer DLL. The example Node worker uses the
+`sharp` decoder supplied with Hellgato. Install `sharp` locally to run the worker
+with a standalone Node installation. Other implementation languages are
 supported. A manufacturer SDK is optional; a documented USB protocol can be
 implemented directly. Bundled DLLs need redistribution permission and all runtime
 dependencies. Do not depend on a developer's absolute paths.
@@ -47,8 +49,8 @@ responses to stdout; diagnostic logs belong on stderr. The message limit is
 | --- | --- |
 | `describe` | Return static layout and capabilities without opening USB. |
 | `discover` | Return only supported devices, with IDs stable across restarts. Avoid initialization writes. |
-| `open` | Select `deviceId`, report actual firmware and compatibility warnings, and bind `sessionId` and `generation`. |
-| `frame` | Accept `{jpeg,width,height}` containing one complete baseline RGB JPEG. |
+| `open` | Select `deviceId`, report firmware and compatibility warnings, and bind `sessionId` and `generation`. Close before reopening and increase the generation on each open. |
+| `frame` | Accept canonical base64 in `jpeg` and require its decoded baseline RGB image to match the declared full canvas width and height. |
 | `control` | Apply supported controls such as brightness, sleep and wake. Report an error for unsupported commands. |
 | `close` | Release native handles and ownership, then return `{status:"closed"}`. |
 

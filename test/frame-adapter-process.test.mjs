@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { FrameAdapterProcess } from '../apps/stream-dog/node/frame-adapter-process.mjs';
 
 const metadata = {
@@ -58,6 +60,30 @@ test('startup only reads metadata, forwards events, and correlates split respons
   assert.equal(adapter.status().state, 'closed');
   assert.equal(adapter.status().pid, null);
   await assert.rejects(adapter.start(), errorCode('RUST_ADAPTER_CLOSED'));
+});
+
+test('bundled simulator rejects stale output and validates the actual JPEG before acknowledging a frame', async t => {
+  const worker = fileURLToPath(new URL('../adapters/simulator/worker.mjs', import.meta.url));
+  const adapter = new FrameAdapterProcess({ command: process.execPath, args: [worker] });
+  t.after(() => adapter.close());
+  const { layout: { width, height } } = await adapter.start();
+  const { devices: [device] } = await adapter.request('discover');
+  const context = { deviceId: device.id, sessionId: 'current', generation: 2 };
+  await adapter.request('open', context);
+  await assert.rejects(adapter.request('open', context), errorCode('ERR_STATE'));
+  const brightness = { ...context, control: 'brightness', value: 100 };
+  for (const [fields, code] of [
+    [{ value: 101 }, 'ERR_CONTRACT'], [{ deviceId: 'other' }, 'ERR_DEVICE_ID'],
+    [{ sessionId: 'old' }, 'ERR_SESSION'], [{ generation: 1 }, 'ERR_STALE_GENERATION'],
+  ]) await assert.rejects(adapter.request('control', { ...brightness, ...fields }), errorCode(code));
+  const image = sharp({ create: { width, height, channels: 3, background: '#137ac9' } });
+  const frame = async image => adapter.request('frame', { ...context, width, height, jpeg: (await image.toBuffer()).toString('base64') });
+  await assert.rejects(frame(image.clone().resize(10, 10).jpeg()), errorCode('ERR_FRAME'));
+  await assert.rejects(frame(image.clone().jpeg({ progressive: true })), errorCode('ERR_FRAME'));
+  assert.equal((await frame(image.jpeg())).frames, 1);
+  await adapter.request('close');
+  await assert.rejects(adapter.request('open', context), errorCode('ERR_CONTRACT'));
+  assert.equal((await adapter.request('open', { deviceId: device.id })).generation, 3);
 });
 
 test('concurrent responses can arrive in reverse order without mixing request results', { timeout: 5000 }, async () => {
