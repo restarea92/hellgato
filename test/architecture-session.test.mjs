@@ -264,6 +264,17 @@ test('frame byte budget admits exact capacity and preserves patch and control or
   } finally { f.release(); await f.session.stop(); }
 });
 
+test('a frame must fit the configured byte budget even when the adapter is idle', async () => {
+  const f = partialFrameFixture(3);
+  await f.session.start();
+  try {
+    const failed = once(f.session, 'state');
+    f.patch(2);
+    assert.equal((await failed)[0].lastError.code, 'OUTPUT_OVERFLOW');
+    assert.deepEqual(f.adapter.outputs, []);
+  } finally { await f.session.stop(); }
+});
+
 test('one excess queued byte fails the session and restart has the full allowance', async () => {
   const f = partialFrameFixture(7);
   await f.session.start();
