@@ -61,7 +61,7 @@ async function handle({ id, method, params = {} }) {
   if (method === 'stats') return { ...metrics, revision: compositor.revision, overlayActive: compositor.overlayActive };
   if (method !== 'render') throw new TypeError(`Unknown renderer method: ${method}`);
   const started = performance.now();
-  const frame = compositor.snapshot();
+  const frame = compositor.snapshot({ includeStrip: false });
   const [wire, frameJpeg] = await Promise.all([
     jpeg(frame.data, frame.width, frame.height, workerData.layout.rotation ?? 0).toBuffer({ resolveWithObject: true }),
     workerData.includePreview === false ? undefined : jpeg(frame.data, frame.width, frame.height).toBuffer(),
