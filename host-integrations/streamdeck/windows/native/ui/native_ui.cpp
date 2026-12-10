@@ -28,9 +28,9 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-#include <memory>
 #include <cstring>
-#include <vector>
+#include <list>
+#include <memory>
 
 #include "fast_input_interval.h"
 #include "local_dock_reconnect.h"
@@ -126,7 +126,7 @@ int parseFastInputIntervalUs(const QJsonValue &value) {
     return -1;
 }
 
-struct DeviceControls {
+struct DeviceControls : QObject {
     QPointer<QWidget> page;
     QPointer<QWidget> brightness;
     QPointer<QSlider> slider;
@@ -166,8 +166,13 @@ public:
         for (const auto &entry : controls_) {
             restoreFirmware(entry.get());
             if (entry->brightness) entry->brightness->deleteLater();
+            if (entry->vibration) entry->vibration->deleteLater();
         }
     }
+
+#ifdef HELLGATO_NATIVE_UI_TEST
+    std::size_t controlRecordCount() const { return controls_.size(); }
+#endif
 
     void configure(const QJsonObject &config) {
         config_ = config;
@@ -336,7 +341,7 @@ private:
                                 {"value", value}, {"persist", persist}};
             auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
             const auto epoch = configEpoch_;
-            connect(reply, &QNetworkReply::finished, this, [this, reply, entry, value, persist, epoch] {
+            connect(reply, &QNetworkReply::finished, this, [this, reply, entry = QPointer<DeviceControls>(entry), value, persist, epoch] {
                 if (epoch != configEpoch_) {
                     controlPending_ = false;
                     reply->deleteLater();
@@ -345,12 +350,12 @@ private:
                 const auto result = QJsonDocument::fromJson(reply->readAll()).object();
                 const bool success = reply->error() == QNetworkReply::NoError && result["ok"].toBool();
                 controlPending_ = false;
-                if (entry->brightness) {
+                if (entry && entry->brightness) {
                     entry->brightness->setToolTip(success ? QString() :
                         (QLocale().language() == QLocale::Korean ? QString::fromUtf8("노브 밝기 적용 실패 · Hellgato 상태를 확인하세요")
                                                               : QStringLiteral("Knob brightness could not be applied; check Hellgato")));
                 }
-                if (entry->slider && !entry->slider->isSliderDown() && entry->pendingValue < 0 &&
+                if (entry && entry->slider && !entry->slider->isSliderDown() && entry->pendingValue < 0 &&
                     (!success || (persist && entry->slider->value() == value))) entry->editing = false;
                 reply->deleteLater();
                 if (persist || !success) readState();
@@ -367,7 +372,7 @@ private:
         const auto epoch = configEpoch_;
         const QJsonObject payload{{"serial", config_["serial"]}, {"action", "vibration"}, {"value", enabled}};
         auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, entry, epoch] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, entry = QPointer<DeviceControls>(entry), epoch] {
             const auto result = QJsonDocument::fromJson(reply->readAll()).object();
             const bool success = reply->error() == QNetworkReply::NoError &&
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && result["ok"].toBool();
@@ -380,7 +385,7 @@ private:
                 if (vibrationReady() && confirmed["serial"] == config_["serial"] &&
                     confirmed["capabilities"].toObject()["vibration"].toBool() && confirmed["vibrationEnabled"].isBool())
                     state_["vibrationEnabled"] = confirmed["vibrationEnabled"];
-            } else if (entry->page && selected(entry->page) && vibrationReady()) {
+            } else if (entry && entry->page && selected(entry->page) && vibrationReady()) {
                 entry->vibrationError = true;
             }
             syncControls();
@@ -441,7 +446,7 @@ private:
                     button->setAutoRepeatInterval(prototype->autoRepeatInterval());
                     const bool darker = source == sourceDarker;
                     button->setObjectName(darker ? "hellgatoKnobDarker" : "hellgatoKnobBrighter");
-                    connect(button, &QPushButton::clicked, this, [entry, darker] {
+                    connect(button, &QPushButton::clicked, entry, [entry, darker] {
                         if (entry->slider) entry->slider->triggerAction(darker ? QAbstractSlider::SliderSingleStepSub
                                                                             : QAbstractSlider::SliderSingleStepAdd);
                     });
@@ -453,11 +458,11 @@ private:
             } else { delete row; return; }
         }
         if (!entry->slider || !entry->label) { delete row; return; }
-        connect(entry->slider, &QSlider::sliderPressed, this, [entry] { entry->editing = true; });
-        connect(entry->slider, &QSlider::valueChanged, this, [this, entry](int value) {
+        connect(entry->slider, &QSlider::sliderPressed, entry, [entry] { entry->editing = true; });
+        connect(entry->slider, &QSlider::valueChanged, entry, [this, entry](int value) {
             if (!syncing_) queueControl(entry, value, !entry->slider->isSliderDown());
         });
-        connect(entry->slider, &QSlider::sliderReleased, this, [this, entry] {
+        connect(entry->slider, &QSlider::sliderReleased, entry, [this, entry] {
             queueControl(entry, entry->slider->value(), true);
         });
         parentLayout->insertWidget(parentLayout->indexOf(sourceRow) + 1, row);
@@ -520,8 +525,8 @@ private:
         buttonLayout->addWidget(vibrationState);
         buttonLayout->addStretch();
         vibrationLayout->addWidget(vibrationControls, 1);
-        connect(vibrationOn, &QPushButton::clicked, this, [this, entry] { setVibration(entry, true); });
-        connect(vibrationOff, &QPushButton::clicked, this, [this, entry] { setVibration(entry, false); });
+        connect(vibrationOn, &QPushButton::clicked, entry, [this, entry] { setVibration(entry, true); });
+        connect(vibrationOff, &QPushButton::clicked, entry, [this, entry] { setVibration(entry, false); });
         entry->vibration = vibration;
         entry->vibrationOn = vibrationOn;
         entry->vibrationOff = vibrationOff;
@@ -529,7 +534,8 @@ private:
         vibration->hide();
         parentLayout->insertWidget(parentLayout->indexOf(row) + 1, vibration);
         entry->firmwareButton = page->findChild<QWidget *>("clb_updateFW");
-        controls_.push_back(std::move(controls));
+        const auto record = controls_.insert(controls_.end(), std::move(controls));
+        connect(page, &QObject::destroyed, entry, [this, record] { controls_.erase(record); });
     }
 
     void restoreFirmware(DeviceControls *entry) {
@@ -665,7 +671,7 @@ private:
     qint64 nextFastInputReportAt_ = 0;
     int fastInputIntervalUs_ = -1;
     QString fastInputStatus_;
-    std::vector<std::unique_ptr<DeviceControls>> controls_;
+    std::list<std::unique_ptr<DeviceControls>> controls_;
     bool statePending_ = false;
     bool controlPending_ = false;
     bool fastInputStatusPending_ = false;

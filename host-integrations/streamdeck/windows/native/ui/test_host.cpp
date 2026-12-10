@@ -11,6 +11,7 @@
 #include <QCheckBox>
 
 #include <functional>
+#include <vector>
 
 class ESDDeviceComboBox : public QWidget {
     Q_OBJECT
@@ -91,6 +92,26 @@ int reconnectContract(QApplication &app) {
     return 0;
 }
 
+QWidget *makeBrightnessRow(QWidget *page) {
+    auto *brightness = new QWidget(page);
+    brightness->setObjectName("brightnessRow");
+    auto *brightnessLayout = new QHBoxLayout(brightness);
+    auto *nativeLabel = new QLabel("Brightness:", brightness);
+    nativeLabel->setObjectName("lb_text1");
+    auto *nativeSlider = new QSlider(Qt::Horizontal, brightness);
+    nativeSlider->setObjectName("brightnessSliderbar");
+    nativeSlider->setRange(0, 100);
+    auto *nativeDarker = new QPushButton(brightness);
+    nativeDarker->setObjectName("iconDarker");
+    auto *nativeBrighter = new QPushButton(brightness);
+    nativeBrighter->setObjectName("iconBrighter");
+    brightnessLayout->addWidget(nativeLabel);
+    brightnessLayout->addWidget(nativeDarker);
+    brightnessLayout->addWidget(nativeSlider, 1);
+    brightnessLayout->addWidget(nativeBrighter);
+    return brightness;
+}
+
 bool waitFor(const std::function<bool()> &condition) {
     if (condition()) return true;
     QEventLoop loop;
@@ -113,8 +134,8 @@ int main(int argc, char **argv) {
     const QString endpoint = "http://127.0.0.1:" + QString::number(server.serverPort());
     QJsonArray requests;
     QJsonArray vibrationRequests;
-    bool holdVibrationReplies = false;
-    std::vector<std::function<void()>> heldVibrationReplies;
+    bool holdControlReplies = false;
+    std::vector<std::function<void()>> heldControlReplies;
     QJsonArray fastInputRequests;
     QElapsedTimer fastInputClock;
     fastInputClock.start();
@@ -145,7 +166,7 @@ int main(int argc, char **argv) {
             if (buffer->size() < split + 4 + length) return;
             QJsonObject result;
             bool delayFastInputReply = false;
-            bool holdReply = false;
+            const bool holdReply = holdControlReplies && headers.startsWith("POST /control ");
             if (headers.startsWith("GET /state")) {
                 result = state;
                 const auto intervalMs = state["fastInputIntervalMs"].toDouble(-1.0);
@@ -160,7 +181,6 @@ int main(int argc, char **argv) {
                 payload["authenticated"] = authenticated;
                 if (payload["action"].toString() == "vibration") {
                     vibrationRequests.append(payload);
-                    holdReply = holdVibrationReplies;
                     const bool accepted = authenticated && payload["serial"] == state["serial"] && payload["value"] == true;
                     if (accepted) state["vibrationEnabled"] = true;
                     result = QJsonObject{{"ok", accepted}, {"state", state}};
@@ -198,7 +218,7 @@ int main(int argc, char **argv) {
                     firstFastInputReplySent = true;
                     send();
                 });
-            } else if (holdReply) heldVibrationReplies.push_back(send);
+            } else if (holdReply) heldControlReplies.push_back(send);
             else send();
         });
         QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -229,22 +249,7 @@ int main(int argc, char **argv) {
     auto *serial = new QPushButton("REAL-ELGATO-123", serialRow);
     serial->setObjectName("lb_SNValue");
     serialLayout->addWidget(serial);
-    auto *brightness = new QWidget(&window);
-    brightness->setObjectName("brightnessRow");
-    auto *brightnessLayout = new QHBoxLayout(brightness);
-    auto *nativeLabel = new QLabel("Brightness:", brightness);
-    nativeLabel->setObjectName("lb_text1");
-    auto *nativeSlider = new QSlider(Qt::Horizontal, brightness);
-    nativeSlider->setObjectName("brightnessSliderbar");
-    nativeSlider->setRange(0, 100);
-    auto *nativeDarker = new QPushButton(brightness);
-    nativeDarker->setObjectName("iconDarker");
-    auto *nativeBrighter = new QPushButton(brightness);
-    nativeBrighter->setObjectName("iconBrighter");
-    brightnessLayout->addWidget(nativeLabel);
-    brightnessLayout->addWidget(nativeDarker);
-    brightnessLayout->addWidget(nativeSlider, 1);
-    brightnessLayout->addWidget(nativeBrighter);
+    auto *brightness = makeBrightnessRow(&window);
     auto *firmwareRow = new QWidget(&window);
     auto *firmwareLayout = new QHBoxLayout(firmwareRow);
     auto *firmware = new QPushButton("Update firmware", firmwareRow);
@@ -404,14 +409,14 @@ int main(int argc, char **argv) {
         auto *off = window.findChild<QPushButton *>("hellgatoVibrationOff");
         results["newVibrationSessionHasUnknownState"] = on && off && on->isVisible() && off->isVisible() &&
             on->isEnabled() && off->isEnabled() && !on->isChecked() && !off->isChecked();
-        holdVibrationReplies = true;
+        holdControlReplies = true;
         if (off) off->click();
-        const bool firstHeld = waitFor([&] { return heldVibrationReplies.size() == 1; });
+        const bool firstHeld = waitFor([&] { return heldControlReplies.size() == 1; });
         state["serial"] = "HGMOCK000004";
         serial->setText("HGMOCK000004");
         const bool nextReady = waitFor([&] { return on && on->isEnabled(); });
         if (nextReady) on->click();
-        const bool secondHeld = waitFor([&] { return heldVibrationReplies.size() == 2; });
+        const bool secondHeld = waitFor([&] { return heldControlReplies.size() == 2; });
         results["deviceChangeAcceptsVibrationWhilePreviousReplyIsPending"] = firstHeld && nextReady && secondHeld &&
             vibrationRequests.last().toObject()["serial"] == "HGMOCK000004";
         if (secondHeld) {
@@ -420,15 +425,46 @@ int main(int argc, char **argv) {
             const auto connection = QObject::connect(network, &QNetworkAccessManager::finished, &app, [&](QNetworkReply *reply) {
                 if (reply->url().path() == "/control") ++completed;
             });
-            heldVibrationReplies[0]();
+            heldControlReplies[0]();
             results["staleVibrationReplyPreservesNewRequest"] = waitFor([&] { return completed == 1; }) &&
                 !on->isEnabled();
-            heldVibrationReplies[1]();
+            heldControlReplies[1]();
             results["newDeviceAcknowledgesVibration"] = waitFor([&] { return completed == 2 && on->isEnabled(); }) &&
                 on->isChecked();
             QObject::disconnect(connection);
         }
-        holdVibrationReplies = false;
+        heldControlReplies.clear();
+        const auto baseline = extension->controlRecordCount();
+        bool released = true;
+        for (int iteration = 0; iteration < 3; ++iteration) {
+            auto page = std::make_unique<QWidget>();
+            auto *pageLayout = new QVBoxLayout(page.get());
+            pageLayout->addWidget(makeBrightnessRow(page.get()));
+            auto *deviceSerial = new QLabel(serial->text(), page.get());
+            deviceSerial->setObjectName("lb_SNValue");
+            pageLayout->addWidget(deviceSerial);
+            page->show();
+            released = waitFor([&] { return extension->controlRecordCount() == baseline + 1; }) && released;
+            if (iteration == 0) {
+                auto *slider = page->findChild<QSlider *>("hellgatoKnobBrightness");
+                auto *button = page->findChild<QPushButton *>("hellgatoVibrationOff");
+                if (slider) slider->setValue(38);
+                if (button) button->click();
+                results["pageClosedWithBothControlsPending"] = waitFor([&] { return heldControlReplies.size() == 2; });
+            }
+            page.reset();
+            released = released && extension->controlRecordCount() == baseline;
+            if (!heldControlReplies.empty()) {
+                for (const auto &send : heldControlReplies) send();
+                heldControlReplies.clear();
+                results["closedPageRepliesRestoreLiveControls"] = waitFor([&] {
+                    const auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
+                    return on && on->isEnabled() && slider && slider->value() == 38;
+                });
+            }
+        }
+        results["destroyedSettingsPagesReleaseRecords"] = released;
+        holdControlReplies = false;
         serial->setText("HGMOCK000003");
         delete extension;
         extension = nullptr;
@@ -476,7 +512,8 @@ int main(int argc, char **argv) {
                     const auto path = preparedPath.toStdWString();
                     HellgatoInitializePrepared(const_cast<wchar_t *>(path.c_str()));
                     QTimer::singleShot(1200, &app, [&] {
-                        results["preparedReinitializationKeepsOneRow"] = window.findChildren<QWidget *>("hellgatoKnobBrightnessRow").size() == 1;
+                        results["preparedReinitializationKeepsOneRow"] = window.findChildren<QWidget *>("hellgatoKnobBrightnessRow").size() == 1 &&
+                            window.findChildren<QWidget *>("hellgatoVibrationRow").size() == 1;
                         QTextStream(stdout) << QJsonDocument(results).toJson(QJsonDocument::Compact) << '\n';
                         bool passed = true;
                         for (const auto &value : results) if (!value.toBool()) passed = false;
