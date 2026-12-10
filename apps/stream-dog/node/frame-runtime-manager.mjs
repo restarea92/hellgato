@@ -206,9 +206,9 @@ export class FrameRuntimeManager {
     }
     this.#children.set(record.id, child); return child;
   }
-  #save(settings = this.#settings) {
+  #save(settings = this.#settings, devices = this.#devices) {
     settings.adapters = this.#registry.records();
-    settings.knownDevices = structuredClone(this.#devices);
+    settings.knownDevices = structuredClone(devices);
     writeRuntimeJson(this.#config.settingsPath, settings);
   }
   #saveAdapterRegistry() {
@@ -270,7 +270,7 @@ export class FrameRuntimeManager {
     const status = report && report.intervalMs === this.#nativeFastInputInterval() && performance.now() - report.at < 8000
       ? report.status : 'unavailable';
     return { ...structuredClone(this.#sessionState ?? {}), schemaVersion: 1, runtime: this.#supervisor.status(),
-      hostTransport: this.#config.hostTransport ?? 'network',
+      hostTransport: this.#config.hostTransport ?? 'network', legacyUsbPairing: this.#legacyUsbSelection(),
       adapters: structuredClone(this.#adapters), lineups: structuredClone(this.#lineups), devices: structuredClone(this.#withPairedDevices(this.#devices)), settings: structuredClone(this.#settings),
       fastInput: { status, intervalMs: status === 'active' || status === 'inactive' ? report.intervalMs : null },
       stream: this.#preview?.getState().frame ?? null, previewUrl: this.#preview?.url ?? null, fake: this.#config.fake === true,
@@ -348,10 +348,6 @@ export class FrameRuntimeManager {
     const adapter = this.#registry.resolve(this.#settings.selectedAdapterId);
     if (!this.#settings.selectedDeviceId) throw new Error('Select a discovered device');
     const usb = this.#config.hostTransport === 'usb';
-    if (this.#legacyUsbSelection(adapter)) {
-      try { this.#migrateLegacyUsbSelection(adapter, await this.#discoverFresh(adapter)); }
-      catch { /* Keep the saved identity available while the physical device is unplugged. */ }
-    }
     let usbClient;
     if (usb && !this.#config.fake) {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
@@ -377,23 +373,50 @@ export class FrameRuntimeManager {
       getVibrationSetting: deviceId => this.#settings.vibrationByDevice[JSON.stringify([adapter.id, deviceId])] ?? null,
       onFrame: frame => { this.#frame = { ...frame, sequence: ++this.#frameSequence }; }, onState: state => { this.#sessionState = state; } });
   }
-  #legacyUsbSelection(adapter) {
-    return this.#config.hostTransport === 'usb' && !this.#config.fake && !this.#config.fleetChild && !this.#children.size &&
-      adapter.id === 'mirabox' && adapter.target.lineup?.template === 'streamdeck-plus' &&
-      /^n4-[a-f0-9]{64}$/.test(this.#settings.selectedDeviceId ?? '') &&
-      this.#devices.some(device => device.adapterId === adapter.id && device.id === this.#settings.selectedDeviceId);
+  #legacyUsbSelection() {
+    return this.#config.hostTransport === 'usb' && !this.#config.fake && this.#settings.selectedAdapterId === 'mirabox' &&
+      /^n4-[a-f0-9]{64}$/.test(this.#settings.selectedDeviceId) &&
+      this.#adapters.some(adapter => adapter.id === 'mirabox' && adapter.source === 'official' && adapter.available);
   }
-  #migrateLegacyUsbSelection(adapter, found) {
-    if (!this.#legacyUsbSelection(adapter) || !Array.isArray(found) || found.length !== 1 ||
-        found[0].adapterId !== adapter.id || !/^n4-serial-[a-f0-9]{64}$/.test(found[0].id)) return false;
-    const oldId = this.#settings.selectedDeviceId, next = found[0];
-    this.#settings.selectedDeviceId = next.id;
-    const oldKey = JSON.stringify([adapter.id, oldId]), newKey = JSON.stringify([adapter.id, next.id]);
-    if (Object.hasOwn(this.#settings.vibrationByDevice, oldKey) && !Object.hasOwn(this.#settings.vibrationByDevice, newKey))
-      this.#settings.vibrationByDevice[newKey] = this.#settings.vibrationByDevice[oldKey];
-    this.#devices = [...this.#devices.filter(device => device.adapterId !== adapter.id || device.id !== oldId), structuredClone(next)];
-    this.#save();
-    return true;
+  async #confirmLegacyUsbPairing({ adapterId, deviceId, previousSerial }) {
+    const owner = [this, ...this.#children.values()].find(manager => manager.#settings.identity.childSerial === previousSerial);
+    if (!owner?.#legacyUsbSelection() || owner.#settings.selectedAdapterId !== adapterId ||
+        typeof deviceId !== 'string' || !/^n4-serial-[a-f0-9]{64}$/.test(deviceId) ||
+        this.#deviceOwner({ adapterId, deviceId })) throw new Error('Select an unpaired USB device for the saved pairing');
+    const adapter = this.#registry.resolve(adapterId);
+    const devices = await this.#discoverFresh(adapter);
+    if (!Array.isArray(devices) || devices.length > 256) throw new Error('Invalid discovery result');
+    const matches = devices.filter(device => device?.adapterId === adapterId && device.id === deviceId);
+    if (matches.length !== 1) throw new Error('The selected USB device could not be uniquely identified');
+
+    const previousDeviceId = owner.#settings.selectedDeviceId;
+    const replaceDescriptor = known => [...known.filter(device => device.adapterId !== adapterId ||
+      device.id !== previousDeviceId && device.id !== deviceId), matches[0]];
+    const vibrationByDevice = { ...owner.#settings.vibrationByDevice };
+    const oldKey = JSON.stringify([adapterId, previousDeviceId]), newKey = JSON.stringify([adapterId, deviceId]);
+    if (Object.hasOwn(vibrationByDevice, oldKey) && !Object.hasOwn(vibrationByDevice, newKey))
+      vibrationByDevice[newKey] = vibrationByDevice[oldKey];
+    await owner.#supervisor.disconnect();
+    try {
+      if (owner !== this) {
+        // Publish the discovery cache before committing the linked session's pairing.
+        const known = replaceDescriptor(this.#devices);
+        const settings = { ...this.#settings };
+        this.#save(settings, known);
+        this.#settings = settings;
+        this.#devices = known;
+      }
+      const known = replaceDescriptor(owner.#devices);
+      const settings = { ...owner.#settings, selectedDeviceId: deviceId, vibrationByDevice, connectionDesired: true };
+      owner.#save(settings, known);
+      owner.#settings = settings;
+      owner.#devices = known;
+      owner.#sessionState = null;
+      owner.#supervisor.connect();
+    } catch (error) {
+      if (owner.#settings.connectionDesired) owner.#supervisor.connect();
+      throw error;
+    }
   }
   async #discoverFresh(adapter) {
     if (adapter.driver === 'virtual-usb') return [virtualFrameDevice(adapter.id, adapter.target)];
@@ -634,6 +657,10 @@ export class FrameRuntimeManager {
         return this.getState();
       }
       case 'connect-device': {
+        if (Object.hasOwn(params, 'previousSerial')) {
+          await this.#confirmLegacyUsbPairing(params);
+          return this.getState();
+        }
         const owner = await this.#pair(params);
         if (owner === this) await this.#command('connect', {}); else await owner.command('connect');
         return this.getState();
@@ -727,14 +754,9 @@ export class FrameRuntimeManager {
         const adapter = this.#registry.resolve(params.adapterId);
         const found = await this.#discoverFresh(adapter);
         if (!Array.isArray(found) || found.length > 256) throw new Error('Invalid discovery result');
-        const migrated = this.#migrateLegacyUsbSelection(adapter, found);
         const discovered = [...this.#devices.filter(device => device.adapterId !== params.adapterId), ...found];
         this.#devices = this.#withPairedDevices(discovered, false);
         this.#save();
-        if (migrated && this.#supervisor.status().desired) {
-          await this.#supervisor.disconnect();
-          this.#supervisor.connect();
-        }
         return { devices: structuredClone(this.#devices) }; }
       case 'select':
         this.#registry.resolve(params.adapterId);
