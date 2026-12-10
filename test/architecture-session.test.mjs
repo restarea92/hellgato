@@ -282,6 +282,44 @@ test('only latest connection readiness can authorize its queued output', async (
   approvals[1](prepared(profile)); await tick(); assert.equal(adapter.controls.length, 1); await f.session.stop();
 });
 
+test('a replacement child inherits neither pending output nor held inputs', async () => {
+  const adapter = createButtonSimulator();
+  const profile = createSimulatorProfile(adapter.device);
+  const approvals = [];
+  const f = fixture({ adapter, profile, readiness: () => prepared(profile) });
+  await f.session.start();
+  try {
+    const bridge = f.bridges[0];
+    bridge.emit('clientConnected', { role: 'child' });
+    await tick();
+    adapter.emitInput({ type: 'key', index: 0, state: 'down' });
+    assert.deepEqual(bridge.inputs.map(input => input.state), ['down']);
+
+    const controls = [];
+    adapter.setControl = async command => {
+      controls.push(command.value);
+      await new Promise(resolve => approvals.push(resolve));
+    };
+    const brightness = (sequence, value) => bridge.emit('output', {
+      ...envelope(f.session), sequence, type: 'control', control: 'brightness', value,
+    });
+    brightness(1, 10);
+    brightness(2, 20);
+    bridge.emit('clientConnected', { role: 'child' });
+    brightness(3, 30);
+    await tick();
+    approvals.shift()();
+    await tick();
+    assert.deepEqual(controls, [10, 30]);
+    approvals.shift()();
+    bridge.emit('clientDisconnected', { role: 'child' });
+    assert.deepEqual(bridge.inputs.map(input => input.state), ['down']);
+  } finally {
+    for (const resolve of approvals) resolve();
+    await f.session.stop();
+  }
+});
+
 test('same adapter cannot be owned by two active sessions', async () => {
   const adapter = createButtonSimulator(); const a = fixture({ adapter }); const b = fixture({ adapter });
   await a.session.start(); await assert.rejects(b.session.start(), { code: 'ADAPTER_BUSY' });
