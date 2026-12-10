@@ -3,9 +3,11 @@ param(
  [Parameter(Mandatory)][int]$Columns,
  [Parameter(Mandatory)][int]$Dials,
  [Parameter(Mandatory)][string]$Evidence,
- [Parameter(Mandatory)][string]$Label
+ [Parameter(Mandatory)][string]$Label,
+ [Parameter(Mandatory)][string]$DeviceSerial
 )
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/editor-profile.ps1"
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 if(-not ('HgaGridMouse' -as [type])){Add-Type @'
 using System;
@@ -19,21 +21,6 @@ public static class HgaGridMouse {
 '@}
 $actionName='Toggle Square'
 $actionId='com.hellgato.qa.square.toggle'
-$root=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV3'
-function Read-SquareBindings {
- $map=@{}
- foreach($entry in Get-ChildItem -LiteralPath $root -Recurse -File -Filter manifest.json -ErrorAction SilentlyContinue){
-  try{$profile=Get-Content -LiteralPath $entry.FullName -Raw|ConvertFrom-Json}catch{continue}
-  $found=@(foreach($controller in $profile.Controllers){
-   if($controller.Type -eq 'Keypad' -and $controller.Actions){
-    $controller.Actions.PSObject.Properties|Where-Object {$_.Value.UUID -eq $actionId}|ForEach-Object Name
-   }
-  })
-  $found=@($found|Sort-Object -Unique)
-  if($found.Count){$map[$entry.FullName]=$found}
- }
- return $map
-}
 function Window-Elements {
  $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 }
@@ -76,8 +63,12 @@ foreach($key in $keys){
  if($points.ContainsKey($coordinate) -or $bounds.Width -lt 5 -or $bounds.Height -lt 5){throw "Invalid editor tile at $coordinate"}
  $points[$coordinate]=@([int]($bounds.X+$bounds.Width/2),[int]($bounds.Y+$bounds.Height/2),$id)
 }
-$before=Read-SquareBindings
+$profile=Get-EditorDeviceProfile $DeviceSerial
+$before=@(Get-EditorActionCoordinates $profile.manifest $actionId)
 $expected=@(for($row=0;$row -lt $Rows;$row++){for($col=0;$col -lt $Columns;$col++){"$col,$row"}})
+foreach($coordinate in $expected){
+ if($coordinate -in $before){throw "$Label already has a square action at $coordinate in $($profile.manifest)"}
+}
 foreach($coordinate in $expected){
  if(-not $points.ContainsKey($coordinate)){throw "Missing grid coordinate $coordinate"}
  $x,$y,$id=$points[$coordinate]
@@ -96,16 +87,13 @@ foreach($coordinate in $expected){
  Start-Sleep -Milliseconds 230
 }
 $deadline=(Get-Date).AddSeconds(12)
+$saved=$false
 do{
- $after=Read-SquareBindings
- $matches=@($after.Keys|Where-Object{
-  $path=$_
-  $new=@($after[$path]|Where-Object{$_ -notin $before[$path]})
-  $new.Count -eq $expected.Count -and @($expected|Where-Object{$_ -notin $new}).Count -eq 0
- })
- if($matches.Count -eq 1){break}
+ try {$after=@(Get-EditorActionCoordinates $profile.manifest $actionId)}catch{$after=@()}
+ $saved=@($expected|Where-Object{$_ -notin $after}).Count -eq 0
+ if($saved){break}
  Start-Sleep -Milliseconds 500
 }while((Get-Date) -lt $deadline)
-if($matches.Count -ne 1){throw "$Label did not save all $($expected.Count) assignments to one separate Stream Deck profile"}
-@{label=$Label;keys=$expected.Count;dials=$Dials;coordinates=$expected;action=$actionId}|ConvertTo-Json -Depth 6|Set-Content "$Evidence/$Label-assignments.json"
+if(-not $saved -or (Get-EditorDeviceProfile $DeviceSerial).manifest -ne $profile.manifest){throw "$Label did not save all $($expected.Count) new assignments to $($profile.manifest)"}
+@{label=$Label;keys=$expected.Count;dials=$Dials;coordinates=$expected;action=$actionId;manifest=$profile.manifest;deviceUuid=$profile.deviceUuid}|ConvertTo-Json -Depth 6|Set-Content "$Evidence/$Label-assignments.json"
 Write-Host "$Label persisted all $($expected.Count) square actions, with $Dials editor dials."

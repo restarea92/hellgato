@@ -1,5 +1,6 @@
-param([int]$Rows,[int]$Columns,[int]$Encoders,[string]$Evidence,[string]$Label,[string]$ActionName='Create Folder',[string]$ActionUuid='com.elgato.streamdeck.profile.openchild')
+param([int]$Rows,[int]$Columns,[int]$Encoders,[string]$Evidence,[string]$Label,[Parameter(Mandatory)][string]$DeviceSerial,[string]$ActionName='Create Folder',[string]$ActionUuid='com.elgato.streamdeck.profile.openchild')
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/editor-profile.ps1"
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 if(-not ('HgaMouse' -as [type])) {Add-Type @'
 using System;
@@ -46,24 +47,20 @@ if(-not $source -or -not $target){throw "Observed $ActionName action or final ke
 $a=$source.Current.BoundingRectangle;$b=$target.Current.BoundingRectangle
 $x1=[int]($a.X+$a.Width/2);$y1=[int]($a.Y+$a.Height/2);$x2=[int]($b.X+$b.Width/2);$y2=[int]($b.Y+$b.Height/2)
 $coordinate="$($Columns-1),$($Rows-1)"
-$profiles=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV3'
+$profile=Get-EditorDeviceProfile $DeviceSerial
+$before=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid)
+if($coordinate -in $before){throw "$ActionName is already assigned at $coordinate in $($profile.manifest)"}
 $targetId=$target.Current.AutomationId
 function At([int]$X,[int]$Y) {
  $point=New-Object System.Windows.Point($X,$Y)
  try { return [System.Windows.Automation.AutomationElement]::FromPoint($point) } catch { return $null }
 }
-function Read-Profiles {
- Get-ChildItem $profiles -Recurse -Filter manifest.json | ForEach-Object {
-  try { @{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)} } catch { }
- }
-}
 $sourceAt=At $x1 $y1
 $targetAt=At $x2 $y2
 Write-Output "Assign action: coordinate=$coordinate visibleKeys=$($keys.Count) visibleDials=$($dials.Count) source=$x1,$y1 hit=$($sourceAt.Current.AutomationId) target=$x2,$y2 hit=$($targetAt.Current.AutomationId) expected=$targetId"
 
-$assigned=@()
-$documents=@()
-for($attempt=1;$attempt -le 2 -and $assigned.Count -eq 0;$attempt++){
+$coordinates=@()
+for($attempt=1;$attempt -le 2 -and $coordinate -notin $coordinates;$attempt++){
  [void][HgaMouse]::SetCursorPos($x1,$y1);Start-Sleep -Milliseconds 200
  [HgaMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
  try {
@@ -72,20 +69,14 @@ for($attempt=1;$attempt -le 2 -and $assigned.Count -eq 0;$attempt++){
  } finally {[HgaMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
  $deadline=(Get-Date).AddSeconds(8)
  do {
+  try {$coordinates=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid)}catch{$coordinates=@()}
+  if($coordinate -in $coordinates){break}
   Start-Sleep -Milliseconds 500
-  $documents=@(Read-Profiles)
-  $assigned=@($documents|Where-Object {
-   @($_.document.Controllers|Where-Object {$_.Type -eq 'Keypad' -and $_.Actions.$coordinate.UUID -eq $ActionUuid}).Count -gt 0
-  })
- } while($assigned.Count -eq 0 -and (Get-Date) -lt $deadline)
+ } while((Get-Date) -lt $deadline)
 }
 & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label "$Label-assigned"
-$documents|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
-@{rows=$Rows;columns=$Columns;visibleKeys=$keys.Count;visibleDials=$dials.Count;target=$targetId;source=$ActionName}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-attempt.json"
-if($assigned.Count -ne 1){
- $actual=@($documents | ForEach-Object {$_.document.Controllers} | Where-Object {$_.Type -eq 'Keypad' -and $_.Actions} | ForEach-Object {
-  $_.Actions.PSObject.Properties | Where-Object {$_.Value.UUID -eq $ActionUuid} | ForEach-Object Name
- })
- throw "Expected one persisted $ActionName action at $coordinate; found $($assigned.Count). Actual action coordinates: $($actual -join '; ')"
+@{rows=$Rows;columns=$Columns;visibleKeys=$keys.Count;visibleDials=$dials.Count;target=$targetId;source=$ActionName;manifest=$profile.manifest;deviceUuid=$profile.deviceUuid}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-attempt.json"
+if($coordinate -notin $coordinates -or (Get-EditorDeviceProfile $DeviceSerial).manifest -ne $profile.manifest){
+ throw "Expected a new $ActionName assignment at $coordinate in $($profile.manifest). Observed coordinates: $($coordinates -join ', ')"
 }
-@{coordinate=$coordinate;manifest=$assigned[0].path;uuid=$ActionUuid}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-verified.json"
+@{coordinate=$coordinate;manifest=$profile.manifest;deviceUuid=$profile.deviceUuid;uuid=$ActionUuid}|ConvertTo-Json|Set-Content "$Evidence/$Label-assignment-verified.json"
