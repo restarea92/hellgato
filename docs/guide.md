@@ -73,7 +73,7 @@ The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hel
 
 - Stream Deck 7.6.1.23033 passed [Windows editor and virtual key tests](adapters/layout-examples.md) with five distinct models. Startup support registers custom models without changing `StreamDeck.exe` on disk. The genuine Stream Deck + retains its own model definition. Private automatic rescan requires a verified host structure, and the core can continue if optional native UI attachment fails.
 - Supported N4 Pro E firmware 02.006 or newer enables device-stored vibration. Hellgato saves the last successful setting for each device and applies it once per USB connection. The N4 Pro CN firmware uses a different prefix and does not expose this vibration control. Dial clicks produce pulses. Physical dial release, hold and press-and-turn, RGB effects and standby/boot-logo uploads remain unsupported.
-- Independent sessions and recovery passed simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session owns the selected USB interface while it is open.
+- Independent sessions and recovery passed simulation. Simultaneous use of multiple physical devices remains unverified. Each MiraBox session owns its selected USB interface while open. USB serial discovery lists devices with valid, unique serial numbers. If several interfaces share a serial, all of them are excluded and other uniquely identified devices remain selectable.
 - Streaming does not flash firmware or repeatedly upload persistent device backgrounds.
 
 ## Troubleshooting and reports

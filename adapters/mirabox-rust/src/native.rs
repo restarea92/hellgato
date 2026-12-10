@@ -36,6 +36,51 @@ fn device_identity(
     Ok(format!("n4-serial-{digest:x}"))
 }
 
+#[cfg(any(windows, test))]
+fn unique_devices<T>(
+    candidates: Vec<Result<(String, T)>>,
+    by_serial: bool,
+) -> Result<std::collections::HashMap<String, T>> {
+    use std::collections::{HashMap, HashSet};
+    let mut devices = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    let mut first_error = None;
+    for candidate in candidates {
+        let error = match candidate {
+            Ok((id, device)) => {
+                if ambiguous.contains(&id) {
+                    continue;
+                }
+                if devices.remove(&id).is_none() {
+                    devices.insert(id, device);
+                    continue;
+                }
+                if !by_serial {
+                    return Err(crate::AdapterError::new(
+                        "ERR_DISCOVERY",
+                        "Ambiguous vendor interface identity",
+                    ));
+                }
+                ambiguous.insert(id);
+                crate::AdapterError::new("ERR_AMBIGUOUS_USB_SERIAL", "Multiple physical interfaces reported the same USB serial; a unique serial is required for registration")
+            }
+            Err(error) if by_serial => error,
+            Err(error) => return Err(error),
+        };
+        first_error.get_or_insert(error);
+    }
+    if let Some(error) = first_error {
+        if devices.is_empty() {
+            return Err(error);
+        }
+        eprintln!(
+            "Skipped unregistrable USB interfaces: {} ({})",
+            error.message, error.code
+        );
+    }
+    Ok(devices)
+}
+
 #[cfg(windows)]
 mod hid_input;
 
@@ -439,7 +484,7 @@ mod windows_backend {
             let (vid, pid) = model::current().usb();
             let head = unsafe { (library.enumerate)(vid, pid) };
             let result = (|| {
-                let mut devices = HashMap::new();
+                let mut candidates = Vec::new();
                 let mut current = head;
                 let mut count = 0;
                 while !current.is_null() {
@@ -451,6 +496,7 @@ mod windows_backend {
                         ));
                     }
                     let info = unsafe { &*current };
+                    current = info.next;
                     if super::matches_sdk_interface(
                         (vid, pid),
                         (info.vendor_id, info.product_id),
@@ -465,13 +511,23 @@ mod windows_backend {
                                 "Vendor device path exceeds its bound",
                             ));
                         }
-                        let serial = unsafe { copy_wide(info.serial_number)? };
-                        let id = super::device_identity(
-                            path.as_bytes(),
-                            &serial,
-                            (vid, pid),
-                            self.usb_serial_identity,
-                        )?;
+                        let identity =
+                            unsafe { copy_wide(info.serial_number) }.and_then(|serial| {
+                                let id = super::device_identity(
+                                    path.as_bytes(),
+                                    &serial,
+                                    (vid, pid),
+                                    self.usb_serial_identity,
+                                )?;
+                                Ok((id, serial))
+                            });
+                        let (id, serial) = match identity {
+                            Ok(identity) => identity,
+                            Err(error) => {
+                                candidates.push(Err(error));
+                                continue;
+                            }
+                        };
                         let device = Device {
                             path,
                             serial,
@@ -482,22 +538,10 @@ mod windows_backend {
                             usage: info.usage,
                             interface: info.interface_number,
                         };
-                        if devices.insert(id, device).is_some() {
-                            if self.usb_serial_identity {
-                                return Err(AdapterError::new(
-                                    "ERR_AMBIGUOUS_USB_SERIAL",
-                                    "Multiple physical interfaces reported the same USB serial; a unique serial is required for registration",
-                                ));
-                            }
-                            return Err(AdapterError::new(
-                                "ERR_DISCOVERY",
-                                "Ambiguous vendor interface identity",
-                            ));
-                        }
+                        candidates.push(Ok((id, device)));
                     }
-                    current = info.next;
                 }
-                Ok(devices)
+                super::unique_devices(candidates, self.usb_serial_identity)
             })();
             if !head.is_null() {
                 unsafe {
@@ -950,6 +994,51 @@ mod read_tests {
                 "ERR_USB_SERIAL_REQUIRED"
             );
         }
+    }
+
+    #[test]
+    fn discovery_only_admits_unique_identities_from_the_current_scan() {
+        let identify = |path: &'static str, serial: &str| {
+            let units: Vec<_> = serial.encode_utf16().collect();
+            device_identity(path.as_bytes(), &units, (0x5548, 0x1021), true).map(|id| (id, path))
+        };
+        let healthy = identify("old-port", "healthy").unwrap().0;
+        let duplicate = identify("first", "duplicate").unwrap().0;
+        let scan = || {
+            vec![
+                identify("first", "duplicate"),
+                identify("blank", ""),
+                identify("new-port", "healthy"),
+                identify("second", "duplicate"),
+                identify("third", "duplicate"),
+            ]
+        };
+        for candidates in [scan(), scan().into_iter().rev().collect()] {
+            let devices = unique_devices(candidates, true).unwrap();
+            assert_eq!(devices.len(), 1);
+            assert_eq!(devices[&healthy], "new-port");
+            assert!(!devices.contains_key(&duplicate));
+        }
+        assert_eq!(
+            unique_devices(vec![identify("blank", "")], true)
+                .unwrap_err()
+                .code,
+            "ERR_USB_SERIAL_REQUIRED"
+        );
+        let duplicates = || {
+            vec![
+                identify("first", "duplicate"),
+                identify("second", "duplicate"),
+            ]
+        };
+        assert_eq!(
+            unique_devices(duplicates(), true).unwrap_err().code,
+            "ERR_AMBIGUOUS_USB_SERIAL"
+        );
+        assert_eq!(
+            unique_devices(duplicates(), false).unwrap_err().code,
+            "ERR_DISCOVERY"
+        );
     }
 
     #[test]
