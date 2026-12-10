@@ -710,14 +710,14 @@ mod windows_backend {
         }
         fn control(&mut self, name: &str, value: Option<u8>) -> Result<()> {
             let library = self.require_open()?;
-            let mut lights = self.lights;
             match name {
                 "brightness" => {
-                    lights.display = value.unwrap();
+                    let level = value.unwrap();
                     Self::checked(
-                        unsafe { (library.brightness)(self.handle, lights.display) },
+                        unsafe { (library.brightness)(self.handle, level) },
                         "brightness",
                     )?;
+                    self.lights.display = level;
                 }
                 "knobBrightness" => {
                     if model::current() != Model::Pro || library.knob_brightness.is_none() {
@@ -726,15 +726,20 @@ mod windows_backend {
                             "Checked knob brightness is unavailable",
                         ));
                     }
-                    lights.knob = value;
+                    self.write_led(LightState {
+                        knob: value,
+                        ..self.lights
+                    })?;
+                    self.lights.knob = value;
+                    return Ok(());
                 }
                 "sleep" => {
                     Self::checked(unsafe { (library.sleep)(self.handle) }, "sleep")?;
-                    lights.sleeping = true;
+                    self.lights.sleeping = true;
                 }
                 "wake" => {
                     Self::checked(unsafe { (library.wake)(self.handle) }, "wake")?;
-                    lights.sleeping = false;
+                    self.lights.sleeping = false;
                 }
                 _ => {
                     return Err(AdapterError::new(
@@ -743,9 +748,7 @@ mod windows_backend {
                     ))
                 }
             }
-            self.write_led(lights)?;
-            self.lights = lights;
-            Ok(())
+            self.write_led(self.lights)
         }
         fn vibration_supported(&self) -> bool {
             model::current().supports_vibration(&self.firmware)
