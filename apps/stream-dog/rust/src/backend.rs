@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
@@ -83,6 +84,7 @@ pub struct Status {
 }
 pub struct Backend {
     pub commands: SyncSender<Command>,
+    shutdown_requested: Arc<AtomicBool>,
     pub state: Arc<Mutex<Status>>,
     pub opened_virtuals: Receiver<(String, String)>,
 }
@@ -95,13 +97,21 @@ impl Backend {
             ..Default::default()
         }));
         let worker_state = state.clone();
+        let shutdown_requested = Arc::new(AtomicBool::new(false));
+        let commands = CommandReceiver { receiver, shutdown_requested: shutdown_requested.clone() };
         let (opened, opened_virtuals) = mpsc::channel();
-        std::thread::spawn(move || run(bundle, state_dir, fake, receiver, worker_state, context, opened));
+        std::thread::spawn(move || run(bundle, state_dir, fake, commands, worker_state, context, opened));
         Self {
             commands: sender,
+            shutdown_requested,
             state,
             opened_virtuals,
         }
+    }
+    pub fn shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::Release);
+        // Wake an idle receiver. A full queue already wakes it.
+        let _ = self.commands.try_send(Command::Shutdown);
     }
     pub fn send(&self, command: Command) {
         if self.commands.try_send(command).is_err() {
@@ -112,11 +122,27 @@ impl Backend {
     }
 }
 
+struct CommandReceiver {
+    receiver: Receiver<Command>,
+    shutdown_requested: Arc<AtomicBool>,
+}
+
+impl CommandReceiver {
+    fn recv_timeout(&self, timeout: Duration) -> Result<Command, mpsc::RecvTimeoutError> {
+        let command = self.receiver.recv_timeout(timeout);
+        if self.shutdown_requested.load(Ordering::Acquire) {
+            Ok(Command::Shutdown)
+        } else {
+            command
+        }
+    }
+}
+
 fn run(
     bundle: PathBuf,
     state_dir: PathBuf,
     fake: bool,
-    commands: Receiver<Command>,
+    commands: CommandReceiver,
     state: Arc<Mutex<Status>>,
     context: egui::Context,
     opened_virtual: mpsc::Sender<(String, String)>,
@@ -128,7 +154,7 @@ fn run(
         }
         context.request_repaint();
     }
-    loop {
+    while !commands.shutdown_requested.load(Ordering::Acquire) {
         let mut core = match CoreProcess::start(&bundle, &state_dir, fake) {
             Ok(core) => core,
             Err(error) => {
@@ -151,13 +177,11 @@ fn run(
             value.endpoint = core.endpoint.clone();
             value.token = core.token.clone();
         }
-        let mut shutdown = false;
         let mut active_stream = None;
-        loop {
+        let shutdown = loop {
             match commands.recv_timeout(Duration::from_millis(250)) {
                 Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    shutdown = true;
-                    break;
+                    break true;
                 }
                 Ok(Command::Api(action, params)) => {
                     let result = http::request(&core.endpoint, &core.token, Some((action, &params)))
@@ -234,6 +258,9 @@ fn run(
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
+            if commands.shutdown_requested.load(Ordering::Acquire) {
+                break true;
+            }
             let params = state.lock().ok().and_then(|mut status| status.stream_watch.poll(&mut active_stream));
             let request = params.as_ref().map(|params| ("stream-state", params));
             let sampled_poll = active_stream.map(|generation| (generation, Instant::now()));
@@ -253,9 +280,9 @@ fn run(
             }
             context.request_repaint();
             if !core.is_running() {
-                break;
+                break false;
             }
-        }
+        };
         core.stop();
         if shutdown {
             break;
@@ -283,5 +310,30 @@ fn set_autostart(state: &Mutex<Status>, enabled: bool) {
             }
             Err(error) => status.autostart_error = Some(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_takes_priority_when_the_command_queue_is_full() {
+        let (commands, receiver) = mpsc::sync_channel(1);
+        let backend = Backend {
+            commands,
+            shutdown_requested: Arc::new(AtomicBool::new(false)),
+            state: Arc::new(Mutex::new(Status::default())),
+            opened_virtuals: mpsc::channel().1,
+        };
+        let worker = CommandReceiver {
+            receiver,
+            shutdown_requested: backend.shutdown_requested.clone(),
+        };
+        backend.send(Command::PrepareHost);
+        backend.shutdown();
+
+        assert!(matches!(worker.recv_timeout(Duration::ZERO), Ok(Command::Shutdown)));
+        assert!(backend.state.lock().unwrap().error.is_empty());
     }
 }
