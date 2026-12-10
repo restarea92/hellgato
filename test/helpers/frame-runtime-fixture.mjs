@@ -8,8 +8,8 @@ export const target = { id: 'test-ten-key', displays: [{ id: 'lcd', width: 800, 
     touchWidth: 800, touchHeight: 100, productName: 'Test device' },
   config: { productId: 132, dockFirmwareVersion: '1.01.016', childFirmwareVersion: '2.00.026' } };
 
-export async function adapterFixture(t, id = 'fixture-adapter') {
-  const root = await mkdtemp(join(tmpdir(), 'hellgato-frame-fixture-'));
+export async function adapterFixture(t, id = 'fixture-adapter', directory = tmpdir()) {
+  const root = await mkdtemp(join(directory, 'hellgato-frame-fixture-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'vendor'));
   await writeFile(join(root, 'worker.bin'), 'fixture executable');

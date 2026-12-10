@@ -258,7 +258,7 @@ test('first connection prepares the official model and three later HGAs render i
   // Stop the workers before the fixture cleanup removes their working directory.
   let manager;
   t.after(() => manager?.close());
-  const bundled = await adapterFixture(t, 'hellgato-simulator');
+  const bundled = await adapterFixture(t, 'hellgato-simulator', import.meta.dirname);
   const worker = readFileSync(new URL('../adapters/simulator/worker.mjs', import.meta.url));
   writeFileSync(join(bundled.root, 'worker.mjs'), worker);
   bundled.manifest.entry = { command: '@runtime/node', args: ['${root}/worker.mjs'], fakeArgs: ['${root}/worker.mjs'] };
