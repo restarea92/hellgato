@@ -115,6 +115,8 @@ await session.start();
 
 The runtime manifest identifies schema version, platform, architecture, build ID, executable SHA-256, and optional dependency file inventory. N4 currently requires an explicitly supplied Windows x64 manifest and verified worker path. Source-worker interpreter scripts must also appear in the verified manifest file inventory. The generic `createSidecarAdapter` supports explicit external-language workers; omitting its manifest means the application assumes responsibility for trusting and identifying those bytes.
 
+The SDK drains worker stderr without storing its contents. Each worker starts with a burst allowance of `maxMessageBytes` (default 1,500,000 bytes). The allowance refills at the same number of bytes per second up to its starting capacity. Exceeding the available allowance fails the worker with `ERR_WORKER_DIAGNOSTICS`.
+
 The N4 physical runtime, actual USB display parity, firmware compatibility, installer recovery, endurance, and genuine Stream Deck Plus coexistence are not established by simulator/IPC tests. N4 clicks remain pulse-only, and real dial release, hold and press-and-turn are unavailable. Existing virtual identity must be supplied and preserved; the mapping factory never invents a new identity from a physical serial.
 
 ## Conformance and replay

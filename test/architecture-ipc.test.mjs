@@ -277,6 +277,27 @@ else { ${handler.replace('DELAY_HELLO', '')} reply({status:q.method==='close'?'c
 }});`;
 }
 
+test('sidecar stderr allowance refills during a process lifetime', async () => {
+  const logOnOpen = "if(q.method==='open') process.stderr.write(Buffer.alloc(768));";
+  const value = adapter({ command: process.execPath, args: ['-e', protocolWorker(logOnOpen)], maxMessageBytes: 1024 });
+  await value.start();
+  await value.open('fixture');
+  await value.close();
+  await delay(1000);
+  await value.open('fixture');
+  assert.equal((await value.close()).status, 'closed');
+  await value.stop();
+});
+
+test('the same stderr volume in a single burst fails the pending request and cleans up', async () => {
+  const burstOnOpen = "if(q.method==='open') { process.stderr.write(Buffer.alloc(1536)); continue; }";
+  const value = adapter({ command: process.execPath, args: ['-e', protocolWorker(burstOnOpen)], maxMessageBytes: 1024 });
+  await value.start();
+  await assert.rejects(value.open('fixture'), { code: 'ERR_WORKER_DIAGNOSTICS' });
+  await value.stop();
+  assert.equal(value.pid, null);
+});
+
 test('failed close retains ownership and permits a cleanup retry', async () => {
   const value = adapter({ command: process.execPath, args: ['-e', protocolWorker("if(q.method==='close' && count++===0) { fail(); continue; }")] });
   await value.start(); await value.open('fixture');

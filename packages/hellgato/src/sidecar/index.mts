@@ -260,8 +260,15 @@ export function createSidecarAdapter(options: SidecarOptions): SidecarAdapter {
         if (!stopRequested && child === process) fail(error('ERR_WORKER_EOF', buffer.length ? 'Truncated worker message' : 'Worker protocol stream ended'), child);
       });
       // Never retain arbitrary native diagnostic output (which can contain serials or payloads).
-      let stderrBytes = 0;
-      child.stderr.on('data', (chunk: Buffer) => { stderrBytes += chunk.length; if (stderrBytes > maxMessageBytes) fail(error('ERR_WORKER_DIAGNOSTICS', 'Worker diagnostic output exceeded limit'), child); });
+      let stderrBudget = maxMessageBytes;
+      let lastStderrAt = performance.now();
+      child.stderr.on('data', (chunk: Buffer) => {
+        const now = performance.now();
+        const refill = (now - lastStderrAt) * maxMessageBytes / 1000;
+        stderrBudget = Math.min(maxMessageBytes, stderrBudget + refill) - chunk.length;
+        lastStderrAt = now;
+        if (stderrBudget < 0) fail(error('ERR_WORKER_DIAGNOSTICS', 'Worker diagnostic output exceeded the rate limit'), child);
+      });
       try {
         const greeting = await request('hello', { protocol: IPC_VERSION, requiredFeatures: FEATURES, maxMessageBytes }, { signal });
         hello = validateHello(greeting, maxMessageBytes);
