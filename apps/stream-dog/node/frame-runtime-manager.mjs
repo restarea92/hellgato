@@ -280,12 +280,11 @@ export class FrameRuntimeManager {
   }
   streamState({ adapterId, deviceId }) {
     const state = this.getState();
-    const selected = deviceId && [state, ...state.sessions].find(({ settings }) =>
-      settings.selectedAdapterId === adapterId && settings.selectedDeviceId === deviceId);
-    const owner = selected === state ? this : this.#children.get(selected?.id);
+    const owner = deviceId ? this.#deviceOwner({ adapterId, deviceId }) : undefined;
     if (this.#streamOwner !== owner) this.#streamOwner?.#supervisor.streamLatency(false);
     this.#streamOwner = owner;
     if (owner) {
+      const selected = owner === this ? state : state.sessions.find(({ id }) => this.#children.get(id) === owner);
       const sample = owner.#supervisor.streamLatency(true);
       selected.streamLatencyMs = sample?.meanMs ?? null;
       selected.streamLatencyValidForMs = sample?.validForMs ?? null;
@@ -293,8 +292,7 @@ export class FrameRuntimeManager {
     return state;
   }
   frame(params) {
-    const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
-    return owner?.#frame ?? null;
+    return this.#deviceOwner(params)?.#frame ?? null;
   }
   #nativeFastInputInterval() {
     return this.#closing || this.#config.fake || !this.#config.nativeUi ? null : this.#settings.fastInputIntervalMs;
@@ -515,7 +513,7 @@ export class FrameRuntimeManager {
       }
       case 'virtual-input': {
         if (!this.#settings.virtualDeviceEnabled && !(params.input?.type === 'key' && params.input.state === 'up')) throw new Error('Virtual device is disabled');
-        const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
+        const owner = this.#deviceOwner(params);
         if (!owner) throw new Error('Unknown virtual device');
         const event = params.input, geometry = owner.#registry.resolve(params.adapterId).target.geometry;
         if (!event || !['key', 'dial', 'touch'].includes(event.type)) throw new Error('Invalid virtual input');
@@ -548,7 +546,7 @@ export class FrameRuntimeManager {
       }
       case 'backup-list': case 'backup-create': case 'backup-rename': case 'backup-move': case 'backup-delete': {
         if (this.#backups.busy) throw new Error('A backup operation is already running');
-        const owner = [this, ...this.#children.values()].find(manager => manager.#settings.selectedAdapterId === params.adapterId && manager.#settings.selectedDeviceId === params.deviceId);
+        const owner = this.#deviceOwner(params);
         if (!owner) throw new Error('Select a paired device before managing backups');
         const device = this.#withPairedDevices(this.#devices).find(item => item.id === params.deviceId && item.adapterId === params.adapterId);
         if (!device) throw new Error('Unknown backup device');
@@ -650,7 +648,7 @@ export class FrameRuntimeManager {
         return this.getState();
       }
       case 'device-settings': {
-        const owner=[this,...this.#children.values()].find(manager=>{const settings=manager.getState().settings;return settings.selectedDeviceId===params.deviceId && settings.selectedAdapterId===params.adapterId;});
+        const owner = this.#deviceOwner(params);
         if (!owner) throw new Error('Connect the selected device before changing its settings');
         const settings={...(params.maxFps === undefined ? {} : {maxFps:params.maxFps}), ...(params.keepConnected === undefined ? {} : {keepConnected:params.keepConnected})};
         if(owner===this) await this.#command('settings',settings);else await owner.command('settings',settings);
@@ -666,9 +664,7 @@ export class FrameRuntimeManager {
         return this.getState();
       }
       case 'disconnect-device': {
-        const owner = [this, ...this.#children.values()].find(manager => {
-          const settings = manager.getState().settings; return settings.selectedAdapterId === params.adapterId && settings.selectedDeviceId === params.deviceId;
-        });
+        const owner = this.#deviceOwner(params);
         if (owner === this) { await this.#command('disconnect', {}); return this.getState(); }
         if (owner) await owner.command('disconnect'); return this.getState();
       }

@@ -741,6 +741,12 @@ test('only a bundled replacement may take over a matching individual device', as
   assert.equal(state.settings.identity.childSerial, serial);
   assert.equal(state.sessions[0].settings.selectedAdapterId, original.manifest.id);
   assert.equal(state.runtime.state, 'running');
+
+  await manager.command('discover', { adapterId: original.manifest.id });
+  await manager.command('connect-device', selected);
+  const disconnected = await manager.command('disconnect-device', selected);
+  assert.equal(disconnected.sessions[1].runtime.state, 'stopped');
+  assert.equal(disconnected.runtime.state, 'running');
 });
 
 test('upgrading removes withdrawn bundled adapters and retains user registrations', async t => {
