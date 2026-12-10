@@ -90,7 +90,7 @@ impl ProfileLayout {
         layout["rotation"] = json!(180);
         json!({"adapterId":id,"modelId":id,"protocolVersion":1,"beta":true,"hardwareVerified":false,
             "layout":layout, "capabilities":{"keys":self.key_inputs.len(),"dials":self.dial_inputs.len(),
-            "touch":self.display.strip.is_some(),"fullFrameOnly":true,"hardwareFullFrame":true,
+            "touch":false,"fullFrameOnly":true,"hardwareFullFrame":true,
             "width":self.display.width,"height":self.display.height,"maxFrameBytes":crate::MAX_FRAME_BYTES,"format":"jpeg"}})
     }
 
