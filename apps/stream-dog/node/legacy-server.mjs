@@ -1,9 +1,8 @@
 import { createInterface } from 'node:readline';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 // The compatibility product engine consumes only the SDK's public entry point.
-// The sidecar session engine remains a candidate until physical N4 parity is recorded.
 import { createBridge } from 'hellgato';
 import { createLegacyProductProfile } from './profiles.mjs';
 import { createTraceWriter } from './trace-log.mjs';
@@ -30,9 +29,27 @@ function record(event, detail) {
 for (const event of ['clientConnected', 'clientDisconnected', 'log', 'comm', 'operationRejected']) {
   bridge.on(event, ({ role, detail }) => record(`${role}.${event}`, detail));
 }
-const images = new URL(`images/${config.childSerialNumber}-${runId}/`, stateRoot);
-mkdirSync(images, { recursive: true });
+const imageRoot = new URL('images/', stateRoot);
+mkdirSync(imageRoot, { recursive: true });
+const runPath = fileURLToPath(new URL(`${config.childSerialNumber}-${runId}`, imageRoot));
+const captureDirectory = mkdirSync(runPath, { recursive: true }) ?? mkdtempSync(runPath + '-');
+const images = pathToFileURL(captureDirectory + '/');
+const maxRecentFrames = 32;
+const recentFrames = [];
 let imageSequence = 0;
+
+function saveFrame(surface, data) {
+  const file = `${surface}-${imageSequence++}.jpg`;
+  const path = new URL(file, images);
+  writeFileSync(path, data);
+  recentFrames.push(path);
+  if (recentFrames.length > maxRecentFrames) {
+    rmSync(recentFrames[0], { force: true });
+    recentFrames.shift();
+  }
+  return file;
+}
+
 let nativeScreensaver = false;
 bridge.on('brightness', level => record('brightness', { level }));
 bridge.on('sleepDuration', seconds => {
@@ -46,8 +63,7 @@ bridge.on('image', event => {
   record('keyImage', { ...event, data: { bytes: event.data?.length }, file });
 });
 bridge.on('touchImage', event => {
-  const file = `strip-${imageSequence++}.jpg`;
-  writeFileSync(new URL(file, images), event.data);
+  const file = saveFrame('strip', event.data);
   record('touchImage', { bytes: event.data.length,
     region: event.region ?? { x: 0, y: 0, w: 800, h: 100 }, file });
 });
@@ -56,8 +72,7 @@ bridge.on('lcdFrameStarted', () => {
 });
 bridge.on('lcdImage', event => {
   if (nativeScreensaver) return;
-  const file = `lcd-${imageSequence++}.jpg`;
-  writeFileSync(new URL(file, images), event.data);
+  const file = saveFrame('lcd', event.data);
   record('lcdImage', { bytes: event.data.length, file });
 });
 let stopping = false;
