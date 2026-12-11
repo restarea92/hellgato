@@ -1,3 +1,4 @@
+import { receiveFrame } from './helpers/cora-wire.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
@@ -84,14 +85,7 @@ test('unsupported write closes its TCP request and reconnection still reads firm
 
       socket = connect(bridge.ports[role], '127.0.0.1');
       await once(socket, 'connect');
-      const reply = new Promise(resolve => {
-        const next = new CoraFrameReader();
-        socket.on('data', bytes => {
-          next.append(bytes);
-          const frame = next.drainFrames().find(item => item.messageId === 78);
-          if (frame) resolve(frame);
-        });
-      });
+      const reply = receiveFrame(socket, frame => frame.id === 78);
       socket.write(encodeCoraFrame(Buffer.from(role === 'child' ? [5] : [3, 0x87]), 0x8000, 2, 78));
       const frame = await reply;
       assert.ok(frame.payload.includes(Buffer.from('2.00.026')));

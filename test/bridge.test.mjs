@@ -1,3 +1,4 @@
+import { receiveFrame } from './helpers/cora-wire.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, createServer } from 'node:net';
@@ -14,30 +15,9 @@ async function connectChild(bridge) {
   return socket;
 }
 
-function receive(socket, predicate) {
-  return new Promise((resolve, reject) => {
-    let pending = Buffer.alloc(0);
-    const timeout = setTimeout(() => finish(new Error('Expected frame was not received')), 2000);
-    function finish(error, value) {
-      clearTimeout(timeout);
-      socket.off('data', data);
-      socket.off('error', fail);
-      if (error) reject(error); else resolve(value);
-    }
-    function fail(error) { finish(error); }
-    function data(chunk) {
-      pending = Buffer.concat([pending, chunk]);
-      while (pending.length >= 16) {
-        const size = pending.readUInt32LE(12);
-        if (pending.length < 16 + size) return;
-        const payload = pending.subarray(16, 16 + size);
-        pending = pending.subarray(16 + size);
-        if (predicate(payload)) return finish(null, payload);
-      }
-    }
-    socket.on('data', data);
-    socket.on('error', fail);
-  });
+async function receive(socket, predicate) {
+  const frame = await receiveFrame(socket, ({ payload }) => predicate(payload));
+  return frame.payload;
 }
 
 test('bridge starts explicitly, serializes lifecycle calls, and restarts', async () => {
