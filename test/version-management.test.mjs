@@ -71,17 +71,17 @@ for (const [label, changesets, expected] of [
   ['multiple SDK changes use the maximum', [{ '@hellgato/core': 'patch' }, { hellgato: 'minor' }], ['0.2.0', '0.2.0', '0.1.4']],
 ]) test(`real Changesets preparation: ${label}`, async t => {
   const root = await fixture(t, changesets);
-  const before = await snapshot(root);
+  const appOnly = changesets.every(change => Object.keys(change).every(name => name === APP));
+  const readSdkChangelogs = () => Promise.all(['core', 'hellgato'].map(name => readFile(resolve(root, `packages/${name}/CHANGELOG.md`))));
+  const originalChangelogs = appOnly ? await readSdkChangelogs() : undefined;
   const result = await versionPackages({ root });
   assert.equal(result.changed, true);
   assert.deepEqual(await versions(root), expected);
   await syncReleaseMetadata({ root, check: true });
   const notes = await readFile(resolve(root, `docs/releases/${expected[2]}.md`), 'utf8');
   assert.match(notes, new RegExp(`^# Hellgato Windows ${expected[2].replaceAll('.', '\\.')}\\n`));
-  if (label.includes('app') && !label.includes('core')) {
-    for (const name of ['core', 'hellgato']) {
-      assert.equal(await readFile(resolve(root, `packages/${name}/CHANGELOG.md`), 'utf8'), before[`packages/${name}/CHANGELOG.md`]);
-    }
+  if (appOnly) {
+    assert.deepEqual(await readSdkChangelogs(), originalChangelogs);
   } else {
     assert.match(notes, /Bundle @hellgato\/core and hellgato/);
     assert.match(notes, /Included SDK changes:/);
