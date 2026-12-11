@@ -166,7 +166,7 @@ test('failed host registration removes only newly extracted adapter files and ca
 
 test('failed profile connection cleans up even when host recovery also fails', async t => {
   const fixture = await adapterFixture(t);
-  const profile = JSON.parse(readFileSync(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const profile = JSON.parse(readFileSync(new URL('./helpers/frame-profiles/nine-key.hga', import.meta.url)));
   const path = join(fixture.root, 'profile.hga');
   writeFileSync(path, '\uFEFF' + JSON.stringify(profile));
   const { packageHash } = inspectAdapterPackage(path);
@@ -252,7 +252,7 @@ test('an external worker may reuse the bundled host target without registering a
 
 test('a reviewed virtual profile connects, retains identity across updates and removes its device', async t => {
   const fixture = await adapterFixture(t);
-  const example = new URL('../docs/adapters/examples/nine-key.hga', import.meta.url);
+  const example = new URL('./helpers/frame-profiles/nine-key.hga', import.meta.url);
   const profile = JSON.parse(readFileSync(example));
   const manager = new FrameRuntimeManager({ stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'),
     fake: true, hostTransport: 'usb' });
@@ -400,7 +400,7 @@ test('a six-column three-dial Mirabox uses its declared complete display', async
 
 test('the bundled Mirabox worker receives validated USB IDs and input maps from a data-only HGA', async t => {
   const bundle = await adapterFixture(t, 'mirabox');
-  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/mirabox-grid.hga', import.meta.url)));
+  const example = JSON.parse(readFileSync(new URL('./helpers/frame-profiles/mirabox-grid.hga', import.meta.url)));
   const path = join(bundle.root, 'grid.hga');
   writeFileSync(path, JSON.stringify(example));
   const registry = new FrameAdapterRegistry();
@@ -420,7 +420,7 @@ test('the bundled Mirabox worker receives validated USB IDs and input maps from 
 
 test('a failed replacement reconnects the reviewed version under its original pairing', async t => {
   const fixture = await adapterFixture(t);
-  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const example = JSON.parse(readFileSync(new URL('./helpers/frame-profiles/nine-key.hga', import.meta.url)));
   const manager = new FrameRuntimeManager({ fake: true, hostTransport: 'usb', stateDir: fixture.root,
     settingsPath: join(fixture.root, 'settings.json') }, { createSession: async ({ adapter }) => {
     if (adapter.version === '2.0.0') throw new Error('USB import failed');
@@ -450,7 +450,7 @@ test('a virtual N4 uses the exact installed host model and rejects incompatible 
   await bundle.save();
   const registry = new FrameAdapterRegistry();
   registry.register(bundle.path, { source: 'official' });
-  const example = JSON.parse(readFileSync(new URL('../docs/adapters/examples/ten-key.hga', import.meta.url)));
+  const example = JSON.parse(readFileSync(new URL('./helpers/frame-profiles/ten-key.hga', import.meta.url)));
   const path = join(bundle.root, 'virtual.hga');
   writeFileSync(path, JSON.stringify(example));
   const profile = registry.register(path);

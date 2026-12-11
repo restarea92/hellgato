@@ -83,7 +83,7 @@ async function seed() {
       const { inspectAdapterPackage, installAdapterPackage } = await runtime('frame-adapter-package');
       const { FrameAdapterRegistry } = await runtime('frame-adapter-registry');
       // The example is byte-identical to the v0.6.0 source.
-      const example = new URL('../../docs/adapters/examples/nine-key.hga', import.meta.url);
+      const example = new URL('../helpers/frame-profiles/nine-key.hga', import.meta.url);
       const file = join(evidence, 'nine-key.hga');
       await writeFile(file, await readFile(example), { flag: 'wx' });
       const manifest = installAdapterPackage(file, join(state, 'adapters'), inspectAdapterPackage(file).packageHash);

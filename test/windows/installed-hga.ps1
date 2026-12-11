@@ -129,10 +129,10 @@ function Prepare-FiveModels {
  $runtime=Read-Runtime
  if(@(@($runtime)+@($runtime.sessions)|Where-Object {$_.hostConnected -or $_.manager.desired}).Count){throw 'Five-model preparation requires a fresh disconnected runtime'}
  $packages=@(
-  (Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga'),
+  (Join-Path $SourceRoot 'test/helpers/frame-profiles/mirabox-n4-cn-independent.hga'),
   (Join-Path $PSScriptRoot 'fixtures/sixteen-key-three-dial.hga'),
-  (Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'),
-  (Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')
+  (Join-Path $SourceRoot 'test/helpers/frame-profiles/square-sixteen-key.hga'),
+  (Join-Path $SourceRoot 'test/helpers/frame-profiles/mini-six-key.hga')
  )
  foreach($path in $packages){
   $review=(Command 'inspect-package' @{path=$path}).result
@@ -342,7 +342,12 @@ try {
   if($installers.Count -ne 1){throw 'Expected exactly one locally built installer'}
   $p=Start-Process $installers[0].FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$Evidence+'/hellgato-install.log"')) -Wait -PassThru
   if($p.ExitCode -notin @(0,3010)){throw "Hellgato installation failed: $($p.ExitCode)"}
-  $app="$env:ProgramFiles/Hellgato/HellgatoStreamDog.exe"
+  $installRoot=Join-Path $env:ProgramFiles 'Hellgato'
+  foreach($file in @('README.md','docs/adapters/frame-adapter-guide.md','docs/adapters/examples/sixteen-key-three-dial.hga')){
+    $expectedHash=(Get-FileHash -LiteralPath (Join-Path $SourceRoot $file)).Hash
+    if((Get-FileHash -LiteralPath (Join-Path $installRoot $file)).Hash -ne $expectedHash){throw "Installed documentation differs from the build source: $file"}
+  }
+  $app=Join-Path $installRoot 'HellgatoStreamDog.exe'
   $installedHash=(Get-FileHash $app).Hash
    $installedHash | Set-Content "$Evidence/installed-hellgato.sha256"
    $status.hellgatoInstall='passed';Save-Status
@@ -375,13 +380,13 @@ try {
     $currentAdapter='mirabox'
     Test-AllSquareAssignments @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;dials=4;label='grid-n4-pro'}
     $currentAdapter='n4-cn-example'
-    Test-AllSquareAssignments @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;dials=4;label='grid-n4-cn';path=(Join-Path $SourceRoot 'docs/adapters/examples/mirabox-n4-cn-independent.hga')}
+    Test-AllSquareAssignments @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;dials=4;label='grid-n4-cn';path=(Join-Path $SourceRoot 'test/helpers/frame-profiles/mirabox-n4-cn-independent.hga')}
     break
    }
    if($variant -notin @('combined','touch-plugin')){ $status.touchVariant='skipped-isolated-square'; Save-Status; break }
   $before=Get-Process StreamDeck
   if(@($before).Count -ne 1){throw 'Expected one Stream Deck process'}
-  $path=Join-Path $SourceRoot 'docs/adapters/examples/sixteen-key-three-dial.hga'
+  $path=Join-Path $env:ProgramFiles 'Hellgato/docs/adapters/examples/sixteen-key-three-dial.hga'
   $review=(Command 'inspect-package' @{path=$path}).result
   Command 'install-package' @{path=$path;packageHash=$review.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/install-hga-response.json"
   $probe=& $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256
@@ -412,7 +417,7 @@ try {
   }
   'all-models' {
    $currentAdapter='mini-six-key'
-   Test-AllSquareAssignments @{id=$currentAdapter;name='Mini Six Key';rows=2;columns=3;dials=0;label='grid-mini';path=(Join-Path $SourceRoot 'docs/adapters/examples/mini-six-key.hga')}
+   Test-AllSquareAssignments @{id=$currentAdapter;name='Mini Six Key';rows=2;columns=3;dials=0;label='grid-mini';path=(Join-Path $SourceRoot 'test/helpers/frame-profiles/mini-six-key.hga')}
    $models=@(
     @{id='mirabox';name='Stream Dog N4 Pro';rows=2;columns=5;label='coexist-n4-pro'},
     @{id='n4-cn-example';name='Mirabox N4 CN';rows=2;columns=5;label='coexist-n4-cn'},
@@ -441,7 +446,7 @@ try {
    if($KeyOnly){
     $currentAdapter='square-sixteen-key'
     $status.squareVariant='running'
-    Test-AllSquareAssignments @{id=$currentAdapter;name='Square Sixteen Key';rows=4;columns=4;dials=0;label='grid-square';path=(Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga')}
+    Test-AllSquareAssignments @{id=$currentAdapter;name='Square Sixteen Key';rows=4;columns=4;dials=0;label='grid-square';path=(Join-Path $SourceRoot 'test/helpers/frame-profiles/square-sixteen-key.hga')}
     $status.squareVariant='key-only-assignments-verified'
     Save-Status
     break
@@ -459,7 +464,7 @@ try {
    if($variant -eq 'touch-plugin'){ $status.squareVariant='skipped-isolated-touch'; Save-Status; break }
   $status.squareVariant='running'
   $currentAdapter='square-sixteen-key'
-  $squarePath=Join-Path $SourceRoot 'docs/adapters/examples/square-sixteen-key.hga'
+  $squarePath=Join-Path $SourceRoot 'test/helpers/frame-profiles/square-sixteen-key.hga'
   $review=(Command 'inspect-package' @{path=$squarePath}).result
   Command 'install-package' @{path=$squarePath;packageHash=$review.packageHash;connect=$true}|ConvertTo-Json -Depth 20|Set-Content "$Evidence/install-square-hga-response.json"
   Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'Square variant editor has no visible window'

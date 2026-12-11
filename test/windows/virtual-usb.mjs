@@ -24,7 +24,7 @@ async function waitForDevice(instanceId, present) {
 }
 
 try {
-  const path = fileURLToPath(new URL('../../docs/adapters/examples/nine-key.hga', import.meta.url));
+  const path = fileURLToPath(new URL('../helpers/frame-profiles/nine-key.hga', import.meta.url));
   const review = await manager.command('inspect-package', { path });
   await manager.command('install-package', { path, packageHash: review.packageHash, connect: true });
   const state = manager.getState();

@@ -115,7 +115,7 @@ test('a data-only HGA imports over loopback and exchanges a ninth key image and 
   const { fileURLToPath } = await import('node:url');
   const { FrameAdapterRegistry } = await import('../apps/stream-dog/node/frame-adapter-registry.mjs');
   const { UsbPlusDevice } = await import('../apps/stream-dog/node/frame-usb-plus-device.mjs');
-  const adapter = new FrameAdapterRegistry().register(fileURLToPath(new URL('../docs/adapters/examples/nine-key.hga', import.meta.url)));
+  const adapter = new FrameAdapterRegistry().register(fileURLToPath(new URL('./helpers/frame-profiles/nine-key.hga', import.meta.url)));
   const device = new UsbPlusDevice({ target: adapter.target, serialNumber: 'HGTEST', extendedKeys: true });
   const server = new UsbIpServer({ busId: 'nine-key', device });
   t.after(() => server.stop());
