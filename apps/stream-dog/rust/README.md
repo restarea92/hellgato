@@ -1,10 +1,5 @@
 # Stream Dog Windows app
 
-The Rust app manages the headless Node core and independent device adapters.
-See the [architecture](../../../docs/architecture/0002-full-frame-runtime.md),
-[adapter guide](../../../docs/adapters/frame-adapter-guide.md) and
-[user guide](../../../docs/guide.md).
-
 ## Build and run
 
 Run from the repository root with Node 24.19.0, the pnpm version in
@@ -54,27 +49,9 @@ verifies the bundle and writes the installer and its SHA-256 sidecar to `dist/`.
 ./scripts/stream-dog/build-installer.ps1 -Bundle work/stream-dog-bundle -Iscc $iscc
 ```
 
-### USB/IP development build
-
-The USB development bundle connects the N4 Pro E through the Windows
-usbip-win2 client. Install the signed x64 client, then build the SDK, Node
-runtime, Mirabox worker and GUI as above.
-
-```powershell
-node scripts/stream-dog/stage.mjs --usbip --destination work/stream-dog-usbip
-./work/stream-dog-usbip/HellgatoStreamDog.exe
-```
-
-The portable bundle keeps its existing settings in `stream-dog-rust`. Select the N4
-and choose **연결** to attach the virtual USB device on a local USB/IP port.
-Disconnecting or quitting the app detaches the device. The virtual serial is
-retained across sessions. The Network Dock ports stay closed.
-
 ## Verification
 
-See [Everyday use](../../../docs/guide.md#everyday-use) for connection retention,
-virtual controller settings, gestures and sizing. With **Use virtual device**
-enabled, `--virtual-device` opens the selected controller in the running instance
+With **Use virtual device** enabled, `--virtual-device` opens the selected controller in the running instance
 or starts the app. When testing with an elevated application in focus, check
 that a held gesture lasts until the controller window receives mouse-up.
 
@@ -98,5 +75,4 @@ The renderer checks the production view through GPU readback. Runtime smokes use
 simulated devices to check forced-exit recovery, independent sessions and
 complete-frame restoration.
 The management app disables live preview; the runtime smoke enables it for image
-verification. See [the hardware recipe](../../../docs/compatibility/hardware-testing.md)
-for physical checks.
+verification.

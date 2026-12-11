@@ -1,43 +1,31 @@
-# Full-frame adapter development
+# Create a Hellgato adapter
 
-An `.hga` registers a data-only device profile or an executable adapter. See the
-[runtime architecture](https://github.com/restarea92/hellgato/blob/main/docs/architecture/0002-full-frame-runtime.md) for the roles
-of the core and adapter.
+A Windows `.hga` can describe a device for a built-in driver or supply an executable worker for another protocol. Start with a data-only profile to try a layout without writing code.
 
-Start with `adapters/simulator/worker.mjs`, or `adapters/mirabox-rust` for a Rust
-implementation wrapping a manufacturer DLL. The example Node worker uses the
-`sharp` decoder supplied with Hellgato. Install `sharp` locally to run the worker
-with a standalone Node installation. Other implementation languages are
-supported. A manufacturer SDK is optional; a documented USB protocol can be
-implemented directly. Bundled DLLs need redistribution permission and all runtime
-dependencies. Do not depend on a developer's absolute paths.
+## Try a profile
 
-## Data-only device profiles
+1. Open the [Sixteen Key Three Dial profile](examples/sixteen-key-three-dial.hga). Save the raw file if using GitHub. The Windows installer includes the same file under `docs/adapters/examples/`.
+2. In Stream Dog, enable **Settings → Use virtual device**. In **Adapter management**, choose **Add .hga**, select the file, review the profile and choose **Add and connect**.
+3. Select **Sixteen Key Three Dial** in Stream Deck. The editor shows two rows of eight keys and three dials. Assign an action to a key and press it in Stream Dog's virtual device window.
 
-A data-only `.hga` contains UTF-8 JSON or a ZIP containing only `adapter.json`.
-The profile declares an `id`, `name`, `version` and built-in `driver`. Use
-`virtual-usb` for a virtual device, or `mirabox` for the bundled Mirabox worker
-with a physical USB VID/PID. Geometry declares key rows and columns, key image
-size, encoder count and strip dimensions. Layout defines the canvas and control
-positions. A custom Mirabox layout can also map physical key and dial codes.
-Declaring a strip enables display composition. The custom Mirabox mapping
-handles keys and dials, and physical touch requires a driver that emits touch
-events. A button-only model sets the encoder count and both strip dimensions
-to zero.
+## Describe a device
 
-An independent profile registers its own model name and geometry with a distinct
-model ID and virtual USB product ID. To reuse the bundled 10-key model instead,
-set `"hostTargetRef": "hellgato/mirabox-ten-key"` with compatible geometry. Stream
-Deck then shows **Stream Dog N4 Pro**, with a separate serial for each paired
-device. The profile still appears as a user-added adapter in Stream Dog.
+A data-only profile is UTF-8 JSON, optionally zipped as a single root-level `adapter.json`. Copy the example, choose a unique `id` and `name`, and keep the ID stable when increasing its `version`.
 
-[Korean authoring walkthrough](author-guide.ko.md) · [Five Windows editor examples](layout-examples.md)
+| Field | Meaning |
+| --- | --- |
+| `driver` | `virtual-usb` for a virtual device, or `mirabox` with the physical VID/PID for a compatible USB device |
+| `geometry` | Key rows, columns and logical image size, encoder count and logical touch-strip size. Use zero for absent controls. |
+| `layout` | Canvas dimensions and optional key and strip rectangles `[x,y,width,height]`, dial centers `[x,y]` and passive screen rectangles. Input indices follow array order. The example declares a 960 × 100 strip below the keys. |
+| `hostTargetRef` | Optional. Set to `hellgato/mirabox-ten-key` with compatible 2 × 5 geometry to share the bundled **Stream Dog N4 Pro** model. Each paired device keeps its own serial. |
 
-## Protocol
+An independent model gets its own ID and virtual USB product ID. The MiraBox driver can map physical key and dial codes. Physical touch requires a worker that emits touch events.
 
-Emit one UTF-8 JSONL `ready` event at startup. Read requests from stdin and write
-responses to stdout; diagnostic logs belong on stderr. The message limit is
-1,500,000 bytes. Stdout must never contain SDK banners or debug messages.
+## Implement a worker
+
+From a repository checkout, start with `adapters/simulator/worker.mjs` (Node.js) or `adapters/mirabox-rust` (a native USB device). The Node example uses the bundled `sharp` decoder. Install `sharp` when running it with standalone Node.js.
+
+Use protocol version 1. Emit one UTF-8 JSONL `ready` event at startup describing the adapter, model, layout and full-frame capability. Read one request per line from stdin and write replies as `{id,result}` or `{id,error:{code,message}}` to stdout. Send diagnostics to stderr. The message limit is 1,500,000 bytes.
 
 ```json
 {"event":"ready","protocolVersion":1,"adapterId":"my-device","modelId":"my-model","layout":{"width":112,"height":112,"rotation":0,"keys":[{"id":"key:0","rect":[0,0,112,112],"sourceWidth":72,"sourceHeight":72}]},"capabilities":{"fullFrameOnly":true,"width":112,"height":112,"format":"jpeg"}}
@@ -45,108 +33,41 @@ responses to stdout; diagnostic logs belong on stderr. The message limit is
 {"id":1,"result":{"devices":[{"id":"stable-usb-id","adapterId":"my-device","modelId":"my-model","displayName":"My Device","capabilities":{"keys":1,"dials":0,"displays":[{"id":"key:0","width":72,"height":72,"format":"jpeg","partial":false},{"id":"lcd","width":112,"height":112,"format":"jpeg","partial":false}]}}]}}
 ```
 
-| Method | Required behavior |
+| Method | Worker responsibilities |
 | --- | --- |
-| `describe` | Return static layout and capabilities without opening USB. |
-| `discover` | Return only supported devices, with IDs stable across restarts. Avoid initialization writes. |
-| `open` | Select `deviceId`, report firmware and compatibility warnings, and bind `sessionId` and `generation`. Close before reopening and increase the generation on each open. |
-| `frame` | Accept canonical base64 in `jpeg` and require its decoded baseline RGB image to match the declared full canvas width and height. |
-| `control` | Apply supported controls such as brightness, sleep and wake. Report an error for unsupported commands. |
-| `close` | Release native handles and ownership, then return `{status:"closed"}`. |
+| `describe` | Return the static layout and capabilities without opening USB. |
+| `discover` | List supported devices with stable IDs. Avoid initialization writes. |
+| `open` | Open the selected device, read its firmware, report warnings and bind its session ID and generation. Close before reopening and advance the generation on each open. |
+| `frame` | Decode the canonical base64 JPEG and validate its baseline RGB image against the full canvas dimensions. The core has already applied the declared rotation. Submit one complete frame. |
+| `control` | Apply supported controls such as brightness, sleep and wake. Return an error for unsupported commands. |
+| `close` | Release the device and return `{status:"closed"}`. Release native resources on stdin EOF as well. |
 
-Replies are `{id,result}` or `{id,error:{code,message}}`. Release native resources
-on stdin EOF as well. The parent enforces bounded shutdown and terminates workers
-that do not exit. Reject requests for stale sessions or other devices.
+In the worker descriptor, key rectangles must fit the canvas without overlap. Use `sourceWidth` and `sourceHeight` for logical key image dimensions. A continuous `layout.strip` has `x,y,width,height,logicalWidth,logicalHeight`. Its content fills the rectangle by default. Set `contentFit` to `"contain"` to center the image at its original aspect ratio. Optional `layout.dials` centers use unrotated canvas coordinates and may extend outside the display.
 
-`rect` is `[x,y,width,height]` in the composed canvas. Rectangles must fit and
-must not overlap. `sourceWidth` and `sourceHeight` describe logical host images.
-For a continuous touch strip, add `layout.strip` with
-`x,y,width,height,logicalWidth,logicalHeight`; omit it when absent.
-By default, strip content fills the declared rectangle. A worker can set
-`layout.strip.contentFit` to `"contain"` to center the logical image at its
-original aspect ratio. The remaining pixels show the canvas background.
-The bundled N4 Pro adapter uses this to place its 800×100 image in the middle
-of the 800×112 touch area, with six background rows above and below.
-
-The native virtual device is generated from this layout, with no model-specific
-GUI code. Optional `layout.dials` lists `[x,y]` dial centers in zero-based input
-order, using the same unrotated canvas coordinates; controls may sit outside the
-display canvas. Without centers, the GUI distributes the declared encoder count
-below the display. Optional `layout.screens` lists `[x,y,width,height]` passive
-LCD regions in the composed frame. Body bounds and window proportions follow
-the canvas and controls. Omit absent controls rather than supplying dummy ones.
-
-## Display and input
-
-The core composes keys, strip, background and screensaver before submitting a
-frame. It applies the declared wire `rotation`; do not rotate the frame again.
-The shared Mirabox worker sends one complete JPEG to the selected device per
-submission. Each session uses its own adapter layout and device handle.
-
-Keep at most one transfer in flight and discard obsolete pending frames.
-Never use persistent background uploads, firmware flashing or persistent settings
-writes as a streaming path. Submission success is not LCD display readback.
+Keep at most one transfer in flight and discard obsolete queued frames. Use volatile display writes. Firmware flashing and persistent background uploads are unsuitable for streaming. Reject requests for stale sessions or other devices.
 
 ```json
 {"event":"input","deviceId":"stable-usb-id","sessionId":"current-session","generation":1,"sequence":1,"type":"key","index":0,"state":"down"}
 ```
 
-Use increasing session-local `sequence` values and zero-based indices. Dial
-rotation uses `type:"dial",kind:"rotate",index,delta`; a click may use
-`kind:"pulse"`. Touch uses logical strip coordinates, for example
-`type:"touch",gesture:"tap",x,y`; swipes also include `endX,endY`.
-Declare synthesized down/up pulses honestly; they do not establish physical
-release, hold or press-and-turn support.
+Use increasing per-session sequence numbers and zero-based indices. Dial rotation uses `type:"dial",kind:"rotate",index,delta`. A click can use `kind:"pulse"`. Touch events use logical strip coordinates, for example `type:"touch",gesture:"tap",x,y`. Swipes also carry `endX,endY`.
 
-## Package and install
+## Package and test a worker
 
-Place the executable and dependencies in a package directory. Use the manifests
-generated by `scripts/stream-dog/stage.mjs` as working metadata examples:
+Use Node.js 24 from the repository root. Put the worker and its redistributable dependencies in `work/my-pack`. Create `metadata.json` outside that directory, using a staged `adapters/simulator/adapter.json` or `adapters/mirabox/adapter.json` as a reference. Supply the following fields.
 
-- `id`, `name`, `version`, `license`, `platforms`, `architectures`.
-- Optional `hostControls: { "knobBrightness": true }` declares model support for
-  the native preferences slider. Host preparation persists this capability and
-  restores the UI on Stream Deck startup. Values remain saved per device; the
-  control is disabled until the device reports runtime support. Omit the field
-  or set it to false for unsupported models.
-- `entry.command`: a relative executable, or `@runtime/node` with the script in
-  `args`. `${root}/file` resolves inside the installed package.
-- `hostTarget`: a public SDK target with displays, logical geometry and virtual
-  product configuration. Hellgato computes its USB lineup both when staging the bundled adapters and when
-  registering a reviewed HGA. A worker may declare a `streamdeck-plus` protocol
-  target with a model ID, USB identity and control geometry. Duplicate model or
-  USB identities are rejected. Hellgato prepares the bundled model on first
-  connection and prepares new models as adapters are added after installation.
-
-An external worker with a compatible 2×5 layout can set
-`"hostTargetRef": "hellgato/mirabox-ten-key"` in its manifest and omit
-`hostTarget`. Hellgato resolves this reference from its installed Mirabox
-adapter. The external worker keeps its identity and executable-code warning.
-
-The manager supplies persisted dock/child serials and MAC addresses per device.
-Do not hardcode a shared virtual identity.
+- `id`, `name`, `version`, `license`, `platforms` and `architectures`. The worker's ready and discovery adapter IDs must match the package ID.
+- `entry.command` and `entry.args`. Use a package-relative executable, or `@runtime/node` with `${root}/worker.mjs` in the arguments.
+- `hostTarget` with displays, geometry and virtual USB configuration, or `hostTargetRef` to reuse the bundled 10-key model. Keep virtual model and USB IDs unique for independent models. The manager supplies per-device serials and MAC addresses.
+- Optional `hostControls: { "knobBrightness": true }` if the model supports the native slider. The worker must also report support for the connected hardware.
 
 ```powershell
 node scripts/stream-dog/create-adapter-manifest.mjs metadata.json work/my-pack
-node scripts/stream-dog/pack-adapter.mjs work/my-pack dist/MyDevice-0.1.0.hga
+node scripts/stream-dog/pack-adapter.mjs work/my-pack work/MyDevice-0.1.0.hga
 ```
 
-The first command adds schema/protocol metadata and the complete SHA-256 file
-inventory to `adapter.json`. Package-root filenames of the form
-`.adapter-manifest-<uuid>.tmp` are reserved for publishing the manifest. The second validates and creates the ZIP-based
-`.hga`. Path traversal, special files, missing dependencies and hash mismatches
-are rejected. Keep an installed package immutable; changed files require a new
-registration.
+The first command creates the SHA-256 file inventory. Filenames matching `.adapter-manifest-<uuid>.tmp` are reserved. The second command verifies the inventory and writes the package. Regenerate the manifest and use a fresh output path after changing files.
 
-In **어댑터 관리**, choose **.hga 추가…**, review external-code warnings and DLLs,
-then confirm installation. Registration validates without executing the adapter;
-discovery runs it. Only the verified application's bundle inventory establishes
-official provenance. Hash checks establish integrity, not malware safety;
-obfuscated or packed DLLs cannot be established safe by these checks.
+Import the package through **Adapter management → Add .hga**. Review the command, arguments and DLLs before trusting external code. Registration inspects the package. **Discover devices** executes its worker.
 
-Before sharing, test discovery, selection, full-frame output, input, disconnect,
-EOF and crash cleanup. Check independent identities and disconnect behavior with
-two sessions. Physical checks must cover layout, orientation, all controls,
-screensaver restoration, USB reconnect and host restart. Publish exact model,
-VID/PID, firmware, license and verification limits. Simulation success cannot be
-reported as physical-device verification. See the [hardware recipe](../compatibility/hardware-testing.md).
+Before sharing, check discovery, disconnect, EOF and crash cleanup. On real hardware, verify orientation, every control, screensaver restoration, USB reconnect and host restart. With two devices, verify independent identities and profiles. Publish the exact model, VID/PID, firmware, dependency licenses and which checks ran on physical hardware.
