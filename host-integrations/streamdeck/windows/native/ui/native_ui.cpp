@@ -187,6 +187,7 @@ private:
         revokeFastInput();
         state_ = QJsonObject();
         vibrationPending_ = false;
+        brightnessPending_ = false;
         for (const auto &entry : controls_) {
             entry->pendingValue = -1;
             entry->editing = false;
@@ -329,27 +330,26 @@ private:
     }
 
     void flushControl() {
-        if (controlPending_ || !knobSupported() || !ready()) return;
+        if (brightnessPending_ || !knobSupported() || !ready()) return;
         for (const auto &controls : controls_) {
             auto *entry = controls.get();
             if (!entry->page || !selected(entry->page) || entry->pendingValue < 0) continue;
             const int value = entry->pendingValue;
             const bool persist = entry->pendingPersist;
             entry->pendingValue = -1;
-            controlPending_ = true;
+            brightnessPending_ = true;
             QJsonObject payload{{"serial", config_["serial"]}, {"action", "knobBrightness"},
                                 {"value", value}, {"persist", persist}};
             auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
             const auto epoch = configEpoch_;
             connect(reply, &QNetworkReply::finished, this, [this, reply, entry = QPointer<DeviceControls>(entry), value, persist, epoch] {
                 if (epoch != configEpoch_) {
-                    controlPending_ = false;
                     reply->deleteLater();
                     return;
                 }
                 const auto result = QJsonDocument::fromJson(reply->readAll()).object();
                 const bool success = reply->error() == QNetworkReply::NoError && result["ok"].toBool();
-                controlPending_ = false;
+                brightnessPending_ = false;
                 if (entry && entry->brightness) {
                     entry->brightness->setToolTip(success ? QString() :
                         (QLocale().language() == QLocale::Korean ? QString::fromUtf8("노브 밝기 적용 실패 · Hellgato 상태를 확인하세요")
@@ -673,7 +673,7 @@ private:
     QString fastInputStatus_;
     std::list<std::unique_ptr<DeviceControls>> controls_;
     bool statePending_ = false;
-    bool controlPending_ = false;
+    bool brightnessPending_ = false;
     bool fastInputStatusPending_ = false;
     bool vibrationPending_ = false;
     bool syncing_ = false;
