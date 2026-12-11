@@ -464,6 +464,41 @@ int main(int argc, char **argv) {
             }
         }
         results["destroyedSettingsPagesReleaseRecords"] = released;
+        auto *slider = window.findChild<QSlider *>("hellgatoKnobBrightness");
+        auto *network = extension->findChild<QNetworkAccessManager *>();
+        const auto initialRequestCount = requests.size();
+        int brightnessReplies = 0;
+        int stateReplies = 0;
+        const auto connection = QObject::connect(network, &QNetworkAccessManager::finished, &app, [&](QNetworkReply *reply) {
+            if (reply->url().path() == "/control") ++brightnessReplies;
+            if (reply->url().path() == "/state") ++stateReplies;
+        });
+        if (slider) slider->setValue(41);
+        const bool oldRequest = waitFor([&] { return heldControlReplies.size() == 1; });
+        state["serial"] = "HGMOCK000005";
+        state["knobBrightness"] = 59;
+        serial->setText("HGMOCK000005");
+        const bool deviceReady = waitFor([&] { return slider && slider->isEnabled() && slider->value() == 59; });
+        if (deviceReady) slider->setValue(42);
+        const bool newRequest = waitFor([&] { return heldControlReplies.size() == 2; });
+        results["deviceSwitchSendsBrightnessBeforeOldReply"] = oldRequest && newRequest && brightnessReplies == 0 &&
+            requests.last().toObject()["serial"] == "HGMOCK000005" && requests.last().toObject()["value"] == 42;
+        bool latestEditSent = false;
+        if (newRequest && deviceReady) {
+            heldControlReplies[0]();
+            const bool oldFinished = waitFor([&] { return brightnessReplies == 1; });
+            slider->setValue(43);
+            const int previousStateReplies = stateReplies;
+            const bool refreshed = waitFor([&] { return stateReplies > previousStateReplies; });
+            slider->setValue(44);
+            heldControlReplies[1]();
+            const bool nextSent = waitFor([&] { return heldControlReplies.size() >= 3; });
+            const auto latest = requests.at(initialRequestCount + 2).toObject();
+            latestEditSent = oldFinished && refreshed && nextSent && latest["serial"] == "HGMOCK000005" &&
+                latest["value"] == 44 && latest["persist"] == true;
+        }
+        results["newDeviceCoalescesBrightnessAfterOldReply"] = latestEditSent;
+        QObject::disconnect(connection);
         holdControlReplies = false;
         serial->setText("HGMOCK000003");
         delete extension;
