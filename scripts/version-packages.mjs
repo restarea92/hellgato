@@ -121,6 +121,17 @@ export async function versionPackages({ root = ROOT } = {}) {
       const expected = finalPlan.releases.find(release => release.name === pkg.name)?.newVersion
         ?? before.packages.find(previous => previous.name === pkg.name).version;
       invariant(pkg.version === expected, `Unexpected generated version: ${pkg.name}`);
+      if (!finalPlan.releases.some(release => release.name === pkg.name)) continue;
+
+      // Changesets indents blank lines in multiline summaries. Preserve all older entries.
+      const path = resolve(root, pkg.path, 'CHANGELOG.md');
+      const changelog = await readFile(path, 'utf8');
+      const headings = changelog.matchAll(/^## (.+)$/gm);
+      const first = headings.next().value;
+      invariant(first?.[1] === pkg.version, `Unexpected changelog heading for ${pkg.name}`);
+      const entry = changelog.slice(0, headings.next().value?.index);
+      const cleaned = entry.replace(/^[ \t]+$/gm, '');
+      if (cleaned !== entry) await writeFile(path, cleaned + changelog.slice(entry.length));
     }
     const changelog = await readFile(resolve(root, 'packages/windows-release/CHANGELOG.md'), 'utf8');
     await put(root, notesPath, `# Hellgato Windows ${appRelease.newVersion}\n\n${currentChangelog(changelog, appRelease.newVersion)}\n`);

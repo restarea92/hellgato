@@ -80,6 +80,7 @@ for (const [label, changesets, expected] of [
   await syncReleaseMetadata({ root, check: true });
   const notes = await readFile(resolve(root, `docs/releases/${expected[2]}.md`), 'utf8');
   assert.match(notes, new RegExp(`^# Hellgato Windows ${expected[2].replaceAll('.', '\\.')}\\n`));
+  assert.doesNotMatch(notes, /^[ \t]+$/m);
   if (appOnly) {
     assert.deepEqual(await readSdkChangelogs(), originalChangelogs);
   } else {
