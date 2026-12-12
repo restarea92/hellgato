@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { connect } from 'node:net';
 import test from 'node:test';
 import sharp from 'sharp';
 import { FullFrameCompositor } from '../apps/stream-dog/node/full-frame-compositor.mjs';
 import { UsbIpServer } from '../apps/stream-dog/node/frame-usb-ip-server.mjs';
+import { connectUsbClient } from './helpers/frame-runtime-fixture.mjs';
 
 function request(op, id) {
   const data = Buffer.alloc(id ? 40 : 8);
@@ -29,27 +29,6 @@ function urb(sequence, { dir = 1, ep = 1, length = 512, setup, data, unlink } = 
   return data ? Buffer.concat([h, data]) : h;
 }
 
-async function client(t, port) {
-  const socket = connect({ host: '127.0.0.1', port });
-  t.after(() => socket.destroy());
-  await once(socket, 'connect');
-  const chunks = socket.iterator({ destroyOnReturn: false });
-  let stash = Buffer.alloc(0);
-  return {
-    socket,
-    async read(count) {
-      while (stash.length < count) {
-        const { value, done } = await chunks.next();
-        if (done) throw new Error('Unexpected EOF');
-        stash = Buffer.concat([stash, value]);
-      }
-      const head = stash.subarray(0, count);
-      stash = stash.subarray(count);
-      return head;
-    },
-  };
-}
-
 test('USB/IP discovery, exclusive import, control, both interrupt endpoints, unlink and reattach', { timeout: 5000 }, async t => {
   const device = Object.assign(new EventEmitter(), { vendorId: 0x0fd9, productId: 0x0084 });
   device.control = setup => { assert.equal(setup[1], 6); return Buffer.from([18, 1, 0, 2]); };
@@ -59,20 +38,20 @@ test('USB/IP discovery, exclusive import, control, both interrupt endpoints, unl
   t.after(() => server.stop());
   const port = await server.start();
   assert.equal(server.port, port);
-  const listing = await client(t, port);
+  const listing = await connectUsbClient(t, port);
   listing.socket.write(request(5));
   const list = await listing.read(328);
   assert.equal(list.readUInt32BE(8), 1);
   assert.equal(list.readUInt16BE(312), device.vendorId);
   assert.equal(list[324], 3);
 
-  const a = await client(t, port);
+  const a = await connectUsbClient(t, port);
   const imp = request(3, '1-1');
   a.socket.write(imp.subarray(0, 12));
   a.socket.write(imp.subarray(12));
   assert.equal((await a.read(320)).readUInt32BE(4), 0);
   assert.equal(server.attached, true);
-  const b = await client(t, port);
+  const b = await connectUsbClient(t, port);
   b.socket.write(imp);
   assert.equal((await b.read(8)).readUInt32BE(4), 1);
 
@@ -100,7 +79,7 @@ test('USB/IP discovery, exclusive import, control, both interrupt endpoints, unl
   a.socket.destroy();
   await detached;
   assert.equal(device.listenerCount('input'), 0);
-  const c = await client(t, port);
+  const c = await connectUsbClient(t, port);
   c.socket.write(imp);
   await c.read(320);
   device.emit('input', Buffer.from([8]));
@@ -119,7 +98,7 @@ test('a data-only HGA imports over loopback and exchanges a ninth key image and 
   const device = new UsbPlusDevice({ target: adapter.target, serialNumber: 'HGTEST', extendedKeys: true });
   const server = new UsbIpServer({ busId: 'nine-key', device });
   t.after(() => server.stop());
-  const host = await client(t, await server.start());
+  const host = await connectUsbClient(t, await server.start());
   host.socket.write(request(3, 'nine-key'));
   const imported = await host.read(320);
   assert.equal(imported.readUInt32BE(4), 0);
