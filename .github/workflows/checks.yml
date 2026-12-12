@@ -25,6 +25,7 @@ jobs:
       native: ${{ steps.regressions.outputs.native }}
       ipc: ${{ steps.regressions.outputs.ipc }}
       release: ${{ steps.regressions.outputs.release }}
+      changeset: ${{ steps.regressions.outputs.changeset }}
     defaults:
       run:
         shell: pwsh
@@ -75,7 +76,21 @@ jobs:
           }
           $releaseInputs = '^(app/release\.json|apps/site/(package|release)\.json|apps/stream-dog/rust/Cargo\.(toml|lock)|installer/(version|stream-dog-rust)\.iss|packages/[^/]+/package\.json)$'
           $releaseTools = '^scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths|check-architecture|stream-dog/stage)\.mjs$'
-          if (($paths -ne 'test/release-downloads.test.mjs') -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)") {
+          $release = @(($paths -ne 'test/release-downloads.test.mjs') -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)")
+          $appSource = '^(apps/stream-dog/(node|rust/src)/|apps/site/|adapters/(simulator/|mirabox-rust/(src|tests)/)|host-integrations/streamdeck/windows/(native|rust/src)/|test/(frame-|full-frame-|helpers/frame-)).+\.(mjs|rs|cpp|h|hpp|html|css)$'
+          if ($release.Count -eq 1 -and $release[0] -cmatch '^\.changeset/[a-z0-9][a-z0-9-]*\.md$' -and
+              !(($paths -ne $release[0]) -cnotmatch $appSource)) {
+            # Only a new regular file qualifies. Replacements, links and renames keep the full checks.
+            $added = @(git diff --name-only --find-renames --diff-filter=A "$env:BASE_SHA...$env:HEAD_SHA")
+            if ($LASTEXITCODE) { throw 'Changeset lookup failed' }
+            $mode = git ls-tree --format='%(objectmode)' $env:HEAD_SHA -- $release[0]
+            if ($LASTEXITCODE) { throw 'Changeset mode lookup failed' }
+            if ($added -ccontains $release[0] -and $mode -eq '100644') {
+              "changeset=$([IO.Path]::GetFileNameWithoutExtension($release[0]))" >> $env:GITHUB_OUTPUT
+              $release = @()
+            }
+          }
+          if ($release.Count -or $paths -match '^"') {
             'release=true' >> $env:GITHUB_OUTPUT
           } elseif ($paths -match '^(apps/site/|test/release-downloads\.test\.mjs$)') {
             'site=true' >> $env:GITHUB_OUTPUT
@@ -96,7 +111,7 @@ jobs:
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
   pr-regressions:
     needs: source
-    if: needs.source.outputs.runtime == 'true' || needs.source.outputs.ipc == 'true' || needs.source.outputs.release == 'true'
+    if: needs.source.outputs.runtime == 'true' || needs.source.outputs.ipc == 'true' || needs.source.outputs.release == 'true' || needs.source.outputs.changeset != ''
     runs-on: windows-latest
     timeout-minutes: 25
     defaults:
@@ -140,8 +155,27 @@ jobs:
       - name: Test SDK IPC
         if: needs.source.outputs.ipc == 'true'
         run: node --test test/architecture-ipc.test.mjs
+      - name: Check the proposed app version
+        id: changeset
+        if: needs.source.outputs.changeset != ''
+        env:
+          CHANGESET_ID: ${{ needs.source.outputs.changeset }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git branch --force main $env:GITHUB_SHA
+          $plan = node scripts/version-packages.mjs --status | ConvertFrom-Json
+          $note = $plan.changesets | Where-Object id -CEQ $env:CHANGESET_ID
+          if (!$note.releases.Count -or !$note.summary.Trim()) { throw 'Expected a versioned changeset with a summary' }
+          if ($note.releases.Count -ne 1 -or $note.releases[0].name -cne '@hellgato/windows-release') {
+            'release=true' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          pnpm run check:architecture
+          pnpm run release:version
+          git add --intent-to-add docs/releases
+          git diff --check
       - name: Test release tools and packaging
-        if: needs.source.outputs.release == 'true'
+        if: needs.source.outputs.release == 'true' || steps.changeset.outputs.release == 'true'
         run: |
           npm install --prefix work/pr-tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'Pinned npm installation failed' }
