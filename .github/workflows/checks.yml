@@ -67,7 +67,7 @@ jobs:
           $sdk = '^(packages/(core|hellgato)/|app/cora/|scripts/(build-npm|build-typescript|prepare-cora|cora-paths)\.mjs$|tsconfig\.sdk)'
           $workspace = '^(package\.json|pnpm-[^/]+\.yaml|\.github/workflows/checks\.yml)$'
           if ($paths -match $native -or $paths -contains '.github/workflows/checks.yml') { 'native=true' >> $env:GITHUB_OUTPUT }
-          if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/(frame-|full-frame-|helpers/frame-|trace-log\.test\.mjs$)|\.github/workflows/windows-build\.yml$)") {
+          if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/(frame-|full-frame-|helpers/(frame-|rgb-pixel\.mjs$)|trace-log\.test\.mjs$)|\.github/workflows/windows-build\.yml$)") {
             'runtime=true' >> $env:GITHUB_OUTPUT
           }
           if ($paths -match "$sdk|$workspace|^(test/(architecture-ipc\.test\.mjs$|fixtures/|support/sidecar-worker))") {
@@ -75,9 +75,20 @@ jobs:
           }
           $releaseInputs = '^(app/release\.json|apps/site/(package|release)\.json|apps/stream-dog/rust/Cargo\.(toml|lock)|installer/(version|stream-dog-rust)\.iss|packages/[^/]+/package\.json)$'
           $releaseTools = '^scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths|check-architecture|stream-dog/stage)\.mjs$'
-          if ($paths -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)") {
+          if (($paths -ne 'test/release-downloads.test.mjs') -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)") {
             'release=true' >> $env:GITHUB_OUTPUT
+          } elseif ($paths -match '^(apps/site/|test/release-downloads\.test\.mjs$)') {
+            'site=true' >> $env:GITHUB_OUTPUT
           }
+          if ($paths -match '^(test/(qa-square-plugin\.test\.mjs$|windows/fixtures/com\.hellgato\.qa\.square\.sdPlugin/)|\.github/workflows/checks\.yml$)') {
+            'square=true' >> $env:GITHUB_OUTPUT
+          }
+      - name: Test site downloads
+        if: steps.regressions.outputs.site == 'true'
+        run: node --test test/release-downloads.test.mjs
+      - name: Test editor labels
+        if: steps.regressions.outputs.square == 'true'
+        run: node --test test/qa-square-plugin.test.mjs
       - name: Test Windows installer
         if: steps.changed.outputs.installer == 'true'
         run: |
