@@ -1,5 +1,13 @@
 # @hellgato/core
 
+## 0.2.3
+
+### Patch Changes
+
+- 4d05af0: Bound the combined base64 frame payloads in a session output queue and expose the byte limit through maxOutputQueueBytes.
+- e61050a: Allow continuous low-rate worker diagnostics and stop sidecars that exceed their stderr burst allowance.
+- f91c883: Discard queued output and held input state when a new child host replaces an active connection.
+
 ## 0.2.2
 
 ### Patch Changes

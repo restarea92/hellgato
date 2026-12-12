@@ -1,6 +1,6 @@
 {
   "name": "hellgato",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Stream Deck network bridge for third-party hardware",
   "type": "module",
   "exports": {
