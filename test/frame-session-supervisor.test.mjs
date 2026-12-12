@@ -1,25 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { FrameSessionSupervisor } from '../apps/stream-dog/node/frame-session-supervisor.mjs';
-import { deferred, until } from './helpers/frame-runtime-fixture.mjs';
+import { deferred } from './helpers/frame-runtime-fixture.mjs';
 
-test('recovery uses fresh generations and disconnect cancels retries rather than resurrecting a session', async () => {
-  const starts = [], completions = [];
-  const supervisor = new FrameSessionSupervisor({ retryMs: () => 5, start: async ({ generation }) => {
+async function waitForState(supervisor, state) {
+  while (supervisor.status().state !== state) await once(supervisor, 'state');
+}
+
+test('recovery uses fresh generations and disconnect cancels a pending retry', { timeout: 3000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const starts = [];
+  let completion;
+  const supervisor = new FrameSessionSupervisor({ start: async ({ generation }) => {
     starts.push(generation);
     if (starts.length === 1) throw new Error('USB absent');
-    const done = deferred(); completions.push(done);
-    return { completion: done.promise, stop: async () => done.resolve(), control: async value => value };
+    completion = deferred();
+    return { completion: completion.promise, stop: completion.resolve };
   } });
   supervisor.connect();
-  await until(() => supervisor.status().state === 'running');
-  assert.deepEqual(starts, [1, 2]);
-  completions[0].reject(new Error('Worker exited'));
-  await until(() => starts.length === 3 && supervisor.status().state === 'running');
+  for (const generation of [2, 3]) {
+    await waitForState(supervisor, 'waiting');
+    t.mock.timers.runAll();
+    await waitForState(supervisor, 'running');
+    assert.equal(starts.at(-1), generation);
+    completion.reject(new Error('Worker exited'));
+  }
+  await waitForState(supervisor, 'waiting');
   await supervisor.disconnect();
-  const count = starts.length;
-  await new Promise(resolve => setTimeout(resolve, 30));
-  assert.equal(starts.length, count);
+  t.mock.timers.runAll();
+  assert.deepEqual(starts, [1, 2, 3]);
   assert.equal(supervisor.status().desired, false);
   assert.equal(supervisor.status().state, 'stopped');
 });
@@ -39,7 +49,7 @@ test('disconnect aborts startup and closes a late session before it can forward 
   await assert.rejects(supervisor.control({ control: 'wake' }), /not connected/);
 });
 
-test('a requested reconnect during shutdown starts only after the previous session closes', async () => {
+test('a requested reconnect during shutdown starts only after the previous session closes', { timeout: 3000 }, async () => {
   const gate = deferred(); let count = 0;
   const supervisor = new FrameSessionSupervisor({ start: async () => {
     const current = ++count, done = deferred();
@@ -48,10 +58,11 @@ test('a requested reconnect during shutdown starts only after the previous sessi
       done.resolve();
     } };
   } });
-  supervisor.connect(); await until(() => count === 1);
+  await supervisor.connectAndWait();
   const closing = supervisor.disconnect(); supervisor.connect();
   assert.equal(count, 1); gate.resolve(); await closing;
-  await until(() => count === 2 && supervisor.status().state === 'running');
+  await waitForState(supervisor, 'running');
+  assert.equal(count, 2);
   assert.equal(supervisor.status().desired, true);
   await supervisor.disconnect();
 });
