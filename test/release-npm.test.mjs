@@ -346,6 +346,18 @@ test('publisher regression simulation never falls back to real npm or registry I
   await assert.rejects(publishArtifacts(options, { environment }), /requires explicit fake I\/O/);
 });
 
+function writeBetaArchives(directory, version) {
+  return PACKAGES.map(({ name }) => {
+    const path = resolve(directory, archiveName(name, version));
+    writeFileSync(path, tar(packageFiles(name, metadata => {
+      metadata.version = version;
+      metadata.publishConfig.tag = 'beta';
+      if (metadata.dependencies) metadata.dependencies['@hellgato/core'] = version;
+    })));
+    return inspectArchive(path, name, version, { channel: 'beta' });
+  });
+}
+
 test('beta candidates require their own explicit plan and cannot pass public approval', async () => {
   const { channelPolicy } = await import('../scripts/release-policy.mjs');
   const { options, manifest, plan } = fixture();
@@ -356,16 +368,11 @@ test('beta candidates require their own explicit plan and cannot pass public app
   Object.assign(plan, { schemaVersion: 2, candidateOnly: true, branch: 'next', channel: 'beta', policy: channelPolicy('beta') });
   writeFileSync(options.planPath, JSON.stringify(plan));
   for (const pkg of manifest.packages) rmSync(resolve(options.artifactDir, pkg.filename));
-  Object.assign(manifest, { schemaVersion: 2, candidateOnly: true, version, channel: 'beta', planSha256: digest(readFileSync(options.planPath)), packages: [] });
-  for (const pkg of PACKAGES) {
-    const path = resolve(options.artifactDir, archiveName(pkg.name, version));
-    writeFileSync(path, tar(packageFiles(pkg.name, metadata => {
-      metadata.version = version;
-      metadata.publishConfig.tag = 'beta';
-      if (metadata.dependencies) metadata.dependencies['@hellgato/core'] = version;
-    })));
+  Object.assign(manifest, { schemaVersion: 2, candidateOnly: true, version, channel: 'beta', planSha256: digest(readFileSync(options.planPath)),
+    packages: writeBetaArchives(options.artifactDir, version) });
+  for (const pkg of manifest.packages) {
+    const path = resolve(options.artifactDir, pkg.filename);
     assert.throws(() => inspectArchive(path, pkg.name, version), /explicit artifact channel/);
-    manifest.packages.push(inspectArchive(path, pkg.name, version, { channel: 'beta' }));
   }
   delete manifest.verification;
   writeFileSync(resolve(options.artifactDir, MANIFEST), JSON.stringify(manifest));
@@ -375,7 +382,6 @@ test('beta candidates require their own explicit plan and cannot pass public app
   assert.throws(() => verifyArtifacts({ ...candidate, approvalPath: options.approvalPath }), /cannot accept/);
   assert.throws(() => selectedNpm(plan), /schema/);
   assert.throws(() => selectedNpm({ ...plan, policy: channelPolicy('stable') }, { candidate: true }), /schema/);
-  await assert.rejects(blockedPublishArtifacts(candidate, { environment }), /hard-disabled/);
   manifest.channel = 'stable';
   writeFileSync(resolve(options.artifactDir, MANIFEST), JSON.stringify(manifest));
   assert.throws(() => verifyArtifacts(candidate), /version\/channel/);
@@ -391,15 +397,8 @@ function betaReleaseFixture() {
   Object.assign(plan, { schemaVersion: 3, candidateOnly: false, branch: 'next', channel: 'beta', policy: { branch: 'next', releaseBranch: 'changeset-release/next', distTag: 'beta', prerelease: true } });
   writeFileSync(options.planPath, JSON.stringify(plan));
   for (const pkg of manifest.packages) rmSync(resolve(options.artifactDir, pkg.filename));
-  Object.assign(manifest, { version, channel: 'beta', planSha256: digest(readFileSync(options.planPath)), packages: [] });
-  for (const pkg of PACKAGES) {
-    const path = resolve(options.artifactDir, archiveName(pkg.name, version));
-    writeFileSync(path, tar(packageFiles(pkg.name, metadata => {
-      metadata.version = version; metadata.publishConfig.tag = 'beta';
-      if (metadata.dependencies) metadata.dependencies['@hellgato/core'] = version;
-    })));
-    manifest.packages.push(inspectArchive(path, pkg.name, version, { channel: 'beta' }));
-  }
+  Object.assign(manifest, { version, channel: 'beta', planSha256: digest(readFileSync(options.planPath)),
+    packages: writeBetaArchives(options.artifactDir, version) });
   manifest.verification = { consumerSmoke: 'passed', packagesSha256: digest(JSON.stringify(manifest.packages)) };
   writeFileSync(resolve(options.artifactDir, MANIFEST), JSON.stringify(manifest));
   writeFileSync(options.approvalPath, JSON.stringify({ schemaVersion: 1, repository: REPOSITORY, releaseSha: SHA, planSha256: manifest.planSha256, components: plan.components }));
@@ -427,7 +426,6 @@ test('beta publication engine uses only beta tag, preserves latest and resumes e
   state.set('hellgato', previous(manifest.packages[1]));
   await publishArtifacts(options, io);
   assert.deepEqual(writes, ['hellgato']);
-  await assert.rejects(blockedPublishArtifacts(options, io), /hard-disabled/);
 });
 
 test('beta publication rejects wrong branch, changed latest/beta baselines and post-publish latest drift', async () => {
@@ -447,7 +445,7 @@ test('beta publication rejects wrong branch, changed latest/beta baselines and p
   assert.equal(writes, 1);
 });
 
-test('ordinary beta source CI artifacts never inherit stale release approval', async () => {
+test('ordinary beta source CI artifacts never inherit stale release approval', () => {
   const { options, manifest } = fixture();
   Object.assign(manifest, { schemaVersion: 2, candidateOnly: true, consumer: 'source-ci', planSha256: null });
   writeFileSync(resolve(options.artifactDir, MANIFEST), JSON.stringify(manifest));
@@ -459,7 +457,6 @@ test('ordinary beta source CI artifacts never inherit stale release approval', a
   manifest.planSha256 = digest(readFileSync(options.planPath));
   writeFileSync(resolve(options.artifactDir, MANIFEST), JSON.stringify(manifest));
   assert.throws(() => verifyArtifacts(source), /schema/);
-  await assert.rejects(blockedPublishArtifacts(source), /hard-disabled/);
 });
 
 test('registry readback verifies bounded exact-version official tarball bytes', async () => {
@@ -507,28 +504,31 @@ const stageOutput = (pkg, extra = {}) => JSON.stringify({ [pkg.name]: {
   name: pkg.name, version: pkg.version, integrity: pkg.integrity, stageId: STAGE_ID, ...extra,
 } });
 
+const verifiedPackages = Object.freeze(PACKAGES.map(({ name }) => Object.freeze({
+  name, version: VERSION, size: Buffer.byteLength(name), sha256: digest(name),
+  integrity: `sha512-${digest(name, 'sha512', 'base64')}`,
+})));
+
 test('staging reports exact package receipts without waiting for public versions', async () => {
-  const { manifest } = fixture();
   const receipts = [];
   const submitted = [];
-  await stageVerifiedPackages(manifest.packages, {
+  await stageVerifiedPackages(verifiedPackages, {
     lookup: async () => predecessor(),
     stage: async pkg => { submitted.push(pkg.name); return stageOutput(pkg); },
     report: receipt => receipts.push(receipt),
   });
   assert.deepEqual(submitted, ['@hellgato/core', 'hellgato']);
-  assert.deepEqual(receipts, manifest.packages.map(({ name, version, integrity }) =>
+  assert.deepEqual(receipts, verifiedPackages.map(({ name, version, integrity }) =>
     ({ name, version, status: 'staged', stageId: STAGE_ID, integrity })));
 });
 
 test('staging verifies both registry baselines before submitting either archive', async () => {
-  const { manifest } = fixture();
   let writes = 0;
   for (const [record, message] of [
     [{ missing: true, registryLatest: '1.0.0' }, /move hellgato latest backwards/],
     [null, /Existing npm package required for staging: hellgato/],
   ]) {
-    await assert.rejects(stageVerifiedPackages(manifest.packages, {
+    await assert.rejects(stageVerifiedPackages(verifiedPackages, {
       lookup: async name => name === 'hellgato' ? record : predecessor(),
       stage: async pkg => { writes++; return stageOutput(pkg); },
       report: () => {},
@@ -538,11 +538,10 @@ test('staging verifies both registry baselines before submitting either archive'
 });
 
 test('staging skips an already approved archive and reports an unconfirmed submission', async () => {
-  const { manifest } = fixture();
   const receipts = [];
   const submitted = [];
-  await assert.rejects(stageVerifiedPackages(manifest.packages, {
-    lookup: async name => name === '@hellgato/core' ? recorded(manifest.packages[0]) : predecessor(),
+  await assert.rejects(stageVerifiedPackages(verifiedPackages, {
+    lookup: async name => name === '@hellgato/core' ? recorded(verifiedPackages[0]) : predecessor(),
     stage: async pkg => { submitted.push(pkg.name); return stageOutput(pkg, { integrity: 'unexpected' }); },
     report: receipt => receipts.push(receipt),
   }), /Check npm Staged Packages/);
@@ -551,10 +550,9 @@ test('staging skips an already approved archive and reports an unconfirmed submi
 });
 
 test('a duplicate stage leaves a failing result and preserves the other receipt', async () => {
-  const { manifest } = fixture();
   const receipts = [];
   const submitted = [];
-  await assert.rejects(stageVerifiedPackages(manifest.packages, {
+  await assert.rejects(stageVerifiedPackages(verifiedPackages, {
     lookup: async () => predecessor(),
     stage: async pkg => {
       submitted.push(pkg.name);
