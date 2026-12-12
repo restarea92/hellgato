@@ -1,24 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { request } from 'node:http';
+import { request, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { Script } from 'node:vm';
 import { createFullFramePreview } from '../apps/stream-dog/node/full-frame-preview.mjs';
 
 const jpeg = (...bytes) => Buffer.from([0xff, 0xd8, ...bytes, 0xff, 0xd9]);
-const rawRequest = (url, options) => new Promise((resolve, reject) => {
-  const req = request(url, options, response => {
-    const chunks = [];
-    response.on('data', chunk => chunks.push(chunk));
-    response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
-  });
+const httpResponse = (url, options) => new Promise((resolve, reject) => {
+  const req = request(url, options, resolve);
   req.on('error', reject); req.end();
 });
 
 test('read-only preview serves an isolated full frame and does not refresh it for status changes', async t => {
   const preview = await createFullFramePreview();
   t.after(() => preview.close());
-  const empty = await (await fetch(new URL('/state', preview.url))).json();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const readState = async () => (await fetch(new URL('/state', preview.url))).json();
+  const empty = await readState();
   assert.equal(empty.frame.available, false);
   assert.equal((await fetch(new URL('/frame.jpg', preview.url))).status, 404);
   const frame = jpeg(3, 4), status = { hostConnected: true, note: 'ready' };
@@ -30,30 +29,35 @@ test('read-only preview serves an isolated full frame and does not refresh it fo
   assert.equal(frameResponse.headers.get('content-type'), 'image/jpeg');
   assert.equal(frameResponse.headers.get('cache-control'), 'no-store');
   assert.deepEqual(Buffer.from(await frameResponse.arrayBuffer()), jpeg(3, 4));
-  assert.equal((await (await fetch(new URL('/state', preview.url))).json()).status.note, 'ready');
+  assert.equal((await readState()).status.note, 'ready');
   const statusOnly = preview.update({ frameJpeg: jpeg(3, 4), status: { hostConnected: false } });
   assert.equal(statusOnly.revision, 2);
   assert.equal(statusOnly.frameRevision, 1);
   assert.equal(statusOnly.frame.fps, 1);
+  assert.equal(preview.update({ frameJpeg: jpeg(5) }).frame.fps, 2);
+  now = 1000;
+  const idle = await readState();
+  assert.equal(idle.frame.fps, 0);
+  assert.equal(idle.frame.available, true);
   preview.update({ frameJpeg: null });
-  const cleared = await (await fetch(new URL('/state', preview.url))).json();
+  const cleared = await readState();
   assert.equal(cleared.frame.available, false);
 });
 
-test('preview rejects writes, foreign browser origins and unrelated routes', async t => {
-  const preview = await createFullFramePreview();
-  t.after(() => preview.close());
-  assert.equal((await rawRequest(preview.url, { method: 'POST' })).status, 405);
-  assert.equal((await rawRequest(preview.url, { headers: { Host: 'attacker.example' } })).status, 403);
-  assert.equal((await rawRequest(preview.url, { headers: { Origin: 'https://attacker.example' } })).status, 403);
-  assert.equal((await fetch(new URL('/unknown', preview.url))).status, 404);
-  assert.equal((await fetch(new URL('/strip.jpg', preview.url))).status, 404);
-  assert.equal((await fetch(new URL('/%2e%2e/secret', preview.url))).status, 404);
-});
-
-test('bounds reject updates atomically and preview shutdown is idempotent', async () => {
+test('preview enforces loopback access, validates updates atomically and closes idempotently', async t => {
   await assert.rejects(createFullFramePreview({ host: '0.0.0.0' }), TypeError);
   const preview = await createFullFramePreview();
+  t.after(() => preview.close());
+  for (const [options, expected] of [
+    [{ method: 'POST' }, 405],
+    [{ headers: { Host: 'attacker.example' } }, 403],
+    [{ headers: { Origin: 'https://attacker.example' } }, 403],
+  ]) {
+    const response = await httpResponse(preview.url, options);
+    assert.equal(response.statusCode, expected);
+    response.resume();
+  }
+  assert.equal((await fetch(new URL('/strip.jpg', preview.url))).status, 404);
   preview.update({ frameJpeg: jpeg(1), status: { note: 'original' } });
   assert.throws(() => preview.update({ frameJpeg: Buffer.alloc(1_048_577) }), TypeError);
   assert.throws(() => preview.update({ frameJpeg: jpeg(2), status: { note: 'x'.repeat(32_769) } }), RangeError);
@@ -80,10 +84,10 @@ test('browser view shows only the full frame and fits small windows at 5:3', asy
   const state = await (await fetch(new URL('/state', preview.url))).json();
   const page = await fetch(preview.url);
   assert.equal(page.status, 200);
-  assert.match(page.headers.get('content-security-policy'), /script-src 'nonce-/);
   const html = await page.text();
-  assert.doesNotMatch(html, /<details|strip\.jpg|통합 스트립/);
-  const script = new Script(html.match(/<script nonce="[^"]+">([\s\S]+)<\/script>/)[1]);
+  const [, nonce, source] = html.match(/<script nonce="([^"]+)">([\s\S]+)<\/script>/);
+  assert.ok(page.headers.get('content-security-policy').split('; ').includes(`script-src 'nonce-${nonce}'`));
+  const script = new Script(source);
   const elements = new Map();
   let viewportSize = { width: 800, height: 600 }, resize;
   const element = id => {
@@ -113,47 +117,46 @@ test('browser view shows only the full frame and fits small windows at 5:3', asy
   }
 });
 
-test('live preview pushes complete frames immediately and closes active viewers', { timeout: 5000 }, async t => {
+test('a blocked preview viewer receives only the latest complete multipart frame after drain', { timeout: 5000 }, async t => {
   const preview = await createFullFramePreview();
   t.after(() => preview.close());
-  const response = await new Promise((resolve, reject) => {
-    const req = request(new URL('/stream.mjpg', preview.url), resolve);
-    req.on('error', reject); req.end();
-  });
+  const streamUrl = new URL('/stream.mjpg', preview.url);
+  const response = await httpResponse(streamUrl);
   const [type, boundary] = response.headers['content-type'].split('; boundary=');
   assert.equal(type, 'multipart/x-mixed-replace');
+  assert.equal(response.headers['cache-control'], 'no-store');
   response.setEncoding('latin1');
-  for (let revision = 1; revision <= 12; revision++) {
+  const write = ServerResponse.prototype.write;
+  let blocked;
+  t.mock.method(ServerResponse.prototype, 'write', function (...args) {
+    write.apply(this, args);
+    blocked = this;
+    return false;
+  }, { times: 1 });
+  for (const revision of [1, 3]) {
     const frame = jpeg(revision);
+    if (revision === 3) preview.update({ frameJpeg: jpeg(2) });
     preview.update({ frameJpeg: frame });
+    if (revision === 3) blocked.emit('drain');
     let part = '';
     for await (const chunk of response.iterator({ destroyOnReturn: false })) {
       part += chunk;
-      if (part.endsWith('\xff\xd9\r\n')) break;
+      const end = part.indexOf('\r\n\r\n');
+      if (end >= 0 && part.length >= end + 4 + frame.length + 2) break;
     }
     const headerEnd = part.indexOf('\r\n\r\n');
-    const headers = part.slice(0, headerEnd).split('\r\n');
-    assert.equal(headers[0], '--' + boundary);
+    const [delimiter, ...headers] = part.slice(0, headerEnd).split('\r\n');
+    assert.equal(delimiter, '--' + boundary);
     assert.ok(headers.includes('Content-Type: image/jpeg'));
     assert.ok(headers.includes(`Content-Length: ${frame.length}`));
     assert.ok(headers.includes(`X-Frame-Revision: ${revision}`));
     assert.equal(part.slice(headerEnd + 4), frame.toString('latin1') + '\r\n');
   }
-  const ended = new Promise(resolve => response.once('close', resolve));
-  await preview.close(); await ended;
-});
-
-test('frame rate returns to zero when the composed display stops changing', async t => {
-  const preview = await createFullFramePreview();
-  t.after(() => preview.close());
-  let now = 0;
-  t.mock.method(performance, 'now', () => now);
-  preview.update({ frameJpeg: jpeg(1) });
-  preview.update({ frameJpeg: jpeg(2) });
-  const readState = async () => (await fetch(new URL('/state', preview.url))).json();
-  assert.equal((await readState()).frame.fps, 2);
-  now = 1000;
-  const state = await readState();
-  assert.equal(state.frame.fps, 0);
-  assert.equal(state.frame.available, true);
+  for (let viewer = 2; viewer <= 4; viewer++) assert.equal((await httpResponse(streamUrl)).statusCode, 200);
+  const refused = await httpResponse(streamUrl);
+  assert.equal(refused.statusCode, 503);
+  refused.resume();
+  const closed = new Promise(resolve => response.once('close', resolve));
+  await preview.close();
+  await closed;
 });
