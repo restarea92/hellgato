@@ -201,9 +201,13 @@ function Test-AllSquareAssignments($item){
  $serial=Get-SelectedVirtualSerial $item.id
  $before=(Wait-CompositeFrame "$($item.label)-before-assignment" $item).sequence
  & "$PSScriptRoot/assign-all-squares.ps1" -Rows $item.rows -Columns $item.columns -Dials $item.dials -Evidence $Evidence -Label $item.label -DeviceSerial $serial
- $initial=($item.label -replace '^grid-','coexist-')+'-initial'
- [void](Save-Composite $initial $item $before)
- Snapshot $initial
+ $frame=Wait-CompositeFrame "$($item.label)-after-assignment" $item $before
+ # The five-model input phase saves the accepted zero-press frame and editor capture.
+ if($status.modelPreparation -ne 'five-registered-before-first-connection'){
+  $initial=($item.label -replace '^grid-','coexist-')+'-initial'
+  Write-Composite $initial $frame $before
+  Snapshot $initial
+ }
  $status[$item.label]="all $($item.rows*$item.columns) numbered key actions assigned"
  Save-Status
 }
@@ -302,8 +306,10 @@ try {
   $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
   if($hostVersion -eq '7.6.1'){
     Invoke-WebRequest -UseBasicParsing 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.1.23033.msi' -OutFile $msi -TimeoutSec 90
-  }else{
+  }elseif(Test-Path (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi')){
     Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
+  }else{
+    Invoke-WebRequest -UseBasicParsing 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.0.23012.msi' -OutFile $msi -TimeoutSec 90
   }
   $signature=Get-AuthenticodeSignature $msi
   if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Official MSI signature invalid'}
