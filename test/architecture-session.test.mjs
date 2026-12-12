@@ -7,10 +7,9 @@ import { createButtonSimulator, createNonN4Simulator, createSimulatorProfile, re
 import { createN4ProMappingProfile, createMiraboxN4ProAdapter, miraboxN4ProSupport } from '../packages/hellgato/src/adapters/mirabox-n4-pro/index.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function fixture(options = {}) {
+function fixture(options = {}, calls = []) {
   const adapter = options.adapter ?? createButtonSimulator();
   const profile = options.profile ?? createSimulatorProfile(adapter.device);
-  const calls = [];
   const bridges = [];
   const bridgeFactory = config => {
     calls.push('bridgeFactory');
@@ -38,18 +37,20 @@ test('createSession requires explicit selections and performs no discovery or po
 test('button-only session orders preflight, discovery, readiness, ports and explicit open', async () => {
   const adapter = createButtonSimulator();
   const profile = createSimulatorProfile(adapter.device);
-  const events = [];
+  const calls = [];
   for (const name of ['preflight', 'start', 'discover', 'open', 'close', 'stop']) {
-    const original = adapter[name]; adapter[name] = async (...args) => { events.push(name); return original(...args); };
+    const original = adapter[name];
+    adapter[name] = async (...args) => { calls.push(name); return original(...args); };
   }
-  const f = fixture({ adapter, profile, readiness: () => { events.push('readiness'); return prepared(profile); } });
+  const f = fixture({ adapter, profile, readiness: () => { calls.push('readiness'); return prepared(profile); } }, calls);
   await f.session.start();
-  assert.deepEqual(events.slice(0, 5), ['preflight', 'start', 'discover', 'readiness', 'open']);
+  assert.deepEqual(calls, ['preflight', 'start', 'discover', 'readiness', 'bridgeFactory', 'bridge.start', 'open']);
   assert.equal(f.session.state, 'ready'); assert.equal(f.bridges.length, 1);
   adapter.emitInput({ type: 'key', index: 5, state: 'down' });
   assert.equal(f.bridges[0].inputs[0].index, 5);
+  calls.length = 0;
   await f.session.stop();
-  assert.deepEqual(events.slice(5), ['close', 'stop', 'close']);
+  assert.deepEqual(calls, ['close', 'bridge.stop', 'stop', 'close']);
   assert.equal(f.session.state, 'stopped');
 });
 

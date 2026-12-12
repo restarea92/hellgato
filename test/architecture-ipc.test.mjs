@@ -1,30 +1,26 @@
 import assert from 'node:assert/strict';
-import { test, after } from 'node:test';
-import { mkdtemp, cp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { test, after, afterEach } from 'node:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, on, once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { createSession, createSidecarAdapter } from 'hellgato';
+import { createSimulatorProfile } from 'hellgato/testing';
+import { validateRpcMessage } from '../packages/hellgato/src/sidecar/index.mjs';
 import { stageSidecarWorker } from './support/sidecar-worker.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'hellgato-ipc-'));
 after(() => rm(temporary, { recursive: true, force: true }));
-const core = join(temporary, 'node_modules/@hellgato/core');
-const facade = join(temporary, 'node_modules/hellgato');
-await mkdir(join(core, 'dist/contracts'), { recursive: true });
-await cp(join(root, 'packages/core/src/contracts/index.mjs'), join(core, 'dist/contracts/index.mjs'));
-await cp(join(root, 'packages/core/schemas'), join(core, 'schemas'), { recursive: true });
-await writeFile(join(core, 'package.json'), JSON.stringify({ type: 'module', exports: { './contracts': './dist/contracts/index.mjs' } }));
-await cp(join(root, 'packages/hellgato/src/sidecar'), join(facade, 'src/sidecar'), { recursive: true });
-await writeFile(join(facade, 'package.json'), JSON.stringify({ type: 'module', version: '0.1.0', exports: './src/sidecar/index.mjs' }));
 const worker = stageSidecarWorker(temporary);
-const { createSidecarAdapter, validateRpcMessage } = await import(pathToFileURL(join(facade, 'src/sidecar/index.mjs')));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const adapters = new Set();
-after(async () => { await Promise.all([...adapters].map(adapter => adapter.stop())); });
+afterEach(async () => {
+  await Promise.all([...adapters].map(adapter => adapter.stop()));
+  adapters.clear();
+});
 function adapter(extra = {}, workerArgs = []) {
   const value = createSidecarAdapter({ command: worker,
     args: ['--backend', 'fake', '--build-id', 'integration-test', ...workerArgs], cwd: temporary,
@@ -37,8 +33,18 @@ const frame = (color = [0, 0, 0], sequence = 1, region) => ({ type: 'frame', sur
   data: Buffer.from(Array.from({ length: (region?.width ?? 4) * (region?.height ?? 4) }, () => color).flat()).toString('base64') });
 async function open(value) { await value.start(); const [device] = await value.discover(); await value.open(device.id); return device; }
 
+function waitForAdapterState(value, expectedState) {
+  return new Promise(resolve => {
+    const unsubscribe = value.onState(({ state }) => {
+      if (state !== expectedState) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 test('the SDK validates the shared IPC envelope fixtures', async () => {
-  const fixtures = JSON.parse(await readFile(join(root, 'test/fixtures/architecture-ipc.json'), 'utf8'));
+  const fixtures = JSON.parse(await readFile(new URL('./fixtures/architecture-ipc.json', import.meta.url), 'utf8'));
   for (const value of fixtures.valid) assert.equal(validateRpcMessage(value), value);
   for (const value of fixtures.invalid) assert.throws(() => validateRpcMessage(value));
 });
@@ -125,21 +131,20 @@ test('unsupported controls, stale generations and invalid surfaces fail explicit
   assert.equal(value.generation, 2); await value.setOutput(frame()); await value.stop();
 });
 
-test('expired queued/native writes never start after deadline and are never retried', async () => {
+test('a delayed worker write is discarded after its deadline', async () => {
   const value = adapter({}, ['--fake-write-delay-ms', '160']); await open(value);
   await assert.rejects(value.setOutput(frame(), { deadlineMs: 35 }), { code: 'ERR_REQUEST_TIMEOUT' });
-  await delay(200);
+  // The worker handles getState after the earlier write request.
   assert.equal((await value.getState()).writeCount, 0);
   await value.stop();
 });
 
-test('pending requests and frame bytes remain bounded under slow-writer flood; stop stays bounded', async () => {
+test('the pending request count is limited under a slow-writer flood', { timeout: 2500 }, async () => {
   const value = adapter({ maxPendingRequests: 2 }, ['--fake-write-delay-ms', '100']); await open(value);
-  const started = Date.now();
   const results = await Promise.allSettled(Array.from({ length: 40 }, (_, index) => value.setOutput(frame([0, 0, 0], index))));
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 2);
   assert.equal(results.filter(result => result.status === 'rejected' && result.reason.code === 'ERR_BACKPRESSURE').length, 38);
-  await value.stop(); assert.ok(Date.now() - started < 2500);
+  await value.stop();
 });
 
 test('worker crash rejects pending requests; explicit restart uses fresh process and generation', async () => {
@@ -160,87 +165,90 @@ test('build mismatch fails hello and cleans the worker process', async () => {
 });
 
 test('malformed or oversized worker stdout fails closed with bounded buffering', async () => {
-  for (const body of ['console.log("not-json")', 'process.stdout.write("x".repeat(1500001))']) {
+  for (const [body, code] of [
+    ['console.log("not-json")', 'ERR_IPC_PROTOCOL'],
+    ['process.stdout.write("x".repeat(1500001))', 'ERR_MESSAGE_TOO_LARGE'],
+  ]) {
     const value = adapter({ command: process.execPath, args: ['-e', body], env: {}, expectedBuildId: undefined });
-    await assert.rejects(value.start(), error => ['ERR_IPC_PROTOCOL', 'ERR_MESSAGE_TOO_LARGE'].includes(error.code));
+    await assert.rejects(value.start(), { code });
     assert.equal(value.pid, null); await value.stop();
   }
 });
 
-test('stdin EOF closes the standalone worker cleanly', async () => {
-  const child = spawn(worker, ['--backend', 'fake'], { cwd: temporary, stdio: ['pipe', 'pipe', 'pipe'] });
-  const output = []; let partial = '';
-  child.stdout.on('data', chunk => {
-    partial += chunk.toString(); let index;
-    while ((index = partial.indexOf('\n')) >= 0) { output.push(JSON.parse(partial.slice(0, index))); partial = partial.slice(index + 1); }
+test('stdin EOF closes the standalone worker cleanly', { timeout: 5000 }, async t => {
+  const child = spawn(worker, ['--backend', 'fake', '--fake-input-count', '1'], { cwd: temporary });
+  await once(child, 'spawn');
+  const closed = once(child, 'close');
+  t.after(() => {
+    if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
+    return closed;
   });
-  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'hello', method: 'hello', params: {
-    protocol: { major: 1, minor: 0 }, deadlineAt: Date.now() + 3000 } })}\n`);
-  const deadline = Date.now() + 3000;
-  while (!output.length && Date.now() < deadline) await delay(10);
-  assert.equal(output[0]?.id, 'hello');
-  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'open', method: 'open', params: {
-    deviceId: 'fake:buttons-dial', generation: 1, deadlineAt: Date.now() + 3000 } })}\n`);
-  while (output.length < 2 && Date.now() < deadline) await delay(10);
-  assert.equal(output[1]?.result.status, 'open');
-  const closed = once(child, 'close'); child.stdin.end();
-  const [code] = await closed; assert.equal(code, 0);
+  const stdout = createInterface({ input: child.stdout });
+  async function request(id, params) {
+    const lines = on(stdout, 'line', { close: ['close'], signal: t.signal });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: id, params: { ...params, deadlineAt: Date.now() + 3000 } })}\n`);
+    for await (const [line] of lines) {
+      const response = JSON.parse(line);
+      if (response.id === id) return response.result;
+    }
+    assert.fail(`Worker closed without replying to ${id}`);
+  }
+  const hello = await request('hello', { protocol: { major: 1, minor: 0 } });
+  assert.equal(hello?.protocol?.major, 1);
+  const opened = await request('open', { deviceId: 'fake:buttons-dial', generation: 1 });
+  assert.equal(opened?.status, 'open');
+  child.stdin.end();
+  const [code] = await closed;
+  assert.equal(code, 0);
 });
 
-test('failed worker ignoring SIGTERM is reaped before an immediate restart can spawn', async () => {
-  const body = `process.on('SIGTERM', () => {}); process.stdin.resume();
-let pending=''; process.stdin.on('data', c => { pending+=c; let i; while((i=pending.indexOf('\\n'))>=0) {
-const q=JSON.parse(pending.slice(0,i)); pending=pending.slice(i+1);
-if(q.method==='hello') { console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result:{protocol:{major:1,minor:0},implementationVersion:'test',buildId:'integration-test',features:['deadlines','generation','base64-frames'],maxMessageBytes:1500000,maxFrameBytes:1048576}}));
-setTimeout(()=>console.log('{}'),40); } }}); setInterval(()=>{},1000);`;
+test('failed worker ignoring SIGTERM is reaped before an immediate restart can spawn', { timeout: 5000 }, async () => {
+  const body = `process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);
+${protocolWorker('console.log("{}"); continue;')}`;
   const value = adapter({ command: process.execPath, args: ['-e', body], stopTimeoutMs: 30 });
-  const failures = [];
-  value.onState(state => { if (state.state === 'failed') failures.push(state); });
   await value.start(); const oldPid = value.pid;
-  const limit = Date.now() + 3000;
-  while (!failures.length && Date.now() < limit) await delay(5);
-  assert.ok(failures.length);
+  await Promise.all([waitForAdapterState(value, 'failed'), assert.rejects(value.getState(), { code: 'ERR_IPC_PROTOCOL' })]);
   await value.start();
   assert.notEqual(value.pid, oldPid);
   assert.throws(() => process.kill(oldPid, 0), error => error.code === 'ESRCH');
   await value.stop(); assert.equal(value.pid, null);
 });
 
-test('facade session composes with the standalone worker and controls', async () => {
-  const { EventEmitter } = await import('node:events');
-  const { createSession } = await import('../packages/hellgato/src/session/index.mjs');
-  const { createSimulatorProfile } = await import('../packages/hellgato/src/testing/index.mjs');
+async function facadeWorker() {
   const value = adapter({ descriptor: { id: 'hellgato.fake-sidecar', version: '0.0.0-dev', modelIds: ['buttons-dial'],
     platforms: ['any'], architectures: ['any'], apiVersion: 1, protocol: { major: 1, minor: 0 } } });
   await value.start(); const [device] = await value.discover();
-  const bridge = new EventEmitter();
-  bridge.ports = { primary: null, child: null };
-  bridge.start = async () => {}; bridge.stop = async () => {}; bridge.sendInput = () => true;
-  const session = createSession({ adapter: value, deviceId: device.id, profile: createSimulatorProfile(device), bridgeFactory: () => bridge });
+  const profile = createSimulatorProfile(device);
+  function newSession() {
+    const bridge = Object.assign(new EventEmitter(), {
+      ports: { primary: null, child: null }, start: async () => {}, stop: async () => {}, sendInput: () => true,
+    });
+    const session = createSession({ adapter: value, deviceId: device.id, profile, bridgeFactory: () => bridge });
+    return { session, bridge };
+  }
+  return { value, device, newSession };
+}
+
+test('facade session applies brightness through the standalone worker', async () => {
+  const { value, device, newSession } = await facadeWorker();
+  const { session, bridge } = newSession();
   try {
     await session.start(); assert.equal(session.state, 'ready');
+    const applied = once(session, 'output', { signal: AbortSignal.timeout(3000) });
     bridge.emit('output', { type: 'control', control: 'brightness', value: 42, sequence: 1,
       deviceId: device.id, sessionId: session.id, generation: session.generation });
-    const limit = Date.now() + 2000;
-    while ((await value.getState()).brightness !== 42 && Date.now() < limit) await delay(10);
+    const [output] = await applied;
+    assert.equal(output.result.sequence, 1);
+    assert.equal(output.result.status, 'applied');
     assert.equal((await value.getState()).brightness, 42);
   } finally { await session.stop(); }
   assert.equal(value.pid, null);
 });
 
 test('stopped sidecar can be owned by a new facade session with its own generation', async () => {
-  const { EventEmitter } = await import('node:events');
-  const { createSession } = await import('../packages/hellgato/src/session/index.mjs');
-  const { createSimulatorProfile } = await import('../packages/hellgato/src/testing/index.mjs');
-  const value = adapter({ descriptor: { id: 'hellgato.fake-sidecar', version: '0.0.0-dev', modelIds: ['buttons-dial'],
-    platforms: ['any'], architectures: ['any'], apiVersion: 1, protocol: { major: 1, minor: 0 } } });
-  await value.start(); const [device] = await value.discover();
-  const bridgeFactory = () => {
-    const bridge = new EventEmitter();
-    return Object.assign(bridge, { ports: { primary: null, child: null }, start: async () => {}, stop: async () => {}, sendInput: () => true });
-  };
+  const { value, newSession } = await facadeWorker();
   for (let index = 0; index < 2; index++) {
-    const session = createSession({ adapter: value, deviceId: device.id, profile: createSimulatorProfile(device), bridgeFactory });
+    const { session } = newSession();
     try { await session.start(); assert.equal(session.state, 'ready'); assert.equal(session.generation, 1); }
     finally { await session.stop(); }
     assert.equal(value.pid, null);
@@ -248,19 +256,13 @@ test('stopped sidecar can be owned by a new facade session with its own generati
 });
 
 test('concurrent close is idempotent and cannot clear a subsequently opened device', async () => {
-  const body = `let pending=''; let closes=0;
-process.stdin.on('data', c => { pending+=c; let i; while((i=pending.indexOf('\\n'))>=0) {
-const q=JSON.parse(pending.slice(0,i)); pending=pending.slice(i+1);
-const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));
-if(q.method==='hello') reply({protocol:{major:1,minor:0},implementationVersion:'test',buildId:'integration-test',features:['deadlines','generation','base64-frames'],maxMessageBytes:1500000,maxFrameBytes:1048576});
-else if(q.method==='close' && ++closes===2) setTimeout(()=>reply({status:'closed'}),30);
-else reply({status:q.method==='open'?'open':q.method==='close'?'closed':'applied'});
-}});`;
-  const value = adapter({ command: process.execPath, args: ['-e', body] });
+  const countCloses = `if(q.method==='close') count++;
+if(q.method==='setControl') { reply({status:'applied',closeCount:count}); continue; }`;
+  const value = adapter({ command: process.execPath, args: ['-e', protocolWorker(countCloses)] });
   await value.start(); await value.open('fixture');
   const first = value.close(); const second = value.close();
   await first; await value.open('fixture'); await second;
-  assert.equal((await value.setControl({ type: 'control', control: 'sleep' })).status, 'applied');
+  assert.deepEqual(await value.setControl({ type: 'control', control: 'sleep' }), { status: 'applied', closeCount: 1 });
   await value.stop();
 });
 
@@ -272,8 +274,8 @@ while((i=pending.indexOf('\\n'))>=0) {
 const q=JSON.parse(pending.slice(0,i)); pending=pending.slice(i+1);
 const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));
 const fail=()=>console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,error:{code:-32000,message:'Close failed',data:{code:'ERR_CLOSE_FAILED'}}}));
-if(q.method==='hello') { const greeting=${JSON.stringify(greeting)}; ${handler.includes('DELAY_HELLO') ? 'setTimeout(()=>reply(greeting),80)' : 'reply(greeting)'}; }
-else { ${handler.replace('DELAY_HELLO', '')} reply({status:q.method==='close'?'closed':q.method==='open'?'open':'applied'}); }
+if(q.method==='hello') reply(${JSON.stringify(greeting)});
+else { ${handler} reply({status:q.method==='close'?'closed':q.method==='open'?'open':'applied'}); }
 }});`;
 }
 
@@ -320,10 +322,11 @@ test('host-exit release reason reaches only an explicit close and invalid reason
 });
 
 test('open cannot reach a worker before the hello handshake is verified', async () => {
-  const value = adapter({ command: process.execPath, args: ['-e', protocolWorker('DELAY_HELLO')] });
+  const value = adapter({ command: process.execPath, args: ['-e', protocolWorker()] });
+  const spawned = waitForAdapterState(value, 'starting');
   const starting = value.start();
-  const deadline = Date.now() + 2000;
-  while (!value.pid && Date.now() < deadline) await delay(1);
+  // The adapter spawns the worker in the same turn that emits 'starting'.
+  await Promise.race([spawned, starting]);
   assert.ok(value.pid); assert.equal(value.status, 'starting');
   await assert.rejects(value.open('fixture'), { code: 'ERR_WORKER_OFFLINE' });
   await starting; await value.open('fixture'); await value.stop();
