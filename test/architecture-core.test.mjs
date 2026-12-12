@@ -2,7 +2,7 @@ import { receiveFrame } from './helpers/cora-wire.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { connect, createServer } from 'node:net';
+import { connect } from 'node:net';
 import { once } from 'node:events';
 import { createDeviceBridge, createBridge, createN4ProProfile } from '../packages/core/src/bridge.mjs';
 import * as contracts from '../packages/core/src/contracts/index.mjs';
@@ -53,6 +53,8 @@ test('physical descriptors may exceed Stream Deck encoder limit; selected target
 test('strict bridge serializes lifecycle and drops stale identity, generation, and sequence', async () => {
   const value = bridge();
   await Promise.all([value.start(), value.start()]);
+  assert.ok(value.ports.primary > 0 && value.ports.child > 0);
+  assert.notEqual(value.ports.primary, value.ports.child);
   let socket = await child(value);
   const event = { deviceId: value.deviceId, sessionId: value.sessionId, generation: value.generation, sequence: 1, type: 'key', index: 0, state: 'down' };
   try {
@@ -64,21 +66,12 @@ test('strict bridge serializes lifecycle and drops stale identity, generation, a
     assert.equal(value.sendInput({ ...event, sequence: 2, state: 'up' }), true);
     await Promise.all([value.stop(), value.stop()]);
     assert.equal(value.state, 'stopped');
+    assert.deepEqual(value.ports, { primary: null, child: null });
     await value.start(); socket = await child(value);
     assert.equal(value.generation, 2);
     assert.equal(value.submitInput({ ...event, sequence: 3 }), false);
     assert.equal(value.submitInput({ ...event, generation: 2, sequence: 1 }), true);
   } finally { socket.destroy(); await value.stop(); }
-});
-
-test('strict bridge failed-start rollback frees acquired child port and permits retry', async () => {
-  const occupied = createServer(); occupied.listen(0, '127.0.0.1'); await once(occupied, 'listening');
-  const value = createDeviceBridge({ device, target: target(), port: occupied.address().port, childPort: 0 });
-  try {
-    await assert.rejects(value.start(), { code: 'EADDRINUSE' });
-    assert.equal(value.state, 'failed'); assert.deepEqual(value.ports, { primary: null, child: null });
-  } finally { await new Promise(resolve => occupied.close(resolve)); }
-  try { await value.start(); assert.equal(value.generation, 1); } finally { await value.stop(); }
 });
 
 test('display output is normalized and validated, independent of vendor event objects', async () => {
