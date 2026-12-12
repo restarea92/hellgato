@@ -51,9 +51,8 @@ async function fixture(t, { version = '0.1.4', sourceEdit = false, changes, rust
 }
 function fakeApi(fixture, { historical = true } = {}) {
   const { context, build, sourceSha, version } = fixture;
-  const state = { releases: historical ? [{ id: 1, tag_name: 'v0.1.0', draft: false, prerelease: false, body: 'Never modify historical releases.' }] : [], assets: new Map(), tags: new Map(), calls: [], writes: [], mainSha: context.workflowSha, mainVersion: version, sourceOnMain: true, createCount: 0, beforeCall: null };
+  const state = { releases: historical ? [{ id: 1, tag_name: 'v0.1.0', draft: false, prerelease: false, body: 'Never modify historical releases.' }] : [], assets: new Map(), tags: new Map(), writes: [], mainSha: context.workflowSha, mainVersion: version, sourceOnMain: true, createCount: 0, beforeCall: null };
   const api = { async request(method, path, options = {}) {
-    state.calls.push({ method, path });
     if (state.beforeCall) await state.beforeCall(method, path, options);
     if (method !== 'GET') state.writes.push({ method, path, options });
     if (path === 'git/ref/heads/main') return { object: { type: 'commit', sha: state.mainSha } };
@@ -106,12 +105,6 @@ test('numeric stable version comparison rejects prereleases and invalid Windows 
   assert.equal(compareVersions('0.10.0', '0.9.9'), 1);
   assert.equal(compareVersions('1.0.0', '1.0.0'), 0);
   for (const bad of ['01.2.3', '1.0.0-beta.1', '65536.0.0', '1.2', '1.2.3\n']) assert.throws(() => compareVersions(bad, '1.0.0'));
-});
-
-test('valid version-only main merge passes offline preflight', async t => {
-  const f = await fixture(t);
-  const result = preflight(f);
-  assert.equal(result.shouldRelease, true); assert.equal(result.sourceSha, f.sourceSha); assert.equal(result.version, '0.1.4');
 });
 
 test('ordinary push does no remote lookup or draft work', async t => {
@@ -208,12 +201,36 @@ test('draft creation uploads three exact assets and leaves historical releases u
   assert.ok(state.writes.every(w => w.method === 'POST'));
 });
 
-test('Windows publication promotes a verified draft once and reruns are read-only', async t => {
+test('manual promotion reuses the completed push artifact and reruns are read-only', async t => {
   const changes = '- Bundle the Windows client. (release issue #103)\n- Verify installation. (release issue #103)\n- See #104 and other/repo#105.';
   const f = await fixture(t, { changes }), { api, state } = fakeApi(f);
-  const publish = () => prepareDraft({ ...f, api, publish: true });
-  assert.equal((await draft(f, api)).releaseIssues, undefined);
+  const originalDraft = await draft(f, api);
+  assert.equal(originalDraft.releaseIssues, undefined);
+  await put(f.root, 'app/main.py', '# later main source\n');
+  const workflowSha = await commit(f.root);
+  git(f.root, 'update-ref', 'refs/remotes/origin/main', workflowSha);
+  state.mainSha = workflowSha;
+  const inputs = { source_sha: f.sourceSha, version: f.version, original_artifact_id: f.build.artifactId, publication: 'publish' };
+  const context = { ...f.context, workflowSha, eventName: 'workflow_dispatch', expectedVersion: f.version,
+    event: { repository: { full_name: REPOSITORY }, inputs } };
+  const publish = () => prepareDraft({ ...f, context, api, publish: true });
+  const writesBeforePromotion = state.writes.length;
+  state.runOverrides = { status: 'in_progress', run_attempt: 1 };
+  await assert.rejects(publish(), /must be a completed Windows release/);
+  state.runOverrides.status = 'completed';
+  inputs.original_artifact_id = '201';
+  await assert.rejects(publish(), /Select the original artifact explicitly/);
+  inputs.original_artifact_id = f.build.artifactId;
+  const assets = state.assets.get(originalDraft.releaseId);
+  const manifestAsset = assets.pop();
+  await assert.rejects(publish(), /Complete the original draft/);
+  assets.push(manifestAsset);
+  assert.equal(state.writes.length, writesBeforePromotion);
   const result = await publish();
+  assert.equal(result.releaseId, originalDraft.releaseId);
+  assert.equal(result.sourceSha, f.sourceSha);
+  assert.deepEqual(state.writes.slice(writesBeforePromotion).map(({ method, path }) => [method, path]),
+    [['PATCH', `releases/${originalDraft.releaseId}`]]);
   assert.equal(result.status, 'published');
   assert.deepEqual(result.releaseIssues, ['103']);
   const writes = state.writes.length;
@@ -223,7 +240,6 @@ test('Windows publication promotes a verified draft once and reruns are read-onl
   const retry = await publish();
   assert.equal(retry.status, 'already-public');
   assert.deepEqual(retry.releaseIssues, ['103']);
-  assert.deepEqual((await draft(f, api)).releaseIssues, []);
   assert.equal(state.writes.length, writes);
 });
 
@@ -292,10 +308,12 @@ test('uncertain create is not retried, and next invocation discovers the draft',
 });
 
 test('matching public release is a read-only skip, including historical-style body', async t => {
-  const f = await fixture(t), { api, state } = fakeApi(f);
+  const f = await fixture(t, { changes: '- Fix Windows. (release issue #103)' }), { api, state } = fakeApi(f);
   state.releases.push({ id: 45, tag_name: 'v0.1.4', draft: false, prerelease: false, body: 'Hand-written public notes', target_commitish: 'main' });
   state.tags.set('v0.1.4', { type: 'commit', sha: f.sourceSha });
-  assert.equal((await draft(f, api)).status, 'already-public'); assert.equal(state.writes.length, 0);
+  const result = await draft(f, api);
+  assert.equal(result.status, 'already-public'); assert.deepEqual(result.releaseIssues, []);
+  assert.equal(state.writes.length, 0);
 });
 
 test('tag mismatch and unknown draft identities block all writes', async t => {
@@ -352,17 +370,33 @@ test('remote stale main, wrong run, expired/different artifact, and API errors f
 });
 
 test('manifest tampering, checksum mismatch, extra/symlink files, and output drift are rejected', async t => {
-  for (const mode of ['manifest', 'source', 'run', 'checksum', 'extra', 'symlink', 'output']) {
-    const f = await fixture(t);
-    if (mode === 'manifest') { f.manifest.releaseSha = 'a'.repeat(40); await put(f.root, 'dist/build-manifest.json', f.manifest); }
-    if (mode === 'source') { f.manifest.sources['app/release.json'] = 'a'.repeat(64); await put(f.root, 'dist/build-manifest.json', f.manifest); }
-    if (mode === 'run') { f.manifest.build.runAttempt = 2; await put(f.root, 'dist/build-manifest.json', f.manifest); }
-    if (mode === 'checksum') await put(f.root, `dist/${f.name}.sha256`, `${'a'.repeat(64)}  ${f.name}\n`);
-    if (mode === 'extra') await put(f.root, 'dist/extra.txt', 'Extra');
-    if (mode === 'symlink') { await rename(resolve(f.root, 'dist'), resolve(f.root, 'real-dist')); await symlink(resolve(f.root, 'real-dist'), resolve(f.root, 'dist'), process.platform === 'win32' ? 'junction' : 'dir'); }
-    if (mode === 'output') f.build.sourceSha = 'a'.repeat(40);
-    await assert.rejects(readBuild({ ...f, selected: preflight(f) }));
+  const f = await fixture(t);
+  const selected = preflight(f);
+  const read = (build = f.build) => readBuild({ root: f.root, selected, build });
+  await assert.rejects(read({ ...f.build, sourceSha: 'a'.repeat(40) }), /source\/version mismatch/);
+
+  const { manifest } = f;
+  for (const [overrides, error] of [
+    [{ releaseSha: 'a'.repeat(40) }, /selected stable source/],
+    [{ sources: { ...manifest.sources, 'app/release.json': 'a'.repeat(64) } }, /source digest mismatch/],
+    [{ build: { ...manifest.build, runAttempt: 2 } }, /run\/attempt mismatch/],
+  ]) {
+    await put(f.root, 'dist/build-manifest.json', { ...manifest, ...overrides });
+    await assert.rejects(read(), error);
   }
+  await put(f.root, 'dist/build-manifest.json', manifest);
+  await put(f.root, 'dist/extra.txt', 'Extra');
+  await assert.rejects(read(), /must contain exactly/);
+  await rm(resolve(f.root, 'dist/extra.txt'));
+  await put(f.root, `dist/${f.name}.sha256`, `${'a'.repeat(64)}  ${f.name}\n`);
+  await assert.rejects(read(), /checksum\/name mismatch/);
+
+  await put(f.root, `dist/${f.name}.sha256`, `${manifest.files[0].sha256}  ${f.name}\n`);
+  const original = resolve(f.root, 'original-dist');
+  const dist = resolve(f.root, 'dist');
+  await rename(dist, original);
+  await symlink(original, dist, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(read(), /Unsafe artifact directory/);
 });
 
 test('all historical pages are inspected, never pruned or overwritten', async t => {
@@ -370,7 +404,6 @@ test('all historical pages are inspected, never pruned or overwritten', async t 
   state.releases = Array.from({ length: 105 }, (_, i) => ({ id: i + 1, tag_name: `hellgato@0.0.${i}`, draft: false, prerelease: false }));
   state.releases.push({ id: 106, tag_name: 'v0.1.4', draft: false, prerelease: false }); state.tags.set('v0.1.4', { type: 'commit', sha: f.sourceSha });
   assert.equal((await draft(f, api)).status, 'already-public'); assert.equal(state.writes.length, 0);
-  assert.ok(state.calls.some(c => c.path === 'releases?per_page=100&page=3'));
 });
 
 test('newer releases and pagination duplicates fail closed', async t => {

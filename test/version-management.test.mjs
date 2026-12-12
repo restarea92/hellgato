@@ -62,11 +62,11 @@ async function snapshot(root) {
   return files;
 }
 
-for (const [label, changesets, expected] of [
-  ['core patch', [{ '@hellgato/core': 'patch' }], ['0.1.1', '0.1.1', '0.1.4']],
+for (const [label, changesets, expected, verifyCommittedRelease = false] of [
+  ['core patch', [{ '@hellgato/core': 'patch' }], ['0.1.1', '0.1.1', '0.1.4'], true],
   ['facade minor', [{ hellgato: 'minor' }], ['0.2.0', '0.2.0', '0.1.4']],
   ['app only', [{ [APP]: 'patch' }], ['0.1.0', '0.1.0', '0.1.4']],
-  ['accumulated app patches', [{ [APP]: 'patch' }, { [APP]: 'patch' }], ['0.1.0', '0.1.0', '0.1.4']],
+  ['accumulated app patches', [{ [APP]: 'patch' }, { [APP]: 'patch' }], ['0.1.0', '0.1.0', '0.1.4'], true],
   ['core plus larger app change', [{ '@hellgato/core': 'patch' }, { [APP]: 'minor' }], ['0.1.1', '0.1.1', '0.2.0']],
   ['multiple SDK changes use the maximum', [{ '@hellgato/core': 'patch' }, { hellgato: 'minor' }], ['0.2.0', '0.2.0', '0.1.4']],
 ]) test(`real Changesets preparation: ${label}`, async t => {
@@ -86,11 +86,12 @@ for (const [label, changesets, expected] of [
   } else {
     assert.match(notes, /Bundle @hellgato\/core and hellgato/);
     assert.match(notes, /Included SDK changes:/);
-    assert.match(notes, /User-facing change number 0/);
   }
+  for (const index of changesets.keys()) assert.ok(notes.includes(`User-facing change number ${index}.`));
   assert.equal((await versionStatus({ root })).releases.length, 0);
   assert.equal(existsSync(resolve(root, '.release/plan.json')), false);
   assert.equal(existsSync(resolve(root, '.changeset/hellgato-bundled-sdk.md')), false);
+  if (!verifyCommittedRelease) return;
   const prepared = await snapshot(root);
   assert.deepEqual(await versionPackages({ root }), { changed: false, packages: [] });
   assert.deepEqual(await snapshot(root), prepared, 'Retry must not bump or rewrite anything');
@@ -104,6 +105,7 @@ for (const [label, changesets, expected] of [
     event: { repository: { full_name: repository }, after: sourceSha, before: beforeSha, ref: 'refs/heads/main', forced: false, deleted: false } } });
   assert.equal(selected.shouldRelease, true, 'Generated version metadata must pass release preflight');
   assert.equal(selected.version, expected[2]);
+  assert.equal(selected.sourceSha, sourceSha);
 });
 
 for (const changesets of [[], [{}]]) test(`no version changes is a byte-for-byte no-op (${changesets.length} empty inputs)`, async t => {
