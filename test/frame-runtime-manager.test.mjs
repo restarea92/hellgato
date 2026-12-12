@@ -105,24 +105,17 @@ test('USB/IP preflight gates connection and paired devices keep their serials ac
   assert.equal(manager.nativeState().fastInputIntervalMs, 4);
 });
 
-test('bundled USB lineup loads as an official adapter on startup', async t => {
-  const fixture = await adapterFixture(t);
-  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
-  fixture.manifest.hostTarget.config.productId = 1;
+async function lineupFixture(t, id, modelId, productId) {
+  const fixture = await adapterFixture(t, id);
+  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId, vendorId: 0x1209 };
+  fixture.manifest.hostTarget.config.productId = productId;
   await fixture.save();
-  const manager = new FrameRuntimeManager({ stateDir: fixture.root,
-    settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path],
-    hostTransport: 'usb', fake: true });
-  t.after(() => manager.close());
-  assert.equal(manager.getState().adapters.find(adapter => adapter.id === fixture.manifest.id)?.available, true);
-});
+  return fixture;
+}
 
 test('new official lineup ignores an unavailable saved adapter during collision checks', async t => {
   const stale = await adapterFixture(t, 'stale-adapter');
-  const current = await adapterFixture(t, 'current-adapter');
-  current.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
-  current.manifest.hostTarget.config.productId = 1;
-  await current.save();
+  const current = await lineupFixture(t, 'current-adapter', 'SDOG00001', 1);
   const registry = new FrameAdapterRegistry([{ id: stale.manifest.id, name: stale.manifest.name,
     source: 'official', manifestPath: stale.path, manifestHash: '0'.repeat(64) }]);
   assert.equal(registry.register(current.path, { source: 'official' }).id, current.manifest.id);
@@ -130,10 +123,7 @@ test('new official lineup ignores an unavailable saved adapter during collision 
 });
 
 test('USB discovery preserves legacy pairings until the user selects a physical device', async t => {
-  const fixture = await adapterFixture(t, 'mirabox');
-  fixture.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'SDOG00001', vendorId: 0x1209 };
-  fixture.manifest.hostTarget.config.productId = 1;
-  await fixture.save();
+  const fixture = await lineupFixture(t, 'mirabox', 'SDOG00001', 1);
   const config = { stateDir: fixture.root, settingsPath: join(fixture.root, 'settings.json'), builtInAdapters: [fixture.path] };
   const adapterId = 'mirabox';
   const legacyId = `n4-${'a'.repeat(64)}`, originalId = `n4-serial-${'b'.repeat(64)}`, otherId = `n4-serial-${'c'.repeat(64)}`;
@@ -791,12 +781,8 @@ test('a future bundle with the same ID preserves the existing personal adapter',
 });
 
 test('model registration prepares all lineups and restores the registry when preparation fails', async t => {
-  const first = await adapterFixture(t, 'first-lineup');
-  const second = await adapterFixture(t, 'second-lineup');
-  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
-  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
-  second.manifest.hostTarget.config.productId++;
-  await first.save(); await second.save();
+  const first = await lineupFixture(t, 'first-lineup', 'SDOG00001', 1);
+  const second = await lineupFixture(t, 'second-lineup', 'HGTEST002', 0x85);
   const preparations = [];
   let fail = true, rejectRemoval = false;
   const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
@@ -808,6 +794,10 @@ test('model registration prepares all lineups and restores the registry when pre
     },
   });
   t.after(() => manager.close());
+  const [bundled] = manager.getState().adapters;
+  assert.equal(bundled.id, first.manifest.id);
+  assert.equal(bundled.source, 'official');
+  assert.equal(bundled.available, true);
   await assert.rejects(manager.command('register', { path: second.path }), /Host rejected/);
   assert.deepEqual(preparations, [['first-lineup', 'second-lineup'], ['first-lineup']]);
   assert.equal(manager.getState().adapters.length, 1);
@@ -850,12 +840,8 @@ test('USB pairings can exceed the network session limit and retain separate seri
 });
 
 test('adding a USB model detaches all readers and restores their pairings after preparation or rollback', async t => {
-  const first = await adapterFixture(t, 'shared-host-first');
-  const second = await adapterFixture(t, 'shared-host-second');
-  first.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST001', vendorId: 0x1209 };
-  second.manifest.hostTarget.lineup = { template: 'streamdeck-plus', modelId: 'HGTEST002', vendorId: 0x1209 };
-  second.manifest.hostTarget.config.productId++;
-  await first.save(); await second.save();
+  const first = await lineupFixture(t, 'shared-host-first', 'HGTEST001', 0x84);
+  const second = await lineupFixture(t, 'shared-host-second', 'HGTEST002', 0x85);
   const active = new Map(), serials = new Map();
   let reject = true, prepared = false, preparations = 0;
   const manager = new FrameRuntimeManager({ stateDir: first.root, settingsPath: join(first.root, 'settings.json'),
