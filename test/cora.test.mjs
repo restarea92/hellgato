@@ -31,26 +31,10 @@ test('back-to-back dial clicks deliver both release edges over TCP', { timeout: 
     await once(socket, 'connect');
     await accepted;
     const expected = [];
-    const reports = new Promise((resolve, reject) => {
-      let pending = Buffer.alloc(0);
-      const states = [];
-      const timer = setTimeout(() => reject(new Error('Missing dial release reports')), 2000);
-      socket.on('data', chunk => {
-        pending = Buffer.concat([pending, chunk]);
-        while (pending.length >= 16) {
-          const size = pending.readUInt32LE(12);
-          if (pending.length < 16 + size) break;
-          const payload = pending.subarray(16, 16 + size);
-          if (payload[0] === 1 && payload[1] === 3 && payload[4] === 0) {
-            states.push([...payload.subarray(5, 9)]);
-          }
-          pending = pending.subarray(16 + size);
-        }
-        if (states.length === 16) {
-          clearTimeout(timer);
-          resolve(states);
-        }
-      });
+    const reports = [];
+    const marker = receive(socket, ({ payload }) => {
+      if (payload[0] === 1 && payload[1] === 3 && payload[4] === 0) reports.push([...payload.subarray(5, 9)]);
+      return payload[0] === 1 && payload[1] === 0 && payload[4] === 1;
     });
     for (let index = 0; index < 4; index++) {
       for (let click = 0; click < 2; click++) {
@@ -61,7 +45,10 @@ test('back-to-back dial clicks deliver both release edges over TCP', { timeout: 
         child.sendDial({ kind: 'press', index, state: 'up' });
       }
     }
-    assert.deepEqual(await reports, expected);
+    // The following key report delimits the entire burst, including any extra edges.
+    child.sendKeyEvent(0, 'down');
+    await marker;
+    assert.deepEqual(reports, expected);
   } finally {
     socket?.destroy();
     await child.stop();
