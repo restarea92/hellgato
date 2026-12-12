@@ -3,29 +3,17 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { connect, Server } from 'node:net';
+import { Server } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { startFullFrameSession } from '../apps/stream-dog/node/frame-session.mjs';
-import { until } from './helpers/frame-runtime-fixture.mjs';
+import { connectUsbClient, until } from './helpers/frame-runtime-fixture.mjs';
 import { rgbPixel } from './helpers/rgb-pixel.mjs';
 
-async function importDevice(port, busId) {
-  const socket = connect({ port, host: '127.0.0.1' });
-  await once(socket, 'connect');
-  const chunks = socket.iterator({ destroyOnReturn: false });
-  let pending = Buffer.alloc(0), sequence = 0;
-  const read = async length => {
-    while (pending.length < length) {
-      const { value, done } = await chunks.next();
-      if (done) throw new Error('Unexpected USB/IP disconnect');
-      pending = Buffer.concat([pending, value]);
-    }
-    const bytes = pending.subarray(0, length);
-    pending = pending.subarray(length);
-    return bytes;
-  };
+async function importDevice(t, port, busId) {
+  const { socket, read } = await connectUsbClient(t, port);
+  let sequence = 0;
   const header = Buffer.alloc(40);
   header.writeUInt16BE(0x0111);
   header.writeUInt16BE(0x8003, 2);
@@ -68,7 +56,7 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
     assert.equal(exe, usbClient);
     assert.deepEqual(args, ['--tcp-port', args[1], 'attach', '-r', '127.0.0.1', '-b', args[6], '--once']);
     assert.match(args[6], /^hg-[a-f0-9]{16}$/);
-    importDevice(Number(args[1]), args[6]).then(imported => { host = imported; callback(null, ''); }, callback);
+    importDevice(t, Number(args[1]), args[6]).then(imported => { host = imported; callback(null, ''); }, callback);
   };
   syncBuiltinESMExports();
   t.after(() => { childProcess.spawn = spawn; childProcess.execFile = execFile; syncBuiltinESMExports(); });
@@ -77,7 +65,7 @@ test('USB/IP frame session routes a fifth-column press and image over its own lo
     adapter: { command: process.execPath, args: [adapterScript] },
     target: { config: { childSerialNumber: 'HGMOCK123456', productId: 0x84 },
       geometry: { rows: 2, columns: 5, keyCount: 10, keyWidth: 120, keyHeight: 120, encoderCount: 4 } },
-  }, { async observeHost(_executable, signal, update) {
+  }, { signal: t.signal, async observeHost(_executable, signal, update) {
     setHostRunning = update;
     await once(signal, 'abort');
   } });

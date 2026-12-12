@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { connect } from 'node:net';
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,3 +32,22 @@ export const until = async predicate => {
   const deadline = Date.now() + 3000;
   while (!predicate()) { if (Date.now() > deadline) throw new Error('Condition did not settle'); await new Promise(resolve => setTimeout(resolve, 5)); }
 };
+
+export async function connectUsbClient(t, port) {
+  const socket = connect({ host: '127.0.0.1', port });
+  t.after(() => socket.destroy());
+  await once(socket, 'connect', { signal: t.signal });
+  const chunks = socket.iterator({ destroyOnReturn: false });
+  let buffered = Buffer.alloc(0);
+  async function read(length) {
+    while (buffered.length < length) {
+      const { value, done } = await chunks.next();
+      if (done) throw new Error('Unexpected end of socket stream');
+      buffered = Buffer.concat([buffered, value]);
+    }
+    const bytes = buffered.subarray(0, length);
+    buffered = buffered.subarray(length);
+    return bytes;
+  }
+  return { socket, read };
+}
