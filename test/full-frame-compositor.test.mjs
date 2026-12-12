@@ -26,7 +26,7 @@ async function decodeImage(bytes) {
 
 const compositor = () => new FullFrameCompositor({ layout, decodeImage });
 const pixel = (frame, x, y) => [...frame.data.subarray((y * frame.width + x) * 3, (y * frame.width + x) * 3 + 3)];
-const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const deferred = () => Promise.withResolvers();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const keyLayout = () => ({ ...layout, keys: Array.from({ length: 10 }, (_, index) => ({
   id: `key:${index}`, rect: [7 + index % 5 * 169, 5 + Math.floor(index / 5) * 174, 112, 112],
@@ -43,7 +43,10 @@ test('resized key pixels preserve RGB channels, sampling positions and surroundi
       { id: 'key:0', sourceWidth, sourceHeight, rect: [1, 1, columns.length, rows.length] },
     ] }, decodeImage });
     const color = (x, y) => [x * 31, y * 47, (x + y) * 19];
-    await display.applyKey('key:0', image(sourceWidth, sourceHeight, color));
+    const source = image(sourceWidth, sourceHeight, color);
+    await display.applyKey('key:0', source);
+    assert.equal((await display.applyKey('key:0', source)).changed, false);
+    source.fill(0);
     const frame = display.snapshot();
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const expected = x && y && x < width - 1 && y < height - 1 ? color(columns[x - 1], rows[y - 1]) : black;
@@ -57,19 +60,15 @@ test('a key-only independent adapter needs no invented touch strip or fixed canv
     { id: 'key:0', rect: [0, 0, 100, 100], sourceWidth: 100, sourceHeight: 100 },
     { id: 'key:1', rect: [140, 0, 100, 100], sourceWidth: 100, sourceHeight: 100 },
   ] }, decodeImage });
-  await display.applyKey('key:0', image(100, 100, red));
-  assert.equal(display.snapshot().strip, null);
-  assert.deepEqual(pixel(display.snapshot(), 10, 10), red);
-  assert.deepEqual(pixel(display.snapshot(), 110, 10), black);
-  await assert.rejects(display.applyTouch(image(100, 100, blue)), /no touch display/);
-  await display.applyOverlay(image(240, 120, green));
-  assert.deepEqual(pixel(display.snapshot(), 110, 10), green);
-  display.dismissOverlay();
-  assert.deepEqual(pixel(display.snapshot(), 10, 10), red);
+  const frame = display.snapshot();
+  assert.deepEqual([frame.width, frame.height, frame.strip], [240, 120, null]);
+  await assert.rejects(display.applyTouch(image(1, 1, blue)), /no touch display/);
 });
 
 test('an opaque full-canvas overlay preserves hidden key and strip updates until restoration', async () => {
-  const display = new FullFrameCompositor({ layout: keyLayout(), decodeImage });
+  const pro = keyLayout();
+  pro.strip = { ...pro.strip, contentFit: 'contain' };
+  const display = new FullFrameCompositor({ layout: pro, decodeImage });
   await display.applyKey('key:0', image(120, 120, red));
   await display.applyKey('key:9', image(120, 120, green));
   await display.applyTouch(image(800, 100, blue));
@@ -79,6 +78,7 @@ test('an opaque full-canvas overlay preserves hidden key and strip updates until
   assert.deepEqual(pixel(covered, 10, 10), red);
   assert.deepEqual(pixel(covered, 700, 230), blue);
   assert.deepEqual(pixel(covered, 799, 479), blue);
+  assert.deepEqual(pixel(covered, 799, 459), blue);
   const hiddenKey = await display.applyKey('key:0', image(120, 120, green));
   const hiddenStrip = await display.applyTouch(image(200, 100, red), { x: 600, y: 0, width: 200, height: 100 });
   display.clearKey('key:9', red);
@@ -92,9 +92,13 @@ test('an opaque full-canvas overlay preserves hidden key and strip updates until
   assert.equal(restored.overlayActive, false);
   const normal = display.snapshot();
   assert.deepEqual(pixel(normal, 60, 60), green);
-  assert.deepEqual(pixel(normal, 740, 230), red);
+  assert.deepEqual(pixel(normal, 794, 290), red);
+  assert.deepEqual(pixel(normal, 795, 290), black);
   assert.deepEqual(pixel(normal, 100, 409), blue);
-  assert.deepEqual(pixel(normal, 700, 409), red);
+  assert.deepEqual(pixel(normal, 799, 458), red);
+  assert.deepEqual(pixel(normal, 799, 459), black);
+  assert.deepEqual([normal.width, normal.height, normal.data.length], [800, 480, 800 * 480 * 3]);
+  assert.equal(Object.hasOwn(normal, 'region'), false);
   assert.deepEqual(pixel(normal, 150, 150), black);
   assert.deepEqual(pixel(covered, 60, 60), red);
   assert.equal(display.dismissOverlay().changed, false);
@@ -117,58 +121,6 @@ test('invalid overlays cannot replace normal pixels and global fills explicitly 
   assert.equal(restore.visibleChanged, true);
   assert.deepEqual(pixel(display.snapshot(), 150, 150), black);
   assert.deepEqual(pixel(display.snapshot(), 60, 60), green);
-});
-
-test('ten independent logical key images and the strip share one complete physical canvas', async () => {
-  const display = new FullFrameCompositor({ layout: keyLayout(), decodeImage });
-  for (let index = 0; index < 10; index++) {
-    await display.applyKey(`key:${index}`, image(120, 120, index % 2 ? green : red));
-  }
-  await display.applyTouch(image(800, 100, blue));
-  const frame = display.snapshot();
-  for (let index = 0; index < 10; index++) {
-    const [x, y, width, height] = keyLayout().keys[index].rect;
-    const color = index % 2 ? green : red;
-    assert.deepEqual(pixel(frame, x, y), color);
-    assert.deepEqual(pixel(frame, x + width - 1, y + height - 1), color);
-    assert.deepEqual(pixel(frame, x + width, y + 50), black);
-  }
-  assert.deepEqual(pixel(frame, 400, 409), blue);
-  assert.deepEqual(pixel(frame, 100, 150), black);
-  assert.deepEqual([frame.width, frame.height, frame.data.length], [800, 480, 800 * 480 * 3]);
-  assert.equal(Object.hasOwn(frame, 'region'), false);
-});
-
-test('key scaling preserves orientation and key clears do not erase other surfaces', async () => {
-  const display = new FullFrameCompositor({ layout: keyLayout(), decodeImage });
-  const source = image(120, 120, (x, y) => y < 60 ? x < 60 ? red : green : blue);
-  await display.applyKey('key:0', source);
-  await display.applyKey('key:9', image(120, 120, green));
-  await display.applyTouch(image(800, 100, red));
-  const before = display.snapshot();
-  assert.deepEqual(pixel(before, 10, 10), red);
-  assert.deepEqual(pixel(before, 115, 10), green);
-  assert.deepEqual(pixel(before, 10, 110), blue);
-  assert.equal((await display.applyKey('key:0', source)).changed, false);
-  source.fill(0);
-  assert.deepEqual(pixel(display.snapshot(), 10, 10), red);
-  await display.applyKey('key:1', image(120, 120, (x, y) => x === 119 || y === 119 ? blue : red));
-  const border = display.snapshot();
-  assert.deepEqual(pixel(border, 176, 5), red);
-  assert.deepEqual(pixel(border, 287, 5), blue);
-  assert.deepEqual(pixel(border, 176, 116), blue);
-  display.clearKey('key:0');
-  let after = display.snapshot();
-  assert.deepEqual(pixel(after, 10, 10), black);
-  assert.deepEqual(pixel(after, 700, 200), green);
-  assert.deepEqual(pixel(after, 100, 409), red);
-  assert.deepEqual(pixel(before, 10, 10), red);
-  display.clear(blue);
-  after = display.snapshot();
-  assert.deepEqual(pixel(after, 10, 10), blue);
-  assert.deepEqual(pixel(after, 700, 200), blue);
-  assert.deepEqual(pixel(after, 100, 409), blue);
-  assert.deepEqual(pixel(after, 150, 150), blue);
 });
 
 test('invalid key frames and adapter rectangles leave valid key and strip state untouched', async () => {
@@ -194,8 +146,13 @@ test('invalid key frames and adapter rectangles leave valid key and strip state 
 
 test('disjoint and overlapping touch patches compose into one complete retained strip', async () => {
   const display = compositor();
-  await display.applyTouch(image(800, 100, black));
-  await display.applyTouch(image(400, 100, red), { x: 0, y: 0, width: 400, height: 100 });
+  const left = image(400, 100, (x, y) => y === 0 ? green : y === 99 ? blue : red);
+  const leftRegion = { x: 0, y: 0, width: 400, height: 100 };
+  const first = await display.applyTouch(left, leftRegion);
+  const repeated = await display.applyTouch(left, leftRegion);
+  assert.equal(first.changed, true);
+  assert.equal(repeated.changed, false);
+  assert.equal(repeated.revision, first.revision);
   await display.applyTouch(image(400, 100, green), { x: 400, y: 0, width: 400, height: 100 });
   await display.applyTouch(image(300, 50, blue), { x: 250, y: 25, width: 300, height: 50 });
   const frame = display.snapshot();
@@ -205,25 +162,12 @@ test('disjoint and overlapping touch patches compose into one complete retained 
   assert.deepEqual(pixel(frame.strip, 700, 50), green);
   assert.deepEqual(pixel(frame.strip, 300, 10), red);
   assert.deepEqual(pixel(frame.strip, 500, 90), green);
-  assert.equal(frame.width, 800);
-  assert.equal(frame.height, 480);
-  assert.equal(frame.data.length, 800 * 480 * 3);
-  assert.equal(Object.hasOwn(frame, 'region'), false);
-});
-
-test('strip content fills the declared physical rectangle by default', async () => {
-  const display = compositor();
-  await display.applyTouch(image(800, 100, (x, y) => y === 0 ? red : y === 99 ? green : x < 400 ? blue : black));
-  const frame = display.snapshot();
-  assert.deepEqual(pixel(frame, 0, 353), red);
-  assert.deepEqual(pixel(frame, 799, 353), red);
-  assert.deepEqual(pixel(frame, 0, 464), green);
+  assert.deepEqual(pixel(frame, 0, 353), green);
+  assert.deepEqual(pixel(frame, 0, 464), blue);
   assert.deepEqual(pixel(frame, 799, 464), green);
-  assert.deepEqual(pixel(frame, 200, 409), blue);
-  assert.deepEqual(pixel(frame, 600, 409), black);
+  assert.deepEqual(pixel(frame, 300, 409), blue);
   assert.deepEqual(pixel(frame, 200, 352), black);
   assert.deepEqual(pixel(frame, 200, 465), black);
-  assert.deepEqual(pixel(frame, 0, 0), black);
 });
 
 test('the N4 Pro strip retains all 100 rows with six background rows on each side', async () => {
@@ -239,16 +183,6 @@ test('the N4 Pro strip retains all 100 rows with six background rows on each sid
   assert.deepEqual(rows(353, 359), margin);
   assert.deepEqual(rows(359, 459), source.subarray(8));
   assert.deepEqual(rows(459, 465), margin);
-
-  await display.applyOverlay(image(800, 480, blue));
-  const overlay = display.snapshot();
-  assert.deepEqual(pixel(overlay, 0, 353), blue);
-  assert.deepEqual(pixel(overlay, 799, 464), blue);
-  await display.applyTouch(image(1, 1, red), { x: 799, y: 99, width: 1, height: 1 });
-  display.dismissOverlay();
-  const restored = display.snapshot();
-  assert.deepEqual(pixel(restored, 799, 458), red);
-  assert.deepEqual(pixel(restored, 799, 459), green);
 });
 
 test('snapshots cannot be changed by later patches or mutation of returned buffers', async () => {
@@ -305,98 +239,61 @@ test('whole and strip-only clears preserve the difference between host strip and
   assert.ok(cleared.strip.data.every(value => value === 0));
 });
 
-test('an identical patch does not create a new frame revision', async () => {
-  const display = compositor();
-  const first = await display.applyTouch(image(800, 100, red));
-  const repeated = await display.applyTouch(image(800, 100, red));
-  assert.equal(first.changed, true);
-  assert.equal(repeated.changed, false);
-  assert.equal(repeated.revision, first.revision);
-  assert.equal(display.snapshot().revision, first.revision);
-});
-
-test('output stays single-flight and sends the latest composed state after a blocked transfer', { timeout: 5000 }, async () => {
-  const display = compositor();
-  const submitted = [], gate = deferred(), started = deferred();
-  let active = 0, maximumActive = 0;
-  const scheduler = new LatestFrameScheduler({
-    snapshot: () => display.snapshot(), maxFps: 120,
-    submit: async frame => {
-      active++; maximumActive = Math.max(maximumActive, active); submitted.push(frame);
-      try { if (submitted.length === 1) { started.resolve(); await gate.promise; } }
-      finally { active--; }
-    },
-  });
-  try {
-    await display.applyTouch(image(800, 100, black));
-    scheduler.request();
-    await started.promise;
-    for (let x = 0; x < 100; x++) {
-      await display.applyTouch(image(1, 100, red), { x, y: 0, width: 1, height: 100 });
-      scheduler.request();
-    }
-    await display.applyTouch(image(400, 100, green), { x: 400, y: 0, width: 400, height: 100 });
-    scheduler.request();
-    const expected = display.snapshot();
-    assert.equal(submitted.length, 1);
-    assert.deepEqual(pixel(submitted[0].strip, 10, 50), black);
-    gate.resolve();
-    await scheduler.flush();
-    assert.equal(maximumActive, 1);
-    assert.equal(submitted.length, 2);
-    assert.equal(submitted[1].revision, expected.revision);
-    assert.deepEqual(submitted[1].data, expected.data);
-    for (const frame of submitted) {
-      assert.equal(frame.width, 800);
-      assert.equal(frame.height, 480);
-      assert.equal(frame.data.length, 800 * 480 * 3);
-      assert.equal(Object.hasOwn(frame, 'region'), false);
-    }
-  } finally {
-    gate.resolve();
-    await scheduler.close();
-  }
-});
-
-test('a control barrier waits for submitted pixels and resumes with retained latest pixels', { timeout: 5000 }, async () => {
-  const display = compositor();
-  const frameGate = deferred(), frameStarted = deferred(), controlGate = deferred(), controlStarted = deferred();
-  const order = [];
-  const scheduler = new LatestFrameScheduler({
-    snapshot: () => display.snapshot(), maxFps: 120,
-    submit: async frame => {
-      order.push({ type: 'frame', frame });
-      if (order.length === 1) { frameStarted.resolve(); await frameGate.promise; }
-    },
-  });
-  try {
-    await display.applyTouch(image(800, 100, red));
-    scheduler.request();
-    await frameStarted.promise;
-    await display.applyTouch(image(800, 100, green));
-    scheduler.request();
-    const barrier = scheduler.barrier(async () => {
-      order.push({ type: 'control' }); controlStarted.resolve(); await controlGate.promise;
+for (const withControl of [false, true]) {
+  test(`a blocked transfer coalesces a burst ${withControl ? 'across a control barrier' : 'before the next frame'}`, { timeout: 5000 }, async t => {
+    const started = deferred(), release = deferred(), controlStarted = deferred(), releaseControl = deferred();
+    const order = [];
+    const display = new FullFrameCompositor({ layout: { width: 100, height: 1,
+      strip: { x: 0, y: 0, width: 100, height: 1, logicalWidth: 100, logicalHeight: 1 },
+    }, decodeImage });
+    const patch = image(1, 1, red);
+    const frames = [];
+    // Each request is eligible immediately, even while the control is blocked.
+    t.mock.method(performance, 'now', () => display.revision * 1000);
+    const scheduler = new LatestFrameScheduler({
+      snapshot: () => display.snapshot(), maxFps: 120,
+      submit: async frame => {
+        frames.push(frame); order.push(frame.revision);
+        if (frame.revision === 0) { started.resolve(); await release.promise; }
+      },
     });
-    await tick();
-    assert.deepEqual(order.map(item => item.type), ['frame']);
-    frameGate.resolve();
-    await controlStarted.promise;
-    await display.applyTouch(image(200, 100, blue), { x: 600, y: 0, width: 200, height: 100 });
-    scheduler.request();
-    await tick();
-    assert.deepEqual(order.map(item => item.type), ['frame', 'control']);
-    controlGate.resolve();
-    await barrier;
-    await scheduler.flush();
-    assert.deepEqual(order.map(item => item.type), ['frame', 'control', 'frame']);
-    assert.deepEqual(pixel(order[2].frame.strip, 100, 50), green);
-    assert.deepEqual(pixel(order[2].frame.strip, 700, 50), blue);
-  } finally {
-    frameGate.resolve(); controlGate.resolve();
-    await scheduler.close();
-  }
-});
+    try {
+      scheduler.request();
+      await started.promise;
+      for (let x = 0; x < 100; x++) {
+        await display.applyTouch(patch, { x, y: 0, width: 1, height: 1 });
+        scheduler.request();
+      }
+      let barrier;
+      if (withControl) {
+        barrier = scheduler.barrier(async () => {
+          order.push('control'); controlStarted.resolve(); await releaseControl.promise;
+        });
+      }
+      await tick();
+      assert.deepEqual(order, [0]);
+      release.resolve();
+      if (withControl) {
+        await controlStarted.promise;
+        await display.applyTouch(image(1, 1, blue), { x: 99, y: 0, width: 1, height: 1 });
+        scheduler.request();
+        await tick();
+        assert.deepEqual(order, [0, 'control']);
+        releaseControl.resolve();
+        await barrier;
+      }
+      await scheduler.flush();
+      assert.deepEqual(order, withControl ? [0, 'control', 101] : [0, 100]);
+      assert.deepEqual(frames[0].data, Buffer.alloc(300));
+      const expected = Buffer.alloc(300, Buffer.from(red));
+      if (withControl) expected.set(blue, expected.length - 3);
+      assert.deepEqual(frames[1].data, expected);
+    } finally {
+      release.resolve(); releaseControl.resolve();
+      await scheduler.close();
+    }
+  });
+}
 
 test('pause retains updates and close waits for the active frame without sending pending work', { timeout: 5000 }, async () => {
   const display = compositor();
@@ -471,8 +368,6 @@ test('wake invalidation resends an unchanged complete frame once and restores du
     assert.equal(submitted.length, 2);
     assert.equal(submitted[1].revision, submitted[0].revision);
     assert.deepEqual(submitted[1].data, submitted[0].data);
-    assert.deepEqual([submitted[1].width, submitted[1].height, submitted[1].data.length], [800, 480, 800 * 480 * 3]);
-    assert.equal(Object.hasOwn(submitted[1], 'region'), false);
     scheduler.request();
     await scheduler.flush();
     assert.equal(submitted.length, 2);

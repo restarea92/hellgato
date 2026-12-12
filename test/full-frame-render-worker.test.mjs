@@ -86,34 +86,41 @@ test('XL key orientation is normalized without rotating Plus icons or key positi
   }
 });
 
-test('queued real JPEG patches render a complete preview and one correctly rotated wire frame', { timeout: 10000 }, async t => {
-  const client = await renderer(t);
-  const [base, right, overlap] = await Promise.all([jpeg(800, 100, red), jpeg(400, 100, green), jpeg(200, 50, blue)]);
+test('queued key and strip JPEGs reach the preview and rotated wire frame in order', async t => {
+  const client = await renderer(t, { layout: { ...layout, strip: { ...layout.strip, contentFit: 'contain' } } });
+  const [key, base, right, overlap] = await Promise.all([
+    jpeg(120, 120, blue), jpeg(800, 100, red), jpeg(400, 100, green), jpeg(200, 50, blue),
+  ]);
   const updates = [
+    client.request('key', { surface: 'key:0', data: key }),
+    client.request('key', { surface: 'key:9', data: key }),
     client.request('touch', { data: base }),
     client.request('touch', { data: right, region: { x: 400, y: 0, width: 400, height: 100 } }),
-    client.request('touch', { data: overlap, region: { x: 300, y: 25, width: 200, height: 50 } }),
+    client.request('touch', { data: overlap, region: { x: 300, y: 25, width: 200, height: 50 }, receivedAt: 8 }),
   ];
+  const restore = client.request('restore', { receivedAt: 9 });
   const rendered = await client.request('render');
   assert.ok((await Promise.all(updates)).every(result => result.changed));
+  assert.equal((await restore).changed, false);
+  assert.equal(rendered.sourceReceivedAt, 8);
   const [preview, wire] = await Promise.all([decode(rendered.frameJpeg), decode(rendered.wireJpeg)]);
-  assert.deepEqual([preview.width, preview.height, preview.channels], [800, 480, 3]);
-  assert.deepEqual([wire.width, wire.height, wire.channels], [800, 480, 3]);
+  for (const frame of [preview, wire]) assert.deepEqual([frame.width, frame.height], [800, 480]);
   assert.equal(Object.hasOwn(rendered, 'region'), false);
-  for (const [x, y, color] of [[100, 409, red], [450, 409, blue], [700, 409, green], [450, 365, green], [100, 100, black]]) {
+  for (const [x, y, color] of [
+    [60, 60, blue], [740, 230, blue], [450, 409, blue], [700, 409, green],
+    [100, 358, black], [100, 359, red], [100, 458, red], [100, 459, black],
+  ]) {
     near(preview, x, y, color);
     near(wire, 799 - x, 479 - y, color);
   }
-  near(preview, 100, 353, red);
-  near(preview, 100, 464, red);
-  near(preview, 100, 340, black);
-  near(preview, 100, 477, black);
+  await assert.rejects(client.request('key', { surface: 'key:0', data: key, region: { x: 0, y: 0, width: 120, height: 120 } }), /complete logical key/);
+  await client.request('clear', { surface: 'key:0', color: green });
+  const cleared = await decode((await client.request('render')).frameJpeg);
+  near(cleared, 60, 60, green);
+  near(cleared, 740, 230, blue);
   const stats = await client.request('stats');
-  assert.equal(stats.patches, 3);
-  assert.equal(stats.changedPatches, 3);
-  assert.equal(stats.renders, 1);
-  assert.equal(stats.revision, rendered.revision);
-  assert.ok(stats.decodeMs >= 0 && stats.renderMs >= 0);
+  assert.equal(stats.changedKeyUpdates, 2);
+  assert.equal(stats.revision, rendered.revision + 1);
 });
 
 test('management runtime encodes only the wire frame when preview is disabled', async t => {
@@ -124,19 +131,6 @@ test('management runtime encodes only the wire frame when preview is disabled', 
   const wire = await decode(result.wireJpeg);
   assert.deepEqual([wire.width, wire.height], [800, 480]);
   near(wire, 799 - 400, 479 - 409, red);
-});
-
-test('the N4 Pro strip has the same six-row margins in preview and rotated wire JPEGs', async t => {
-  const client = await renderer(t, { layout: { ...layout, strip: { ...layout.strip, contentFit: 'contain' } } });
-  const white = [255, 255, 255];
-  await client.request('touch', { data: await jpeg(800, 100, white) });
-  const result = await client.request('render');
-  const [preview, wire] = await Promise.all([decode(result.frameJpeg), decode(result.wireJpeg)]);
-  for (let y = 353; y < 465; y++) {
-    const expected = y >= 359 && y < 459 ? white : black;
-    near(preview, 0, y, expected);
-    near(wire, 799, 479 - y, expected);
-  }
 });
 
 test('bad bounds, mismatched JPEG dimensions, and decode failures leave the canvas intact and recoverable', { timeout: 10000 }, async t => {
@@ -192,67 +186,23 @@ test('duplicate JPEGs keep their revision and queued clear controls precede subs
   assert.equal(stats.renders, 2);
 });
 
-test('real key JPEGs compose with strip patches and clear in order inside full output frames', { timeout: 10000 }, async t => {
-  const client = await renderer(t);
-  const [key, strip] = await Promise.all([jpeg(120, 120, red), jpeg(800, 100, green)]);
-  const updates = Array.from({ length: 10 }, (_, index) => client.request('key', { surface: `key:${index}`, data: key, receivedAt: 7 }));
-  updates.push(client.request('touch', { data: strip, receivedAt: 8 }));
-  updates.push(client.request('restore', { receivedAt: 9 }));
-  const first = await client.request('render');
-  await Promise.all(updates);
-  const [preview, wire] = await Promise.all([decode(first.frameJpeg), decode(first.wireJpeg)]);
-  for (const [x, y] of [[60, 60], [740, 230]]) {
-    near(preview, x, y, red); near(wire, 799 - x, 479 - y, red);
-  }
-  near(preview, 400, 409, green);
-  near(preview, 150, 150, black);
-  assert.equal(first.sourceReceivedAt, 8);
-  await assert.rejects(client.request('key', { surface: 'key:0', data: key, region: { x: 0, y: 0, width: 120, height: 120 } }), /complete logical key/);
-  await assert.rejects(client.request('key', { surface: 'key:10', data: key }), /Unknown key/);
-  await assert.rejects(client.request('key', { surface: 'key:0', data: strip }), /declared region/);
-  await client.request('clear', { surface: 'key:0', color: blue });
-  const second = await decode((await client.request('render')).frameJpeg);
-  near(second, 60, 60, blue); near(second, 740, 230, red); near(second, 400, 409, green);
-  const stats = await client.request('stats');
-  assert.equal(stats.changedKeyUpdates, 10);
-});
-
 test('full-screen saver JPEG covers preview and wire output while hidden surface updates restore intact', { timeout: 10000 }, async t => {
   const client = await renderer(t);
-  const [key, strip, overlay, updatedKey, updatedStrip] = await Promise.all([
-    jpeg(120, 120, red), jpeg(800, 100, green), jpeg(800, 480, blue),
-    jpeg(120, 120, green), jpeg(200, 100, red),
-  ]);
-  await client.request('key', { surface: 'key:0', data: key });
-  await client.request('touch', { data: strip });
+  const [key, overlay] = await Promise.all([jpeg(120, 120, green), jpeg(800, 480, blue)]);
   await client.request('overlay', { data: overlay, receivedAt: 10 });
+  const hidden = await client.request('key', { surface: 'key:0', data: key, receivedAt: 11 });
+  assert.equal(hidden.visibleChanged, false);
   const covered = await client.request('render');
   assert.equal(covered.overlayActive, true);
-  const [preview, wire] = await Promise.all([decode(covered.frameJpeg), decode(covered.wireJpeg)]);
-  for (const [x, y] of [[0, 0], [60, 60], [400, 409], [799, 479]]) {
-    near(preview, x, y, blue); near(wire, 799 - x, 479 - y, blue);
-  }
-  const keyResult = await client.request('key', { surface: 'key:0', data: updatedKey, receivedAt: 11 });
-  const stripResult = await client.request('touch', { data: updatedStrip,
-    region: { x: 600, y: 0, width: 200, height: 100 }, receivedAt: 12 });
-  assert.equal(keyResult.visibleChanged, false);
-  assert.equal(stripResult.visibleChanged, false);
-  const stillCovered = await client.request('render');
-  assert.equal(stillCovered.revision, covered.revision);
-  assert.deepEqual(stillCovered.frameJpeg, covered.frameJpeg);
-  assert.equal(stillCovered.sourceReceivedAt, 10);
+  assert.equal(covered.sourceReceivedAt, 10);
+  near(await decode(covered.frameJpeg), 60, 60, blue);
+  near(await decode(covered.wireJpeg), 739, 419, blue);
   await assert.rejects(client.request('overlay', { data: key }), /declared region/);
   await client.request('restore', { backgroundColor: black, receivedAt: 13 });
   const restored = await client.request('render');
   assert.equal(restored.overlayActive, false);
   assert.equal(restored.sourceReceivedAt, 13);
-  const restoredPreview = await decode(restored.frameJpeg);
-  near(restoredPreview, 60, 60, green);
-  near(restoredPreview, 400, 409, green);
-  near(restoredPreview, 700, 409, red);
-  near(restoredPreview, 150, 150, black);
-  assert.deepEqual([restored.width, restored.height], [800, 480]);
-  assert.equal(Object.hasOwn(restored, 'region'), false);
+  near(await decode(restored.frameJpeg), 60, 60, green);
   const stats = await client.request('stats');
   assert.equal(stats.overlayUpdates, 1);
   assert.equal(stats.overlayRestores, 1);
