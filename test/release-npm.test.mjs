@@ -7,7 +7,7 @@ import { coraModulePath } from '../scripts/cora-paths.mjs';
 import { gzipSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { oidcEnvironment, stageVerifiedPackages } from '../scripts/stage-sdk.mjs';
-import { MANIFEST, REPOSITORY, REGISTRY, NPM_VERSION, PACKAGES, UPSTREAM, PACKAGE_LAYOUT, VENDOR_MODULES, digest, archiveName, assertSources, selectedNpm, readTarball, inspectArchive, verifyArtifacts, readRegistryVersion, compareStable, simulatePublication as publishArtifacts, publishArtifacts as blockedPublishArtifacts, confirmPublished, resolveWindowsTool } from '../scripts/npm-release.mjs';
+import { MANIFEST, REPOSITORY, REGISTRY, NPM_VERSION, PACKAGES, UPSTREAM, PACKAGE_LAYOUT, VENDOR_MODULES, digest, archiveName, assertSources, selectedNpm, readTarball, inspectArchive, verifyArtifacts, readRegistryVersion, compareStable, simulatePublication, publishArtifacts, confirmPublished, resolveWindowsTool } from '../scripts/npm-release.mjs';
 
 const SHA = 'a'.repeat(40);
 const VERSION = '0.1.0';
@@ -142,65 +142,71 @@ test('registry reads fail closed on HTTP, malformed JSON and missing integrity',
 });
 test('publication requires opt-in, exact approval, original source IDs and OIDC', async () => {
   const { options } = fixture();
-  for (const env of [{ ...environment, RELEASE_ENABLED: 'false' }, { ...environment, ACTIONS_ID_TOKEN_REQUEST_TOKEN: '' }, { ...environment, NPM_TOKEN: 'not-allowed' }]) await assert.rejects(publishArtifacts(options, { environment: env }), /disabled|OIDC|Token/);
-  await assert.rejects(publishArtifacts({ ...options, artifactId: undefined }, { environment }), /artifactId/);
+  for (const env of [{ ...environment, RELEASE_ENABLED: 'false' }, { ...environment, ACTIONS_ID_TOKEN_REQUEST_TOKEN: '' }, { ...environment, NPM_TOKEN: 'not-allowed' }]) await assert.rejects(simulatePublication(options, { environment: env }), /disabled|OIDC|Token/);
+  await assert.rejects(simulatePublication({ ...options, artifactId: undefined }, { environment }), /artifactId/);
   writeFileSync(options.approvalPath, '{}');
-  await assert.rejects(publishArtifacts(options, { environment }), /approval/);
-});
-test('identical registry bytes are a no-op for both packages', async () => {
-  const { options, manifest } = fixture();
-  const calls = [];
-  const result = await publishArtifacts(options, { environment, lookup: async name => recorded(manifest.packages.find(pkg => pkg.name === name)), run: (tool, args) => { calls.push([tool, args]); return NPM_VERSION; } });
-  assert.deepEqual(result.map(pkg => pkg.status), ['already-published', 'already-published']);
-  assert.deepEqual(calls, [['npm', ['--version']]]);
+  await assert.rejects(simulatePublication(options, { environment }), /approval/);
 });
 test('facade conflict is detected before publishing missing core', async () => {
   const { options, manifest } = fixture();
   let writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async name => name === '@hellgato/core' ? predecessor() : { ...recorded(manifest.packages[1]), dist: { integrity: 'wrong' } }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /integrity conflict/);
+  const facade = recorded(manifest.packages[1]);
+  for (const [conflict, error] of [
+    [{ ...facade, dist: { integrity: 'wrong' } }, /integrity conflict/],
+    [{ ...facade, verifiedTarball: undefined }, /tarball bytes/],
+  ]) {
+    await assert.rejects(simulatePublication(options, { environment, lookup: async name => name === '@hellgato/core' ? predecessor() : conflict,
+      run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), error);
+  }
   assert.equal(writes, 0);
 });
-test('publishes immutable core first and only then the facade, with scripts disabled', async () => {
+test('stable publisher resumes after an ambiguous core write, then recognizes both exact archives', async () => {
   const { options, manifest } = fixture();
   const published = new Map();
-  const order = [];
-  await publishArtifacts(options, { environment, lookup: async name => published.get(name) || predecessor(), run: (_tool, args, runOptions) => {
-    if (args[0] === '--version') return NPM_VERSION;
-    assert.equal(args[0], 'publish');
-    assert.equal(runOptions.env.GITHUB_SHA, SHA);
-    assert.ok(args.includes('--ignore-scripts'));
-    const pkg = manifest.packages.find(pkg => resolve(options.artifactDir, pkg.filename) === args[1]);
-    order.push(pkg.name);
-    published.set(pkg.name, recorded(pkg));
-    return '';
-  }, delay: async () => {} });
-  assert.deepEqual(order, ['@hellgato/core', 'hellgato']);
+  const writes = [];
+  const io = {
+    environment,
+    lookup: async name => published.get(name) ?? predecessor(),
+    run(tool, args, runOptions) {
+      assert.equal(tool, 'npm');
+      if (args[0] === '--version') return NPM_VERSION;
+      const pkg = manifest.packages.find(pkg => resolve(options.artifactDir, pkg.filename) === args[1]);
+      assert.equal(args[0], 'publish');
+      assert.equal(args[args.indexOf('--tag') + 1], 'latest');
+      assert.ok(args.includes('--ignore-scripts'));
+      assert.ok(args.includes('--provenance'));
+      assert.equal(runOptions.env.GITHUB_SHA, SHA);
+      writes.push(pkg.name);
+      published.set(pkg.name, recorded(pkg));
+      if (writes.length === 1) throw new Error('Lost core publish response');
+    },
+  };
+  await assert.rejects(simulatePublication(options, io), /Lost core publish response/);
+  assert.deepEqual(writes, ['@hellgato/core']);
+  const resumed = await simulatePublication(options, io);
+  assert.deepEqual(resumed.map(pkg => pkg.status), ['already-published', 'published']);
+  const completed = await simulatePublication(options, io);
+  assert.deepEqual(completed.map(pkg => pkg.status), ['already-published', 'already-published']);
+  assert.deepEqual(writes, ['@hellgato/core', 'hellgato']);
+
+  published.clear();
+  const fresh = await simulatePublication(options, io);
+  assert.deepEqual(fresh.map(pkg => pkg.status), ['published', 'published']);
+  assert.deepEqual(writes.slice(2), ['@hellgato/core', 'hellgato']);
 });
-test('partially published core is skipped; only facade is resumed', async () => {
-  const { options, manifest } = fixture();
-  const published = new Map([['@hellgato/core', recorded(manifest.packages[0])]]);
-  const order = [];
-  const result = await publishArtifacts(options, { environment, lookup: async name => published.get(name) || predecessor(), run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; order.push(args[1]); published.set('hellgato', recorded(manifest.packages[1])); return ''; } });
-  assert.equal(order.length, 1);
-  assert.equal(basename(order[0]), 'hellgato-0.1.0.tgz');
-  assert.deepEqual(result.map(pkg => pkg.status), ['already-published', 'published']);
-});
-test('unconfirmed core stops before facade and failed publish never retries automatically', async () => {
+test('unconfirmed core stops before facade', async () => {
   const { options } = fixture();
   let writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async () => predecessor(), run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; writes++; return ''; }, delay: async () => {} }), /did not confirm/);
-  assert.equal(writes, 1);
-  writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async () => predecessor(), run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; writes++; throw new Error('network failed'); } }), /network failed/);
+  await assert.rejects(simulatePublication(options, { environment, lookup: async () => predecessor(), run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; writes++; return ''; } }), /did not confirm/);
   assert.equal(writes, 1);
 });
 test('stable latest rollback and wrong tool version are rejected before publication', async () => {
   const { options } = fixture();
   for (const latest of ['0.2.0', '0.2.0-beta']) {
     const bootstrap = bootstrapFixture(latest);
-    await assert.rejects(publishArtifacts(bootstrap.options, { environment, lookup: async () => ({ missing: true, registryLatest: latest }), run: () => NPM_VERSION }), /backwards/);
+    await assert.rejects(simulatePublication(bootstrap.options, { environment, lookup: async () => ({ missing: true, registryLatest: latest }), run: () => NPM_VERSION }), /backwards/);
   }
-  await assert.rejects(publishArtifacts(options, { environment, run: () => '11.8.0' }), /Expected npm/);
+  await assert.rejects(simulatePublication(options, { environment, run: () => '11.8.0' }), /Expected npm/);
   assert.equal(compareStable('0.1.10', '0.1.9'), 1);
 });
 test('confirmation verifies registry integrity and stable dist-tags without writing', async () => {
@@ -214,7 +220,7 @@ test('publisher refuses a Windows-only plan before any registry write', async ()
   const { options, plan } = fixture();
   plan.components = [{ component: 'windows', version: '0.1.2', channel: 'stable' }];
   writeFileSync(options.planPath, JSON.stringify(plan));
-  await assert.rejects(publishArtifacts(options, { environment }), /does not select npm/);
+  await assert.rejects(simulatePublication(options, { environment }), /does not select npm/);
 });
 
 function bootstrapFixture(oldVersion) {
@@ -232,7 +238,7 @@ test('bootstrap refuses either changed baseline before any package is published'
   const { options } = bootstrapFixture('0.0.1-beta');
   let writes = 0;
   for (const changed of [null, { missing: true, registryLatest: '0.0.2-beta' }, { missing: true, registryLatest: null }]) {
-    await assert.rejects(publishArtifacts(options, { environment, lookup: async name => name === '@hellgato/core' ? { missing: true, registryLatest: '0.0.1-beta' } : changed, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /Bootstrap baseline changed/);
+    await assert.rejects(simulatePublication(options, { environment, lookup: async name => name === '@hellgato/core' ? { missing: true, registryLatest: '0.0.1-beta' } : changed, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /Bootstrap baseline changed/);
   }
   assert.equal(writes, 0);
 });
@@ -240,14 +246,14 @@ test('bootstrap allows exact reviewed beta baseline and identical-target partial
   const { options, manifest } = bootstrapFixture('0.0.1-beta');
   const published = new Map([['@hellgato/core', recorded(manifest.packages[0])]]);
   const order = [];
-  await publishArtifacts(options, { environment, lookup: async name => published.get(name) || { missing: true, registryLatest: '0.0.1-beta' }, run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; order.push(args[1]); published.set('hellgato', recorded(manifest.packages[1])); return ''; } });
+  await simulatePublication(options, { environment, lookup: async name => published.get(name) || { missing: true, registryLatest: '0.0.1-beta' }, run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; order.push(args[1]); published.set('hellgato', recorded(manifest.packages[1])); return ''; } });
   assert.equal(order.length, 1);
   assert.equal(basename(order[0]), 'hellgato-0.1.0.tgz');
 });
 test('bootstrap of genuinely absent names is allowed only from 0.0.0', async () => {
   const { options, manifest } = bootstrapFixture('0.0.0');
   const published = new Map();
-  await publishArtifacts(options, { environment, lookup: async name => published.get(name) || null, run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; const pkg = manifest.packages.find(pkg => basename(args[1]) === pkg.filename); published.set(pkg.name, recorded(pkg)); return ''; } });
+  await simulatePublication(options, { environment, lookup: async name => published.get(name) || null, run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; const pkg = manifest.packages.find(pkg => basename(args[1]) === pkg.filename); published.set(pkg.name, recorded(pkg)); return ''; } });
   assert.equal(published.size, 2);
 });
 
@@ -276,21 +282,21 @@ test('normal release rejects absent packages and missing or changed stable prede
   const { options } = fixture();
   let writes = 0;
   for (const baseline of [null, { missing: true, registryLatest: '0.0.1-beta' }, { missing: true, registryLatest: '0.0.0' }, { missing: true, registryLatest: '0.0.2' }, { missing: true, registryLatest: null }]) {
-    await assert.rejects(publishArtifacts(options, { environment, lookup: async name => name === '@hellgato/core' ? predecessor() : baseline, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
+    await assert.rejects(simulatePublication(options, { environment, lookup: async name => name === '@hellgato/core' ? predecessor() : baseline, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
   }
   assert.equal(writes, 0);
 });
 test('normal partial recovery refuses a facade whose reviewed predecessor was never public', async () => {
   const { options, manifest } = fixture();
   let writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async name => name === '@hellgato/core' ? recorded(manifest.packages[0]) : { missing: true, registryLatest: '0.0.1-beta' }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
+  await assert.rejects(simulatePublication(options, { environment, lookup: async name => name === '@hellgato/core' ? recorded(manifest.packages[0]) : { missing: true, registryLatest: '0.0.1-beta' }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
   assert.equal(writes, 0);
 });
 test('normal baseline is checked again immediately before publishing', async () => {
   const { options } = fixture();
   let reads = 0;
   let writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async () => ++reads <= 2 ? predecessor() : { missing: true, registryLatest: '0.0.2' }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
+  await assert.rejects(simulatePublication(options, { environment, lookup: async () => ++reads <= 2 ? predecessor() : { missing: true, registryLatest: '0.0.2' }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /published stable baseline/);
   assert.equal(writes, 0);
 });
 
@@ -307,11 +313,9 @@ test('CORA provenance emits canonical module paths from both Windows and POSIX b
 });
 
 
-test('npm publication API is hard-disabled even with complete approval and fake transports', async () => {
+test('npm publication API rejects an approved artifact while publication is hard-disabled', async () => {
   const { options } = fixture();
-  let calls = 0;
-  await assert.rejects(blockedPublishArtifacts(options, { environment, lookup: async () => { calls++; }, run: () => { calls++; } }), /hard-disabled/);
-  assert.equal(calls, 0);
+  await assert.rejects(publishArtifacts(options), /hard-disabled/);
 });
 
 test('npm publish CLI fails before credentials, plan or network access', () => {
@@ -343,7 +347,7 @@ test('new API subpaths and declaration files require the exact reviewed archive 
 
 test('publisher regression simulation never falls back to real npm or registry I/O', async () => {
   const { options } = fixture();
-  await assert.rejects(publishArtifacts(options, { environment }), /requires explicit fake I\/O/);
+  await assert.rejects(simulatePublication(options, { environment }), /requires explicit fake I\/O/);
 });
 
 function writeBetaArchives(directory, version) {
@@ -418,13 +422,16 @@ test('beta publication engine uses only beta tag, preserves latest and resumes e
     writes.push(pkg.name); state.set(pkg.name, published(pkg));
   };
   const io = { environment, lookup: async name => state.get(name), run };
-  await publishArtifacts(options, io);
+  await simulatePublication(options, io);
   assert.deepEqual(writes, ['@hellgato/core', 'hellgato']);
   writes.length = 0;
-  await publishArtifacts(options, io);
+  await simulatePublication(options, io);
   assert.deepEqual(writes, []);
   state.set('hellgato', previous(manifest.packages[1]));
-  await publishArtifacts(options, io);
+  await simulatePublication(options, io);
+  assert.deepEqual(writes, ['hellgato']);
+  state.get('hellgato').registryBeta = '1.0.0';
+  await assert.rejects(simulatePublication(options, io), /Confirmed beta/);
   assert.deepEqual(writes, ['hellgato']);
 });
 
@@ -432,13 +439,13 @@ test('beta publication rejects wrong branch, changed latest/beta baselines and p
   const { options, manifest, previous, published, environment } = betaReleaseFixture();
   let writes = 0;
   const run = (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; writes++; };
-  await assert.rejects(publishArtifacts(options, { environment: { ...environment, GITHUB_REF: 'refs/heads/main' }, lookup: async () => { throw new Error('must not read registry'); }, run }), /original repository/);
+  await assert.rejects(simulatePublication(options, { environment: { ...environment, GITHUB_REF: 'refs/heads/main' }, lookup: async () => { throw new Error('must not read registry'); }, run }), /original repository/);
   for (const mutation of [x => x.registryLatest = '0.0.2', x => x.registryLatestIntegrity = 'different', x => x.registryBeta = '0.1.2-beta.0', x => x.registryBetaIntegrity = 'different']) {
-    await assert.rejects(publishArtifacts(options, { environment, lookup: async name => { const value = previous(manifest.packages.find(p => p.name === name)); mutation(value); return value; }, run }), /baseline changed/);
+    await assert.rejects(simulatePublication(options, { environment, lookup: async name => { const value = previous(manifest.packages.find(p => p.name === name)); mutation(value); return value; }, run }), /baseline changed/);
   }
   assert.equal(writes, 0);
   let didPublish = false;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async name => {
+  await assert.rejects(simulatePublication(options, { environment, lookup: async name => {
     const pkg = manifest.packages.find(p => p.name === name);
     return didPublish && name === '@hellgato/core' ? { ...published(pkg), registryLatest: pkg.version, registryLatestIntegrity: pkg.integrity } : previous(pkg);
   }, run: (_tool, args) => { if (args[0] === '--version') return NPM_VERSION; didPublish = true; writes++; } }), /latest baseline changed/);
@@ -483,22 +490,6 @@ test('registry readback verifies bounded exact-version official tarball bytes', 
   }
 });
 
-test('matching registry metadata cannot replace actual approved-byte readback', async () => {
-  const { options, manifest } = fixture();
-  let writes = 0;
-  for (const mutate of [x => delete x.verifiedTarball, x => x.verifiedTarball.sha256 = '0'.repeat(64), x => x.verifiedTarball.size++, x => x.verifiedTarball.integrity = 'wrong']) {
-    await assert.rejects(publishArtifacts(options, { environment, lookup: async name => { const value = recorded(manifest.packages.find(p => p.name === name)); mutate(value); return value; }, run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /tarball bytes/);
-  }
-  assert.equal(writes, 0);
-});
-
-test('completed beta retries refuse stable values on the beta alias', async () => {
-  const { options, manifest, published, environment } = betaReleaseFixture();
-  let writes = 0;
-  await assert.rejects(publishArtifacts(options, { environment, lookup: async name => ({ ...published(manifest.packages.find(p => p.name === name)), registryBeta: '1.0.0' }), run: (_tool, args) => { if (args[0] === 'publish') writes++; return NPM_VERSION; } }), /Confirmed beta/);
-  assert.equal(writes, 0);
-});
-
 const STAGE_ID = '123e4567-e89b-42d3-a456-426614174000';
 const stageOutput = (pkg, extra = {}) => JSON.stringify({ [pkg.name]: {
   name: pkg.name, version: pkg.version, integrity: pkg.integrity, stageId: STAGE_ID, ...extra,
@@ -535,6 +526,19 @@ test('staging verifies both registry baselines before submitting either archive'
     }), message);
   }
   assert.equal(writes, 0);
+});
+
+test('staging requires verified registry bytes for an already-public archive', async () => {
+  const [core] = verifiedPackages;
+  for (const readback of [undefined, { sha256: 'wrong' }, { size: core.size + 1 }, { integrity: 'wrong' }]) {
+    const registry = recorded(core);
+    registry.verifiedTarball = readback && { ...registry.verifiedTarball, ...readback };
+    await assert.rejects(stageVerifiedPackages(verifiedPackages, {
+      lookup: async name => name === core.name ? registry : predecessor(),
+      stage: () => assert.fail('Conflicting registry bytes must block both submissions'),
+      report: () => assert.fail('No package has been verified'),
+    }), /tarball bytes/);
+  }
 });
 
 test('staging skips an already approved archive and reports an unconfirmed submission', async () => {
