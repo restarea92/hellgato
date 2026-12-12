@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, on, once } from 'node:events';
+import { connect } from 'node:net';
+import { receiveFrame } from './helpers/cora-wire.mjs';
+import { CORA_FLAG_ACKNAK, encodeCoraFrame } from '../work/cora-runtime/cora/frame.js';
 import sharp from 'sharp';
 import { createSession } from '../packages/hellgato/index.mjs';
 import { createButtonSimulator, createNonN4Simulator, createSimulatorProfile, replayInputs, runAdapterConformance } from '../packages/hellgato/src/testing/index.mjs';
@@ -26,6 +29,14 @@ function fixture(options = {}, calls = []) {
 const prepared = (profile, extra = {}) => ({ ready: true, targetId: profile.target.id, profileId: profile.id,
   host: { pid: 42, creationTime: '2026-10-14T00:00:00Z', executableDigest: 'a'.repeat(64) }, preparation: ['model-ready'], ...extra });
 const envelope = session => ({ deviceId: session.device.id, sessionId: session.id, generation: session.generation, sequence: 1 });
+
+function hostOutput({ bridges, session }, sequence, output) {
+  bridges.at(-1).emit('output', { ...envelope(session), ...output, sequence });
+}
+
+function brightness(f, sequence, value) {
+  hostOutput(f, sequence, { type: 'control', control: 'brightness', value });
+}
 
 test('createSession requires explicit selections and performs no discovery or port binding', () => {
   assert.throws(() => createSession(), /requires explicit/);
@@ -151,16 +162,6 @@ test('invalid current-generation input fails closed and releases forwarded press
   assert.deepEqual(f.bridges[0].inputs.map(input => input.state), ['down', 'up']);
 });
 
-test('non-N4 simulator maps dial and touch with its own dimensions', async () => {
-  const adapter = createNonN4Simulator(); const profile = createSimulatorProfile(adapter.device); profile.touch.rotation = 180;
-  const f = fixture({ adapter, profile }); await f.session.start();
-  adapter.emitInput({ type: 'dial', kind: 'rotate', index: 1, delta: -1 });
-  adapter.emitInput({ type: 'touch', gesture: 'swipe', x: 0, y: 0, endX: 319, endY: 59 });
-  assert.deepEqual(f.bridges[0].inputs.map(x => x.type), ['dial', 'touch']);
-  const touch = f.bridges[0].inputs[1]; assert.equal(touch.x, 799); assert.equal(touch.y, 99); assert.equal(touch.endX, 0); assert.equal(touch.endY, 0);
-  await f.session.stop();
-});
-
 test('reconnect refreshes readiness and drops input from previous generation', async () => {
   const adapter = createButtonSimulator(); const profile = createSimulatorProfile(adapter.device); let inspections = 0;
   const f = fixture({ adapter, profile, readiness: () => { inspections++; return prepared(profile); } });
@@ -175,50 +176,39 @@ test('reconnect refreshes readiness and drops input from previous generation', a
   await f.session.stop();
 });
 
-test('host reconnect gates input until fresh readiness resolves', async () => {
-  const adapter = createButtonSimulator(); const profile = createSimulatorProfile(adapter.device); let release; let inspections = 0;
-  const f = fixture({ adapter, profile, readiness: () => ++inspections === 1 ? prepared(profile) : new Promise(resolve => { release = resolve; }) });
-  await f.session.start(); f.bridges[0].emit('clientDisconnected'); f.bridges[0].emit('clientConnected');
-  adapter.emitInput({ type: 'key', index: 0, state: 'down' }); assert.equal(f.bridges[0].inputs.length, 0);
-  release(prepared(profile)); await tick(); adapter.emitInput({ type: 'key', index: 1, state: 'down' });
-  assert.equal(f.bridges[0].inputs.length, 1); await f.session.stop();
-});
-
 test('adapter disconnect fails safely and explicit reconnect works', async () => {
   const f = fixture(); await f.session.start(); f.adapter.disconnect(); await tick();
   assert.equal(f.session.state, 'failed'); await f.session.reconnect(); assert.equal(f.session.state, 'ready'); await f.session.stop();
 });
 
-test('frames and controls are delivered in order and unsupported operations fail closed', async () => {
-  const f = fixture(); await f.session.start();
-  const { id: surfaceId, width, height, format } = f.adapter.device.capabilities.displays[0];
-  const jpeg = await sharp({ create: { width, height, channels: 3, background: 'red' } }).jpeg().toBuffer();
-  const firstCall = f.adapter.calls.length;
-  const events = [
-    { type: 'control', control: 'sleep' },
-    { type: 'frame', surfaceId, width, height, format, data: jpeg.toString('base64') },
-    { type: 'control', control: 'wake' },
-  ];
-  const delivered = on(f.session, 'output');
-  events.forEach((event, index) => f.bridges[0].emit('output', { ...envelope(f.session), ...event, sequence: index + 1 }));
-  for await (const [event] of delivered) {
-    if (event.control === 'wake') break;
-  }
-  assert.deepEqual(f.adapter.controls.map(item => item.control), ['sleep', 'wake']);
-  assert.deepEqual(f.adapter.calls.slice(firstCall), ['setControl', 'setOutput', 'setControl']);
-  assert.equal(f.adapter.outputs[0].data, events[1].data);
-  const stateChanged = once(f.session, 'state');
-  f.bridges[0].emit('output', { ...envelope(f.session), sequence: 4, type: 'control', control: 'firmwareWrite' });
-  const [status] = await stateChanged;
-  assert.equal(status.state, 'failed');
+test('malformed host output fails a ready session', async t => {
+  const f = fixture();
+  await f.session.start();
+  t.after(() => f.session.stop());
+  const failed = once(f.session, 'state');
+  hostOutput(f, 1, { type: 'control', control: 'firmwareWrite' });
+  assert.equal((await failed)[0].state, 'failed');
+  assert.deepEqual(f.adapter.controls, []);
 });
 
-test('bounded output queue stops instead of silently dropping partial updates', async () => {
-  const f = fixture({ maxOutputQueue: 1 }); let release;
-  f.adapter.setControl = () => new Promise(resolve => { release = resolve; });
+test('control count overflow fails the session and discards pending controls', { timeout: 2000 }, async () => {
+  const f = fixture({ maxOutputQueue: 1 });
+  const release = Promise.withResolvers();
+  const setControl = f.adapter.setControl;
+  f.adapter.setControl = async command => {
+    const result = await setControl(command);
+    await release.promise;
+    return result;
+  };
   await f.session.start();
-  for (const sequence of [1, 2, 3]) f.bridges[0].emit('output', { ...envelope(f.session), sequence, type: 'control', control: 'sleep' });
-  release({ status: 'applied' }); await tick(); assert.equal(f.session.state, 'failed'); assert.equal(f.session.status.lastError.code, 'OUTPUT_OVERFLOW');
+  try {
+    const failed = once(f.session, 'state');
+    for (const sequence of [1, 2, 3]) brightness(f, sequence, sequence);
+    assert.equal(f.session.status.lastError?.code, 'OUTPUT_OVERFLOW');
+    release.resolve();
+    assert.equal((await failed)[0].state, 'failed');
+    assert.deepEqual(f.adapter.controls.map(command => command.value), [1]);
+  } finally { release.resolve(); await f.session.stop(); }
 });
 
 function partialFrameFixture(maxOutputQueueBytes) {
@@ -226,7 +216,7 @@ function partialFrameFixture(maxOutputQueueBytes) {
   const surface = device.capabilities.displays[0];
   Object.assign(surface, { format: 'rgb888', partial: true });
   const f = fixture({ adapter: createButtonSimulator({ device }), maxOutputQueueBytes });
-  const patch = sequence => f.bridges.at(-1).emit('output', { ...envelope(f.session), sequence, type: 'frame',
+  const patch = sequence => hostOutput(f, sequence, { type: 'frame',
     surfaceId: surface.id, width: surface.width, height: surface.height, format: surface.format,
     region: { x: sequence, y: 0, width: 1, height: 1 }, data: 'AQID' });
   const writing = Promise.withResolvers();
@@ -240,7 +230,7 @@ function partialFrameFixture(maxOutputQueueBytes) {
   return { ...f, patch, writing: writing.promise, release: release.resolve };
 }
 
-test('frame byte budget admits exact capacity and preserves patch and control order behind a slow write', async () => {
+test('frame byte budget admits exact capacity and preserves patch and control order behind a slow write', { timeout: 2000 }, async () => {
   const f = partialFrameFixture(8);
   await f.session.start();
   const delivered = on(f.session, 'output');
@@ -248,7 +238,7 @@ test('frame byte budget admits exact capacity and preserves patch and control or
     f.patch(1);
     await f.writing;
     f.patch(2);
-    f.bridges[0].emit('output', { ...envelope(f.session), sequence: 3, type: 'control', control: 'clear' });
+    hostOutput(f, 3, { type: 'control', control: 'clear' });
     f.patch(4);
     f.release();
     const sequences = [];
@@ -259,6 +249,7 @@ test('frame byte budget admits exact capacity and preserves patch and control or
     assert.deepEqual(sequences, [1, 2, 3, 4]);
     assert.deepEqual(f.adapter.outputs.map(frame => frame.region.x), [1, 2, 4]);
     assert.deepEqual(f.adapter.controls.map(control => control.control), ['clear']);
+    assert.deepEqual(f.adapter.calls.slice(-4), ['setOutput', 'setOutput', 'setControl', 'setOutput']);
     const next = once(f.session, 'output');
     f.patch(5);
     assert.equal((await next)[0].sequence, 5);
@@ -276,7 +267,7 @@ test('a frame must fit the configured byte budget even when the adapter is idle'
   } finally { await f.session.stop(); }
 });
 
-test('one excess queued byte fails the session and restart has the full allowance', async () => {
+test('one excess queued byte fails the session and restart has the full allowance', { timeout: 2000 }, async () => {
   const f = partialFrameFixture(7);
   await f.session.start();
   try {
@@ -297,23 +288,28 @@ test('one excess queued byte fails the session and restart has the full allowanc
 });
 
 for (const disconnectFirst of [false, true]) {
-  test(`child ${disconnectFirst ? 'reconnect' : 'replacement'} releases queued frame bytes`, async () => {
+  test(`child ${disconnectFirst ? 'reconnect' : 'replacement'} clears queued bytes and handles held input`, { timeout: 2000 }, async () => {
     const f = partialFrameFixture(4);
     await f.session.start();
+    const bridge = f.bridges[0];
     try {
-      const bridge = f.bridges[0];
+      f.adapter.emitInput({ type: 'key', index: 0, state: 'down' });
+      assert.deepEqual(bridge.inputs.map(input => input.state), ['down']);
       f.patch(1);
       await f.writing;
       f.patch(2);
       if (disconnectFirst) bridge.emit('clientDisconnected', { role: 'child' });
       bridge.emit('clientConnected', { role: 'child' });
-      f.patch(3);
       const delivered = on(f.session, 'output');
+      f.patch(3);
+      assert.equal(f.session.status.lastError, null);
       f.release();
       for await (const [event] of delivered) {
         if (event.sequence === 3) break;
       }
       assert.deepEqual(f.adapter.outputs.map(frame => frame.sequence), [1, 3]);
+      bridge.emit('clientDisconnected', { role: 'child' });
+      assert.deepEqual(bridge.inputs.map(input => input.state), disconnectFirst ? ['down', 'up'] : ['down']);
     } finally { f.release(); await f.session.stop(); }
   });
 }
@@ -328,8 +324,10 @@ test('replay validates entire fixture before delivery and retains generation unl
   const event = { deviceId: 'fixture', generation: 1, sequence: 1, type: 'key', index: 0, state: 'down' };
   const events = [];
   await assert.rejects(replayInputs([event, { broken: true }], x => events.push(x))); assert.equal(events.length, 0);
+  await replayInputs([event], x => events.push(x));
   const result = await replayInputs([event], x => events.push(x), { generation: 2 });
-  assert.equal(events[0].generation, 2); assert.equal(result.physicalHardwareVerified, false);
+  assert.deepEqual(events, [event, { ...event, generation: 2 }]);
+  assert.equal(result.physicalHardwareVerified, false);
 });
 
 test('button and non-N4 adapter conformance clean up and do not claim physical verification', async () => {
@@ -367,79 +365,86 @@ test('N4 binding is explicit, pulse-only and marked hardware-gated', () => {
   assert.throws(() => createMiraboxN4ProAdapter({ command: '/usr/bin/python3' }), /manifest/);
 });
 
-test('bridge-start output waits for successful device open and then drains without a later frame', async () => {
-  const adapter = createButtonSimulator(); let openRelease; let opening;
-  const began = new Promise(resolve => { opening = resolve; }); const originalOpen = adapter.open;
-  adapter.open = async (...args) => { opening(); await new Promise(resolve => { openRelease = resolve; }); return originalOpen(...args); };
-  let bridge;
-  const f = fixture({ adapter, bridgeFactory: config => {
-    bridge = new EventEmitter(); bridge.sendInput = () => true; bridge.stop = async () => {};
-    // Emit the public output envelope, never the bridge construction options.
-    bridge.start = async () => bridge.emit('output', { deviceId: config.device.id, sessionId: config.sessionId, generation: config.generation, sequence: 1, type: 'control', control: 'brightness', value: 25 });
-    return bridge;
-  } });
-  const starting = f.session.start(); await began;
-  assert.equal(adapter.controls.length, 0); openRelease(); await starting; await tick();
-  assert.deepEqual(adapter.controls.map(x => x.value), [25]); await f.session.stop();
-});
+for (const control of ['brightness', 'firmwareWrite']) {
+  test(`bridge-start ${control} output is checked before device open and drains only after it`, { timeout: 2000 }, async t => {
+    const opening = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const f = fixture({ bridgeFactory: ({ device, sessionId, generation }) => {
+      const bridge = new EventEmitter();
+      bridge.sendInput = () => false;
+      bridge.stop = async () => {};
+      bridge.start = async () => bridge.emit('output', { deviceId: device.id, sessionId, generation,
+        sequence: 1, type: 'control', control, ...(control === 'brightness' ? { value: 25 } : {}) });
+      return bridge;
+    } });
+    const open = f.adapter.open;
+    f.adapter.open = async (...args) => { opening.resolve(); await release.promise; return open(...args); };
+    t.after(async () => { release.resolve(); await f.session.stop(); });
 
-test('stale readiness result after disconnect never authorizes input or output', async () => {
-  const adapter = createButtonSimulator(); const profile = createSimulatorProfile(adapter.device); let release; let inspections = 0;
-  const f = fixture({ adapter, profile, readiness: () => ++inspections === 1 ? prepared(profile) : new Promise(resolve => { release = resolve; }) });
-  await f.session.start(); const bridge = f.bridges[0]; bridge.emit('clientConnected'); bridge.emit('clientDisconnected');
-  release(prepared(profile)); await tick();
-  adapter.emitInput({ type: 'key', index: 0, state: 'down' });
-  bridge.emit('output', { ...envelope(f.session), type: 'control', control: 'brightness', value: 50 });
-  await tick(); assert.equal(bridge.inputs.length, 0); assert.equal(adapter.controls.length, 0);
-  assert.equal(f.session.status.host, 'disconnected'); await f.session.stop();
-});
+    const starting = f.session.start();
+    if (control === 'firmwareWrite') {
+      await assert.rejects(starting, { code: 'ERR_CONTRACT' });
+      assert.ok(!f.adapter.calls.includes('open'));
+      assert.equal(f.session.state, 'failed');
+      return;
+    }
+    const delivered = once(f.session, 'output');
+    await Promise.race([opening.promise, starting]);
+    assert.deepEqual(f.adapter.controls, []);
+    release.resolve();
+    await starting;
+    assert.equal((await delivered)[0].value, 25);
+    assert.deepEqual(f.adapter.controls.map(command => command.value), [25]);
+  });
+}
 
-test('only latest connection readiness can authorize its queued output', async () => {
-  const adapter = createButtonSimulator(); const profile = createSimulatorProfile(adapter.device); const approvals = []; let inspections = 0;
-  const f = fixture({ adapter, profile, readiness: () => ++inspections === 1 ? prepared(profile) : new Promise(resolve => approvals.push(resolve)) });
-  await f.session.start(); const bridge = f.bridges[0];
-  bridge.emit('clientConnected'); bridge.emit('clientDisconnected'); bridge.emit('clientConnected');
-  bridge.emit('output', { ...envelope(f.session), type: 'control', control: 'brightness', value: 50 });
-  approvals[0](prepared(profile)); await tick(); assert.equal(adapter.controls.length, 0);
-  approvals[1](prepared(profile)); await tick(); assert.equal(adapter.controls.length, 1); await f.session.stop();
-});
-
-test('a replacement child inherits neither pending output nor held inputs', async () => {
-  const adapter = createButtonSimulator();
-  const profile = createSimulatorProfile(adapter.device);
-  const approvals = [];
-  const f = fixture({ adapter, profile, readiness: () => prepared(profile) });
+test('only fresh child readiness authorizes input and queued output', { timeout: 2000 }, async t => {
+  const disconnected = Promise.withResolvers();
+  const superseded = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const denied = Promise.withResolvers();
+  const inspections = [({ profile }) => prepared(profile), ...[disconnected, superseded, current, denied].map(approval => () => approval.promise)];
+  const f = fixture({ readiness: context => inspections.shift()(context) });
   await f.session.start();
-  try {
-    const bridge = f.bridges[0];
-    bridge.emit('clientConnected', { role: 'child' });
-    await tick();
-    adapter.emitInput({ type: 'key', index: 0, state: 'down' });
-    assert.deepEqual(bridge.inputs.map(input => input.state), ['down']);
+  t.after(() => f.session.stop());
+  const bridge = f.bridges[0];
 
-    const controls = [];
-    adapter.setControl = async command => {
-      controls.push(command.value);
-      await new Promise(resolve => approvals.push(resolve));
-    };
-    const brightness = (sequence, value) => bridge.emit('output', {
-      ...envelope(f.session), sequence, type: 'control', control: 'brightness', value,
-    });
-    brightness(1, 10);
-    brightness(2, 20);
-    bridge.emit('clientConnected', { role: 'child' });
-    brightness(3, 30);
-    await tick();
-    approvals.shift()();
-    await tick();
-    assert.deepEqual(controls, [10, 30]);
-    approvals.shift()();
-    bridge.emit('clientDisconnected', { role: 'child' });
-    assert.deepEqual(bridge.inputs.map(input => input.state), ['down']);
-  } finally {
-    for (const resolve of approvals) resolve();
-    await f.session.stop();
-  }
+  bridge.emit('clientConnected', { role: 'child' });
+  bridge.emit('clientDisconnected', { role: 'child' });
+  disconnected.resolve(prepared(f.profile));
+  await tick();
+  f.adapter.emitInput({ type: 'key', index: 0, state: 'down' });
+  brightness(f, 1, 17);
+  hostOutput(f, 2, { type: 'control', control: 'firmwareWrite' });
+  assert.equal(f.session.status.lastError, null);
+  assert.equal(f.session.status.host, 'disconnected');
+  assert.deepEqual(bridge.inputs, []);
+  assert.deepEqual(f.adapter.controls, []);
+
+  bridge.emit('clientConnected', { role: 'child' });
+  bridge.emit('clientConnected', { role: 'child' });
+  brightness(f, 3, 42);
+  superseded.resolve(prepared(f.profile));
+  await tick();
+  f.adapter.emitInput({ type: 'key', index: 1, state: 'down' });
+  assert.deepEqual(bridge.inputs, []);
+  assert.deepEqual(f.adapter.controls, []);
+
+  const output = once(f.session, 'output');
+  current.resolve(prepared(f.profile));
+  assert.equal((await output)[0].value, 42);
+  f.adapter.emitInput({ type: 'key', index: 2, state: 'down' });
+  assert.deepEqual(bridge.inputs.map(input => input.index), [2]);
+  assert.deepEqual(f.adapter.controls.map(command => command.value), [42]);
+
+  bridge.emit('clientConnected', { role: 'child' });
+  const failed = once(f.session, 'state');
+  brightness(f, 4, 99);
+  denied.resolve({ ready: false });
+  const [status] = await failed;
+  assert.equal(status.state, 'failed');
+  assert.equal(status.lastError.code, 'HOST_NOT_READY');
+  assert.deepEqual(f.adapter.controls.map(command => command.value), [42]);
 });
 
 test('same adapter cannot be owned by two active sessions', async () => {
@@ -482,22 +487,76 @@ test('required-only adapter retains ownership after close failure without option
   await a.session.stop(); await b.session.start(); await b.session.stop();
 });
 
-test('actual core starts both simulator profiles with ephemeral ports', async () => {
-  for (const adapter of [createButtonSimulator(), createNonN4Simulator()]) {
-    const session = createSession({ adapter, deviceId: adapter.device.id, profile: createSimulatorProfile(adapter.device), port: 0, childPort: 0 });
-    await session.start(); assert.ok(session.ports.primary > 0); assert.ok(session.ports.child > 0);
-    await session.stop(); assert.deepEqual(session.ports, { primary: null, child: null });
-  }
+test('actual core starts the button-only simulator with ephemeral ports', async t => {
+  const adapter = createButtonSimulator();
+  const session = createSession({ adapter, deviceId: adapter.device.id, profile: createSimulatorProfile(adapter.device), port: 0, childPort: 0 });
+  t.after(() => session.stop());
+  await session.start();
+  assert.ok(session.ports.primary > 0);
+  assert.ok(session.ports.child > 0);
+  await session.stop();
+  assert.deepEqual(session.ports, { primary: null, child: null });
 });
 
-test('invalid host output during bridge startup rejects start and does not open hardware', async () => {
-  const adapter = createButtonSimulator();
-  const session = createSession({ adapter, deviceId: adapter.device.id, profile: createSimulatorProfile(adapter.device), bridgeFactory: config => {
-    const bridge = new EventEmitter(); bridge.sendInput = () => false; bridge.stop = async () => {};
-    bridge.start = async () => bridge.emit('output', { deviceId: config.device.id, generation: config.generation, sequence: 1, type: 'control', control: 'firmwareWrite' });
-    return bridge;
-  } });
-  await assert.rejects(session.start()); assert.ok(!adapter.calls.includes('open')); assert.equal(session.state, 'failed');
+test('real child connection maps non-N4 input and full JPEG output after fresh readiness', { timeout: 5000 }, async t => {
+  const adapter = createNonN4Simulator();
+  const profile = createSimulatorProfile(adapter.device);
+  profile.touch.rotation = 180;
+  profile.displays[0].target = 'key:1';
+  profile.displays[1].target = 'key:0';
+  const startedInspecting = Promise.withResolvers();
+  const approval = Promise.withResolvers();
+  let inspections = 0;
+  const session = createSession({ adapter, deviceId: adapter.device.id, profile, port: 0, childPort: 0,
+    readiness: () => {
+      if (++inspections === 1) return prepared(profile);
+      startedInspecting.resolve();
+      return approval.promise;
+    },
+  });
+  t.after(() => session.stop());
+  await session.start();
+  const socket = connect(session.ports.child, '127.0.0.1');
+  t.after(() => socket.destroy());
+  await Promise.all([once(socket, 'connect'), startedInspecting.promise]);
+
+  const inputs = [];
+  session.on('input', input => inputs.push(input.type));
+  adapter.emitInput({ type: 'key', index: 0, state: 'down' });
+  assert.deepEqual(inputs, []);
+
+  const { keyWidth: width, keyHeight: height } = profile.target.geometry;
+  const jpeg = await sharp({ create: { width, height, channels: 3, background: 'red' } }).jpeg().toBuffer();
+  const payload = Buffer.alloc(8 + jpeg.length);
+  payload.set([2, 7, 0, 1]);
+  payload.writeUInt16LE(jpeg.length, 4);
+  jpeg.copy(payload, 8);
+  const acknowledgement = receiveFrame(socket, frame => frame.id === 10);
+  socket.write(encodeCoraFrame(payload, 0x4000, 0, 10));
+  assert.ok((await acknowledgement).flags & CORA_FLAG_ACKNAK);
+  assert.deepEqual(adapter.outputs, []);
+
+  const output = once(session, 'output');
+  approval.resolve(prepared(profile));
+  const [frame] = await output;
+  assert.equal(frame.surfaceId, 'key:1');
+  assert.equal(frame.format, 'jpeg');
+  assert.equal(frame.region, undefined);
+  assert.deepEqual(adapter.outputs.map(({ surfaceId, data }) => ({ surfaceId, data: Buffer.from(data, 'base64') })),
+    [{ surfaceId: 'key:1', data: jpeg }]);
+
+  const key = receiveFrame(socket, ({ payload }) => payload[0] === 1 && payload[1] === 0);
+  adapter.emitInput({ type: 'key', index: 3, state: 'down' });
+  assert.deepEqual([...(await key).payload.subarray(2, 8)], [4, 0, 0, 0, 0, 1]);
+  const dial = receiveFrame(socket, ({ payload }) => payload[0] === 1 && payload[1] === 3);
+  adapter.emitInput({ type: 'dial', kind: 'rotate', index: 1, delta: -1 });
+  assert.deepEqual([...(await dial).payload.subarray(0, 7)], [1, 3, 3, 0, 1, 0, 255]);
+  const touch = receiveFrame(socket, ({ payload }) => payload[0] === 1 && payload[1] === 2);
+  adapter.emitInput({ type: 'touch', gesture: 'swipe', x: 0, y: 0, endX: 319, endY: 59 });
+  const report = (await touch).payload;
+  assert.equal(report[4], 3);
+  assert.deepEqual([6, 8, 10, 12].map(offset => report.readUInt16LE(offset)), [799, 99, 0, 0]);
+  assert.deepEqual(inputs, ['key', 'dial', 'touch']);
 });
 
 test('touch mapping cannot target a disabled host surface', async () => {
@@ -520,15 +579,4 @@ for (const terminal of ['disconnected', 'failed', 'crashed']) test(`adapter ${te
   assert.equal(f.session.state, 'failed');
   assert.deepEqual(f.calls, ['bridgeFactory', 'bridge.start', 'bridge.stop']);
   assert.ok(adapter.calls.includes('close')); assert.ok(adapter.calls.includes('stop'));
-});
-
-test('host output received after disconnect cannot replay on the next connection', async () => {
-  const f = fixture(); await f.session.start(); const bridge = f.bridges[0];
-  bridge.emit('clientDisconnected');
-  bridge.emit('output', { ...envelope(f.session), type: 'control', control: 'brightness', value: 17 });
-  bridge.emit('clientConnected'); await tick();
-  assert.deepEqual(f.adapter.controls, []);
-  bridge.emit('output', { ...envelope(f.session), sequence: 2, type: 'control', control: 'brightness', value: 42 });
-  await tick(); assert.deepEqual(f.adapter.controls.map(output => output.value), [42]);
-  await f.session.stop();
 });

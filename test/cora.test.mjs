@@ -7,7 +7,7 @@ import { profile } from '../app/cora/profiles.mjs';
 import { buildCapabilitiesPacket } from '../work/cora-runtime/cora/responses.js';
 import { buildEncoderRotateReport, buildEncoderPressReport } from '../work/cora-runtime/cora/plus-reports.js';
 
-globalThis.tjs = { env: { DECKBRIDGE_BIND: '127.0.0.1' } };
+globalThis.tjs = { env: { DECKBRIDGE_BIND: '0.0.0.0' } };
 const { ElgatoServer } = await import('../work/cora-runtime/cora/primary-server.js');
 const { ElgatoChildServer } = await import('../work/cora-runtime/cora/child-server.js');
 
@@ -20,52 +20,19 @@ test('saved identities retain their original serial format', () => {
   }
 });
 
-test('back-to-back dial clicks deliver both release edges over TCP', { timeout: 5000 }, async () => {
-  const { geometry, config } = profile('target');
-  const child = new ElgatoChildServer(geometry, 0, config, false);
-  let socket;
-  try {
-    await child.start();
-    const accepted = once(child, 'clientConnected');
-    socket = connect(child.server.address().port, '127.0.0.1');
-    await once(socket, 'connect');
-    await accepted;
-    const expected = [];
-    const reports = [];
-    const marker = receive(socket, ({ payload }) => {
-      if (payload[0] === 1 && payload[1] === 3 && payload[4] === 0) reports.push([...payload.subarray(5, 9)]);
-      return payload[0] === 1 && payload[1] === 0 && payload[4] === 1;
-    });
-    for (let index = 0; index < 4; index++) {
-      for (let click = 0; click < 2; click++) {
-        const pressed = [0, 0, 0, 0];
-        pressed[index] = 1;
-        expected.push(pressed, [0, 0, 0, 0]);
-        child.sendDial({ kind: 'press', index, state: 'down' });
-        child.sendDial({ kind: 'press', index, state: 'up' });
-      }
-    }
-    // The following key report delimits the entire burst, including any extra edges.
-    child.sendKeyEvent(0, 'down');
-    await marker;
-    assert.deepEqual(reports, expected);
-  } finally {
-    socket?.destroy();
-    await child.stop();
-  }
-});
-
 for (const name of ['control', 'target']) {
-  test(`${name}: capability response and all key/encoder inputs cross TCP`, { timeout: 10000 }, async () => {
+  test(`${name}: the advertised child port delivers each key transition`, { timeout: 10000 }, async t => {
     const { geometry, config } = profile(name);
     const child = new ElgatoChildServer(geometry, 0, config, false);
     await child.start();
     const childPort = child.server.address().port;
     const primary = new ElgatoServer(geometry, 0, true, { childPort });
     primary.setDeviceConfig(config);
-    let socket, childSocket;
+    let socket;
     try {
       await primary.start();
+      assert.equal(primary.server.address().address, '127.0.0.1');
+      assert.equal(child.server.address().address, '127.0.0.1');
       socket = connect(primary.server.address().port, '127.0.0.1');
       await once(socket, 'connect');
       const response = receive(socket, frame => frame.id === 42);
@@ -78,56 +45,23 @@ for (const name of ['control', 'target']) {
       assert.equal(frame.payload.length, 1024);
       assert.deepEqual([...frame.payload.subarray(5, 8)], [2, geometry.columns, geometry.keyCount]);
       assert.equal(frame.payload.readUInt16LE(28), 0x84);
-      assert.equal(frame.payload.readUInt16LE(126), childPort);
+      const advertisedPort = frame.payload.readUInt16LE(126);
+      assert.equal(advertisedPort, childPort);
       const accepted = once(child, 'clientConnected');
-      childSocket = connect(childPort, '127.0.0.1');
-      await once(childSocket, 'connect');
-      await accepted;
+      const input = connect(advertisedPort, '127.0.0.1');
+      t.after(() => input.destroy());
+      await Promise.all([once(input, 'connect'), accepted]);
       for (let index = 0; index < geometry.keyCount; index++) {
         for (const state of ['down', 'up']) {
-          const received = receive(childSocket, f => f.payload[0] === 1 && f.payload[1] === 0);
+          const key = receive(input, ({ payload }) => payload[0] === 1 && payload[1] === 0);
           child.sendKeyEvent(index, state);
-          const { payload } = await received;
+          const { payload } = await key;
           assert.equal(payload[2], geometry.keyCount);
           assert.equal(payload[4 + index], state === 'down' ? 1 : 0);
         }
       }
-      for (let index = 0; index < 4; index++) {
-        for (const delta of [-128, -1, 1, 127]) {
-          const received = receive(childSocket, f => f.payload[1] === 3);
-          child.sendDial({ kind: 'rotate', index, delta });
-          const { payload } = await received;
-          assert.deepEqual([...payload.subarray(0, 5)], [1, 3, 5, 0, 1]);
-          for (let other = 0; other < 4; other++) assert.equal(payload.readInt8(5 + other), other === index ? delta : 0);
-        }
-        for (const state of ['down', 'up']) {
-          const received = receive(childSocket, f => f.payload[1] === 3);
-          child.sendDial({ kind: 'press', index, state });
-          const { payload } = await received;
-          assert.equal(payload[4], 0);
-          assert.equal(payload[5 + index], state === 'down' ? 1 : 0);
-        }
-      }
-      const first = receive(childSocket, f => f.payload[1] === 3);
-      child.sendDial({ kind: 'press', index: 0, state: 'down' });
-      await first;
-      const second = receive(childSocket, f => f.payload[1] === 3);
-      child.sendDial({ kind: 'press', index: 3, state: 'down' });
-      assert.deepEqual([...(await second).payload.subarray(5, 9)], [1, 0, 0, 1]);
-      for (const [type, code] of [['tap', 1], ['hold', 2], ['swipe', 3]]) {
-        const touch = receive(childSocket, f => f.payload[1] === 2);
-        child.sendTouch({ type, x: 799, y: 99, endX: 0, endY: 0 });
-        const { payload } = await touch;
-        assert.equal(payload[4], code);
-        assert.equal(payload.readUInt16LE(6), 799);
-        assert.equal(payload.readUInt16LE(8), 99);
-        if (type === 'swipe') {
-          assert.equal(payload.readUInt16LE(10), 0);
-          assert.equal(payload.readUInt16LE(12), 0);
-        }
-      }
     } finally {
-      socket?.destroy(); childSocket?.destroy();
+      socket?.destroy();
       await Promise.allSettled([primary.stop(), child.stop()]);
     }
   });

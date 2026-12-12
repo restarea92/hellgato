@@ -116,16 +116,20 @@ test('large compressed payload checks stay bounded and malformed padding is reje
 });
 
 test('legacy restart preserves updated sleep duration without an output subscriber', async () => {
-  const value = await createBridge({ port: 0, childPort: 0 }); await value.start();
+  const value = await createBridge({ port: 0, childPort: 0, sleepDuration: 120 }); await value.start();
   let socket = await child(value);
+  const readDuration = async id => {
+    const received = receiveFrame(socket, frame => frame.id === id && frame.payload[0] === 0x0a);
+    socket.write(encodeCoraFrame(Buffer.from([0x0a]), 0x8000, 2, id));
+    return (await received).payload.readInt32LE(2);
+  };
   try {
+    assert.equal(await readDuration(19), 120);
     const duration = once(value, 'sleepDuration');
     socket.write(encodeCoraFrame(Buffer.from([3, 0x0d, 75, 0, 0, 0]), 0, 1, 20));
     assert.equal((await duration)[0], 75);
     await value.stop(); await value.start(); socket = await child(value);
-    const received = receiveFrame(socket, frame => frame.id === 21 && frame.payload[0] === 0x0a);
-    socket.write(encodeCoraFrame(Buffer.from([0x0a]), 0x8000, 2, 21));
-    assert.equal((await received).payload.readInt32LE(2), 75);
+    assert.equal(await readDuration(21), 75);
   } finally { socket.destroy(); await value.stop(); }
 });
 

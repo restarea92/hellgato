@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs';
 import { watchStreamDeckPairing } from '../packages/core/src/hosts/streamdeck/target.mjs';
 import { createDeviceBridge } from '../packages/core/src/bridge.mjs';
 import { receiveFrame } from './helpers/cora-wire.mjs';
-import { buildCapabilitiesPacket } from '../work/cora-runtime/cora/responses.js';
 
 class Endpoint extends EventEmitter {
   hasClient = false;
@@ -51,19 +50,14 @@ test('a child arriving after the capability refresh cancels the pending reset', 
   assert.equal(f.primary.drops, 0);
 });
 
-test('aborted child handshakes retry at most three times per failure streak', t => {
+test('recovery caps retries until a stable child session resets the budget', t => {
   const f = fixture(t);
   for (let i = 0; i < 5; i++) {
     f.primary.connect(); f.child.connect(); f.tick(100); f.child.disconnect();
     f.tick(3000); f.tick(3000);
   }
   assert.equal(f.primary.capabilities, 3); assert.equal(f.primary.drops, 3);
-});
-
-test('a stable child resets the budget while its normal unpair remains untouched', t => {
-  const f = fixture(t);
-  for (let i = 0; i < 3; i++) { f.primary.connect(); f.tick(3000); f.tick(3000); }
-  f.primary.connect(); f.child.connect(); f.tick(2000); f.child.disconnect(); f.tick(10000);
+  f.child.connect(); f.tick(2000); f.child.disconnect(); f.tick(10000);
   assert.equal(f.primary.drops, 3); assert.equal(f.primary.capabilities, 3);
   f.child.connect(); f.tick(10); f.child.disconnect(); f.tick(3000); f.tick(3000);
   assert.equal(f.primary.drops, 4); assert.equal(f.primary.capabilities, 4);
@@ -103,8 +97,13 @@ test('real bridge recovery preserves listeners and a replacement primary can att
   t.after(async () => { socket.destroy(); await bridge.stop(); });
   await Promise.all([once(socket, 'connect'), accepted]);
   t.mock.timers.tick(3000);
-  const capabilities = buildCapabilitiesPacket(target.config, ports.child, target.geometry);
-  await receiveFrame(socket, frame => frame.id === 0 && frame.payload.equals(capabilities));
+  const { flags, payload } = await receiveFrame(socket, ({ id, payload }) => id === 0 && payload[0] === 1 && payload[1] === 0x0b);
+  assert.equal(flags, 0);
+  assert.equal(payload.length, 1024);
+  assert.deepEqual([...payload.subarray(0, 8)], [1, 0x0b, 0, 2, 2, 1, 2, 2]);
+  assert.equal(payload.readUInt16LE(28), 0x80);
+  assert.equal(payload.toString('ascii', 94, 103), 'TESTCHILD');
+  assert.equal(payload.readUInt16LE(126), ports.child);
 
   const reset = Promise.all([once(socket, 'close'), once(bridge, 'clientDisconnected')]);
   t.mock.timers.tick(3000);
