@@ -107,12 +107,12 @@ jobs:
           rustup toolchain install 1.98.1 --profile minimal
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
           'RUSTUP_TOOLCHAIN=1.98.1' >> $env:GITHUB_ENV
+      - name: Build SDK for runtime and IPC tests
+        if: needs.source.outputs.runtime == 'true' || needs.source.outputs.ipc == 'true'
+        run: pnpm run build:npm
       - name: Test Windows runtime
         if: needs.source.outputs.runtime == 'true'
-        run: |
-          pnpm run build:npm
-          if ($LASTEXITCODE) { throw 'SDK package build failed' }
-          node --test 'test/frame-*.test.mjs' 'test/full-frame-*.test.mjs' test/trace-log.test.mjs
+        run: node --test 'test/frame-*.test.mjs' 'test/full-frame-*.test.mjs' test/trace-log.test.mjs
       - name: Test Windows native components
         if: needs.source.outputs.native == 'true'
         run: |
