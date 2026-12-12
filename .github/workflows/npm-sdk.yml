@@ -17,6 +17,10 @@ on:
       - 'test/architecture-*.test.mjs'
       - 'test/bridge.test.mjs'
       - 'test/cora.test.mjs'
+      - 'test/display-server.test.mjs'
+      - 'test/firmware-policy.test.mjs'
+      - 'test/helpers/cora-wire.mjs'
+      - 'test/network-pairing-recovery.test.mjs'
       - 'test/release-npm.test.mjs'
       - 'test/**/*.mts'
       - 'package.json'
@@ -96,7 +100,9 @@ jobs:
           pnpm run typecheck
           pnpm run build:npm
           node --test test/architecture-core.test.mjs test/architecture-session.test.mjs \
-            test/architecture-typescript.test.mjs test/bridge.test.mjs test/cora.test.mjs test/release-npm.test.mjs
+            test/architecture-typescript.test.mjs test/bridge.test.mjs test/cora.test.mjs \
+            test/display-server.test.mjs test/firmware-policy.test.mjs \
+            test/network-pairing-recovery.test.mjs test/release-npm.test.mjs
       - name: Verify packed packages
         run: |
           pnpm run pack:npm
