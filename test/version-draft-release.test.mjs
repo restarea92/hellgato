@@ -299,11 +299,12 @@ test('matching public release is a read-only skip, including historical-style bo
 });
 
 test('tag mismatch and unknown draft identities block all writes', async t => {
+  const releaseFixture = await fixture(t);
   for (const mode of ['tag', 'draft', 'duplicate']) {
-    const f = await fixture(t), { api, state } = fakeApi(f);
+    const { api, state } = fakeApi(releaseFixture);
     if (mode === 'tag') state.tags.set('v0.1.4', { type: 'commit', sha: 'a'.repeat(40) });
-    else state.releases.push(...Array.from({ length: mode === 'duplicate' ? 2 : 1 }, (_, i) => ({ id: 45 + i, tag_name: 'v0.1.4', draft: true, prerelease: false, target_commitish: f.sourceSha, name: 'Unknown draft', body: 'Unowned notes' })));
-    await assert.rejects(draft(f, api), /different commit|Conflicting|Multiple/); assert.equal(state.writes.length, 0);
+    else state.releases.push(...Array.from({ length: mode === 'duplicate' ? 2 : 1 }, (_, i) => ({ id: 45 + i, tag_name: 'v0.1.4', draft: true, prerelease: false, target_commitish: releaseFixture.sourceSha, name: 'Unknown draft', body: 'Unowned notes' })));
+    await assert.rejects(draft(releaseFixture, api), /different commit|Conflicting|Multiple/); assert.equal(state.writes.length, 0);
   }
 });
 
@@ -315,15 +316,16 @@ test('annotated tags must resolve to the exact selected source', async t => {
 });
 
 test('conflicting complete/partial assets, unknown files, and starter uploads are never replaced', async t => {
+  const releaseFixture = await fixture(t);
   for (const mode of ['bytes', 'extra', 'starter', 'body']) {
-    const f = await fixture(t), { api, state } = fakeApi(f);
-    await draft(f, api); const writes = state.writes.length;
+    const { api, state } = fakeApi(releaseFixture);
+    await draft(releaseFixture, api); const writes = state.writes.length;
     const assets = state.assets.get(500);
     if (mode === 'bytes') { assets[0].bytes[0] ^= 1; delete assets[0].digest; }
     if (mode === 'extra') assets.push({ ...assets[0], id: 9999, name: 'unknown.txt' });
     if (mode === 'starter') assets[0].state = 'starter';
     if (mode === 'body') state.releases.at(-1).body += '\nManual edit';
-    await assert.rejects(draft(f, api), /Conflicting|differ|no-longer-draft/);
+    await assert.rejects(draft(releaseFixture, api), /Conflicting|differ|no-longer-draft/);
     assert.equal(state.writes.length, writes);
   }
 });
@@ -336,15 +338,16 @@ test('publication while preparation is in progress stops further uploads', async
 });
 
 test('remote stale main, wrong run, expired/different artifact, and API errors fail closed', async t => {
+  const releaseFixture = await fixture(t);
   for (const mode of ['version', 'ancestor', 'run', 'expired', 'digest', 'api']) {
-    const f = await fixture(t), { api, state } = fakeApi(f);
+    const { api, state } = fakeApi(releaseFixture);
     if (mode === 'version') state.mainVersion = '0.1.5';
     if (mode === 'ancestor') state.sourceOnMain = false;
     if (mode === 'run') state.runOverrides = { path: '.github/workflows/untrusted.yml' };
     if (mode === 'expired') state.artifactOverrides = { expired: true };
     if (mode === 'digest') state.artifactOverrides = { digest: `sha256:${'c'.repeat(64)}` };
     if (mode === 'api') state.beforeCall = (method, path) => { if (path.startsWith('releases?')) throw new Error('Simulated API 503'); };
-    await assert.rejects(draft(f, api)); assert.equal(state.writes.length, 0);
+    await assert.rejects(draft(releaseFixture, api)); assert.equal(state.writes.length, 0);
   }
 });
 
