@@ -67,12 +67,18 @@ test('an old run does not report success on a newer or closed PR', async () => {
   }
 });
 
-test('API errors propagate without silently retrying external writes', async () => {
-  let calls = 0;
-  await assert.rejects(prepareVersionPullRequest(12, async () => { calls++; throw new Error('unavailable'); }), /unavailable/);
-  assert.equal(calls, 1);
+test('version PR preparation propagates read and write failures without retrying', async () => {
+  for (const failingMethod of ['GET', 'PATCH']) {
+    const calls = [];
+    await assert.rejects(prepareVersionPullRequest(12, async (_path, write) => {
+      const method = write?.method ?? 'GET';
+      calls.push(method);
+      if (method === failingMethod) throw new Error('unavailable');
+      return pull();
+    }), /unavailable/);
+    assert.deepEqual(calls, failingMethod === 'GET' ? ['GET'] : ['GET', 'PATCH']);
+  }
 });
-
 
 test('an old workflow cannot refresh the version PR from a stale main commit', async () => {
   await assertCurrentVersionBase(sha, async () => ({ object: { type: 'commit', sha } }));

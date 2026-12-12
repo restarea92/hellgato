@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fsPromises, { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink, lstat, readdir, rename } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -51,7 +51,12 @@ test('device snapshots include matching profiles and shared data, preserve order
   await assert.rejects(access(join(first.path, 'StreamDeck/logs')));
   const { files, skippedLinks } = JSON.parse(await readFile(join(first.path, 'backup.json'), 'utf8'));
   assert.deepEqual(skippedLinks, first.skippedLinks);
-  assert.ok(files.every(file => /^[0-9a-f]{64}$/.test(file.sha256)));
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const bytes = await readFile(join(first.path, file.path));
+    assert.equal(file.bytes, bytes.length, file.path);
+    assert.equal(file.sha256, createHash('sha256').update(bytes).digest('hex'), file.path);
+  }
   const standard = JSON.parse(await readFile(join(second.path, 'backup.json'), 'utf8'));
   assert.equal(standard.includePluginFiles, false);
   await assert.rejects(access(join(second.path, 'StreamDeck/Plugins')), { code: 'ENOENT' });
