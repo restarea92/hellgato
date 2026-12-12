@@ -5,7 +5,7 @@ import { connect } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { watchStreamDeckPairing } from '../packages/core/src/hosts/streamdeck/target.mjs';
 import { createDeviceBridge } from '../packages/core/src/bridge.mjs';
-import { CoraFrameReader } from '../work/cora-runtime/cora/frame.js';
+import { receiveFrame } from './helpers/cora-wire.mjs';
 import { buildCapabilitiesPacket } from '../work/cora-runtime/cora/responses.js';
 
 class Endpoint extends EventEmitter {
@@ -88,7 +88,8 @@ test('disposing recovery cancels timers and removes only its own listeners', t =
   f.primary.connect(); f.tick(10000); assert.equal(f.primary.capabilities, 1);
 });
 
-test('real bridge recovery preserves listeners and a replacement primary can attach', { timeout: 10000 }, async () => {
+test('real bridge recovery preserves listeners and a replacement primary can attach', { timeout: 10000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const fixtures = JSON.parse(readFileSync(new URL('./fixtures/architecture-contracts.json', import.meta.url)));
   const device = fixtures.valid.find(f => f.contract === 'DeviceDescriptor').value;
   const target = { id: 'recovery-fixture',
@@ -96,22 +97,22 @@ test('real bridge recovery preserves listeners and a replacement primary can att
     config: { serialNumber: 'TESTDOCK', childSerialNumber: 'TESTCHILD', dockFirmwareVersion: '1.0', childFirmwareVersion: '1.0', productId: 0x80, macAddress: [2, 0, 0, 0, 0, 1] } };
   const bridge = createDeviceBridge({ device, target, port: 0, childPort: 0 });
   await bridge.start();
-  const ports = bridge.ports, frames = [];
+  const ports = bridge.ports;
+  const accepted = once(bridge, 'clientConnected');
   let socket = connect(ports.primary, '127.0.0.1');
-  const reader = new CoraFrameReader();
-  socket.on('data', bytes => { reader.append(bytes); frames.push(...reader.drainFrames()); });
-  try {
-    await once(socket, 'connect');
-    const disconnected = once(bridge, 'clientDisconnected');
-    await once(socket, 'close');
-    await disconnected;
-    const capabilities = buildCapabilitiesPacket(target.config, ports.child, target.geometry);
-    assert.ok(frames.some(frame => frame.payload.equals(capabilities) && frame.messageId === 0));
-    assert.equal(bridge.state, 'ready'); assert.deepEqual(bridge.ports, ports);
-    assert.equal(bridge.primaryConnected, false); assert.equal(bridge.childConnected, false);
-    const connected = once(bridge, 'clientConnected');
-    socket = connect(ports.primary, '127.0.0.1'); socket.resume();
-    const [event] = await connected;
-    assert.equal(event.role, 'primary'); assert.equal(bridge.primaryConnected, true);
-  } finally { socket.destroy(); await bridge.stop(); }
+  t.after(async () => { socket.destroy(); await bridge.stop(); });
+  await Promise.all([once(socket, 'connect'), accepted]);
+  t.mock.timers.tick(3000);
+  const capabilities = buildCapabilitiesPacket(target.config, ports.child, target.geometry);
+  await receiveFrame(socket, frame => frame.id === 0 && frame.payload.equals(capabilities));
+
+  const reset = Promise.all([once(socket, 'close'), once(bridge, 'clientDisconnected')]);
+  t.mock.timers.tick(3000);
+  await reset;
+  assert.equal(bridge.state, 'ready'); assert.deepEqual(bridge.ports, ports);
+  assert.equal(bridge.primaryConnected, false); assert.equal(bridge.childConnected, false);
+  const connected = once(bridge, 'clientConnected');
+  socket = connect(ports.primary, '127.0.0.1'); socket.resume();
+  const [event] = await connected;
+  assert.equal(event.role, 'primary'); assert.equal(bridge.primaryConnected, true);
 });
