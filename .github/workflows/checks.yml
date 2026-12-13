@@ -70,6 +70,8 @@ jobs:
           if ($paths -match $native -or $paths -contains '.github/workflows/checks.yml') { 'native=true' >> $env:GITHUB_OUTPUT }
           if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/app/|\.github/workflows/windows-build\.yml$)") {
             'runtime=true' >> $env:GITHUB_OUTPUT
+          } elseif ($paths -match '^apps/site/') {
+            'site=true' >> $env:GITHUB_OUTPUT
           }
           if ($paths -match "$sdk|$workspace|^(test/(ipc/|fixtures/|support/sidecar-worker))") {
             'ipc=true' >> $env:GITHUB_OUTPUT
@@ -92,9 +94,6 @@ jobs:
           }
           if ($release.Count -or $paths -match '^"') {
             'release=true' >> $env:GITHUB_OUTPUT
-          }
-          if ($paths -match '^apps/site/' -and !($paths -match '^test/app/')) {
-            'site=true' >> $env:GITHUB_OUTPUT
           }
           if ($paths -match '^(test/windows/(editor-grid\.test\.mjs$|fixtures/com\.hellgato\.qa\.square\.sdPlugin/)|\.github/workflows/checks\.yml$)') {
             'square=true' >> $env:GITHUB_OUTPUT
