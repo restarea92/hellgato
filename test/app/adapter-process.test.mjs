@@ -109,7 +109,7 @@ test('a frame transport fault rejects all pending calls and releases the child',
       suffix ? 'an oversized line' : 'an oversized unfinished line',
       `process.stdout.write('x'.repeat(513) + ${JSON.stringify(suffix)});`, 'RUST_MESSAGE_TOO_LARGE',
     ]),
-    ['EOF with an unfinished line', 'process.stdout.end(\'{"id":\');', 'RUST_PROTOCOL_INVALID'],
+    ['EOF with an unfinished line', 'process.stdout.write(\'{"id":\', () => process.exit(0));', 'RUST_PROTOCOL_INVALID'],
     ['an unmatched reply', "send({ id: id + 100, result: 'stray' });", 'RUST_PROTOCOL_INVALID'],
     ['an unanswered request', '', 'RUST_REQUEST_TIMEOUT'],
   ]) {

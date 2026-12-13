@@ -7,8 +7,12 @@ const requests = createInterface({ input: process.stdin });
 requests.on('line', line => socket.write(line + '\n'));
 commands.on('line', line => {
   const { close, exit, message } = JSON.parse(line);
-  if (exit) process.exit(exit);
-  else process.stdout.write(JSON.stringify(message) + '\n', () => { if (close) socket.end(); });
+  if (exit) {
+    process.exitCode = exit;
+    socket.end();
+    return;
+  }
+  process.stdout.write(JSON.stringify(message) + '\n', () => { if (close) socket.end(); });
 });
 socket.on('close', () => {
   requests.close();
