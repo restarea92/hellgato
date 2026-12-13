@@ -60,7 +60,7 @@ Native fixture cases `virtual-2d`, `virtual-hover`, `virtual-knob`,
 can be rendered with the existing `--ui-qa` command. They do not send host input.
 
 ```powershell
-node --test test/frame-*.test.mjs test/full-frame-*.test.mjs
+node --test "test/app/*.test.mjs"
 cargo test --locked --manifest-path adapters/mirabox-rust/Cargo.toml
 cargo test --locked --manifest-path host-integrations/streamdeck/windows/rust/Cargo.toml
 cargo test --locked --manifest-path apps/stream-dog/rust/Cargo.toml
