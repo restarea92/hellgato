@@ -86,83 +86,109 @@ pub fn prune(root: &Path, desired_manifest: &Path) -> Result<Value> {
     Ok(json!({"removed":removed}))
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    use crate::directory::Directory;
+
+    fn manifest(files: Value) -> String {
+        json!({"schemaVersion":1,"kind":"hellgato-stream-dog-rust","files":files}).to_string()
+    }
 
     #[test]
-    fn obsolete_bundle_cleanup_retries_without_deleting_modified_or_unlisted_files() {
-        let folder = std::env::temp_dir().join(format!(
-            "hellgato-bundle-cleanup-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&folder).unwrap();
-        let root = folder.join("installed");
-        fs::create_dir_all(root.join("adapters/retired")).unwrap();
-        let previous = root.join("bundle-manifest.json");
-        let desired = folder.join("bundle-manifest.json");
-        let hash = format!("{:x}", Sha256::digest(b"original"));
-        let manifest = |files| {
-            json!({"schemaVersion":1,"kind":"hellgato-stream-dog-rust","files":files}).to_string()
-        };
-        let previous_record = manifest(json!({
-            "adapters/retired/a.txt":hash,
-            "adapters/retired/b.txt":hash,
-            "adapters/retired/adapter.json":hash,
-            "retained.txt":hash
+    fn a_bundle_upgrade_removes_only_unchanged_files_dropped_from_the_inventory() {
+        let temp = Directory::new();
+        let root = temp.0.join("installed");
+        fs::create_dir_all(root.join("old")).unwrap();
+        let hash = format!("{:X}", Sha256::digest(b"original"));
+        let receipt = manifest(json!({
+            "old/a.txt":hash, "old/b.txt":hash, "old/missing.txt":hash,
+            "old/modified.txt":hash, "retained.txt":hash
         }));
-        fs::write(&previous, &previous_record).unwrap();
+        let previous = root.join("bundle-manifest.json");
+        fs::write(&previous, &receipt).unwrap();
+        let desired = temp.0.join("next.json");
         fs::write(&desired, manifest(json!({"Retained.txt":hash}))).unwrap();
-        for name in [
-            "adapters/retired/a.txt",
-            "adapters/retired/b.txt",
-            "retained.txt",
-        ] {
+        for name in ["old/a.txt", "old/b.txt", "retained.txt", "untracked.txt"] {
             fs::write(root.join(name), b"original").unwrap();
         }
-        let preserved = [
-            ("adapters/retired/adapter.json", "locally modified manifest"),
-            ("adapters/retired/custom.hga", "user adapter"),
-            ("retained.txt", "original"),
-        ];
-        for (name, contents) in preserved {
-            fs::write(root.join(name), contents).unwrap();
-        }
+        fs::write(root.join("old/modified.txt"), b"local edit").unwrap();
 
-        let locked_path = root.join("adapters/retired/b.txt");
-        let locked = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&locked_path)
-            .unwrap();
-        assert!(prune(&root, &desired)
-            .unwrap_err()
-            .message
-            .contains("b.txt"));
-        assert!(!root.join("adapters/retired/a.txt").exists());
-        assert_eq!(fs::read(&locked_path).unwrap(), b"original");
-        assert_eq!(fs::read_to_string(&previous).unwrap(), previous_record);
-        drop(locked);
-        assert_eq!(prune(&root, &desired).unwrap(), json!({"removed":1}));
-        assert!(!locked_path.exists());
-        assert_eq!(fs::read_to_string(&previous).unwrap(), previous_record);
+        #[cfg(windows)]
+        {
+            let locked = crate::test_files::lock_for_reading(&root.join("old/b.txt"));
+            assert_eq!(prune(&root, &desired).unwrap_err().code, "BUNDLE_CLEANUP");
+            assert!(!root.join("old/a.txt").exists());
+            assert_eq!(fs::read_to_string(&previous).unwrap(), receipt);
+            drop(locked);
+        }
+        let remaining = if cfg!(windows) { 1 } else { 2 };
+        assert_eq!(
+            prune(&root, &desired).unwrap(),
+            json!({"removed":remaining})
+        );
         assert_eq!(prune(&root, &desired).unwrap(), json!({"removed":0}));
-        for (name, contents) in preserved {
-            assert_eq!(fs::read_to_string(root.join(name)).unwrap(), contents);
+        for name in ["old/a.txt", "old/b.txt"] {
+            assert!(!root.join(name).exists());
         }
+        for name in ["untracked.txt", "retained.txt"] {
+            assert_eq!(fs::read(root.join(name)).unwrap(), b"original");
+        }
+        assert_eq!(
+            fs::read(root.join("old/modified.txt")).unwrap(),
+            b"local edit"
+        );
+        assert_eq!(fs::read_to_string(previous).unwrap(), receipt);
+    }
 
-        fs::write(&desired, manifest(json!({"../outside.txt":hash}))).unwrap();
-        assert!(prune(&root, &desired).is_err());
-        assert!(folder
-            .canonicalize()
-            .unwrap()
-            .starts_with(std::env::temp_dir().canonicalize().unwrap()));
-        fs::remove_dir_all(folder).unwrap();
+    #[test]
+    fn both_inventories_must_be_valid_before_any_file_is_removed() {
+        let root = Directory::new();
+        let previous = root.0.join("bundle-manifest.json");
+        let desired = root.0.join("new-inventory.json");
+        let stale = root.0.join("stale.txt");
+        fs::write(&stale, b"stale").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"stale"));
+        for invalid in [
+            json!({"../stale.txt":hash}),
+            json!({"broken.":hash}),
+            json!({"C:/other":hash}),
+            json!({"a.txt":hash,"A.txt":hash}),
+            json!({"BUNDLE-MANIFEST.JSON":hash}),
+            json!({"new.txt":"bad digest"}),
+            json!({}),
+        ] {
+            let valid = manifest(json!({"stale.txt":hash}));
+            let invalid = manifest(invalid);
+            for (installed, incoming) in [(&valid, &invalid), (&invalid, &valid)] {
+                fs::write(&previous, installed).unwrap();
+                fs::write(&desired, incoming).unwrap();
+                assert_eq!(prune(&root.0, &desired).unwrap_err().code, "BUNDLE_CLEANUP");
+                assert_eq!(fs::read(&stale).unwrap(), b"stale");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_inventory_entry_redirected_outside_the_bundle_is_preserved() {
+        let temp = Directory::new();
+        let root = temp.0.join("installed");
+        fs::create_dir(&root).unwrap();
+        let outside = temp.0.join("elsewhere");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("file"), b"owned").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("old")).unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"owned"));
+        fs::write(
+            root.join("bundle-manifest.json"),
+            manifest(json!({"old/file":hash})),
+        )
+        .unwrap();
+        let desired = temp.0.join("next");
+        fs::write(&desired, manifest(json!({"current":hash}))).unwrap();
+        assert_eq!(prune(&root, &desired).unwrap(), json!({"removed":0}));
+        assert_eq!(fs::read(outside.join("file")).unwrap(), b"owned");
+        assert!(root.join("old").is_symlink());
     }
 }

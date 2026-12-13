@@ -128,48 +128,86 @@ impl InputDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Model;
 
-    #[test]
-    fn cn_touch_reports_map_to_region_centers() {
-        let mut decoder = InputDecoder::default();
-        let touch = decoder.decode_model(&button(0x43, 0), 0.0, crate::model::Model::N4Cn);
-        assert_eq!(touch[0]["x"], 700);
-        assert_eq!(touch[0]["coordinates"], "synthetic-region-center");
+    fn button(code: u8, state: u8) -> [u8; 11] {
+        [b'A', b'C', b'K', 0, 0, b'O', b'K', 0, 0, code, state]
     }
 
-    fn button(code: u8, state: u8) -> [u8; 14] {
-        let mut bytes = [0; 14];
-        bytes[..3].copy_from_slice(b"ACK");
-        bytes[5..7].copy_from_slice(b"OK");
-        bytes[9] = code;
-        bytes[10] = state;
-        bytes
+    fn point(x: u16, y: u16) -> Vec<u8> {
+        [
+            b"ACK\0ARX\0\0\0".as_slice(),
+            &x.to_be_bytes(),
+            &y.to_be_bytes(),
+        ]
+        .concat()
     }
 
     #[test]
-    fn ignores_write_ack_and_preserves_physical_key_numbers() {
+    fn pro_buttons_keep_key_edges_rotation_and_press_pulses_distinct() {
         let mut decoder = InputDecoder::default();
-        assert!(decoder.decode(&button(0xff, 1), 0.0).is_empty());
-        assert_eq!(decoder.decode(&button(5, 1), 0.0)[0]["index"], 4);
-        assert_eq!(decoder.decode(&button(10, 0), 0.0)[0]["state"], "up");
-        assert_eq!(decoder.decode(&button(0x70, 0), 0.0)[0]["delta"], -1);
+        for (code, state, mut event) in [
+            (1, 1, json!({"type":"key","index":0,"state":"down"})),
+            (10, 0, json!({"type":"key","index":9,"state":"up"})),
+            (
+                0xa0,
+                0,
+                json!({"type":"dial","index":0,"kind":"rotate","delta":-1}),
+            ),
+            (
+                0x91,
+                1,
+                json!({"type":"dial","index":2,"kind":"rotate","delta":1}),
+            ),
+            (0x36, 1, json!({"type":"dial","index":3,"kind":"pulse"})),
+        ] {
+            event["raw"] = json!({"code":code,"state":state});
+            assert_eq!(decoder.decode(&button(code, state), 0.0), [event]);
+        }
+        for packet in [&button(0x36, 0)[..], &button(0xff, 1), b"ACK"] {
+            assert!(decoder.decode(packet, 0.0).is_empty());
+        }
     }
 
     #[test]
-    fn touch_uses_local_sensor_coordinates_and_release_finishes_tap() {
+    fn touch_events_use_local_coordinates_and_fresh_points() {
         let mut decoder = InputDecoder::default();
-        let mut point = [0; 14];
-        point[..3].copy_from_slice(b"ACK");
-        point[4..7].copy_from_slice(b"ARX");
-        point[10..12].copy_from_slice(&470_u16.to_be_bytes());
-        point[12..14].copy_from_slice(&111_u16.to_be_bytes());
-        let sample = decoder.decode(&point, 1.0);
-        assert_eq!(sample[0]["x"], 470);
-        assert_eq!(sample[0]["y"], 99);
-        let tap = decoder.decode(&button(0x42, 0), 1.1);
-        assert_eq!(tap[0]["gesture"], "tap");
-        assert_eq!(tap[0]["x"], 470);
-        assert_eq!(tap[0]["y"], 99);
-        assert!(decoder.decode(&button(0x42, 0), 1.2).is_empty());
+        for (x, y) in [(800, 0), (0, 112)] {
+            assert!(decoder.decode(&point(x, y), 0.0).is_empty());
+        }
+        for time in [0.0, 0.25, 0.5] {
+            let expected = json!({"type":"touchPoint","x":799,"y":99,"rawY":111});
+            assert_eq!(decoder.decode(&point(799, 111), time), [expected]);
+        }
+        let release = button(11, 0);
+        let hold =
+            json!({"type":"touch","gesture":"hold","x":799,"y":99,"raw":{"code":11,"state":0}});
+        assert_eq!(decoder.decode(&release, 0.5), [hold]);
+        assert!(decoder.decode(&release, 0.5).is_empty());
+
+        decoder.decode(&point(100, 56), 1.0);
+        let tap =
+            json!({"type":"touch","gesture":"tap","x":100,"y":50,"raw":{"code":11,"state":0}});
+        assert_eq!(decoder.decode(&release, 1.25), [tap]);
+        decoder.decode(&point(100, 56), 2.0);
+        assert!(decoder.decode(&release, 2.251).is_empty());
+
+        decoder.decode(&point(30, 56), 3.0);
+        decoder.decode(&point(50, 84), 3.125);
+        let observed = json!({"type":"touch","gesture":"swipe","x":30,"y":50,"endX":50,"endY":75,"raw":{"code":56,"state":0}});
+        let fallback = json!({"type":"touch","gesture":"swipe","x":700,"y":50,"endX":100,"endY":50,"raw":{"code":57,"state":0}});
+        assert_eq!(decoder.decode(&button(0x38, 0), 3.25), [observed]);
+        assert_eq!(decoder.decode(&button(0x39, 0), 3.25), [fallback]);
+    }
+
+    #[test]
+    fn n4_cn_accepts_report_ids_and_maps_touch_region_releases() {
+        let mut decoder = InputDecoder::default();
+        let packet = [&[0][..], &button(0x43, 0)].concat();
+        let expected = json!({"type":"touch","gesture":"tap","x":700,"y":50,"coordinates":"synthetic-region-center"});
+        assert_eq!(decoder.decode_model(&packet, 0.0, Model::N4Cn), [expected]);
+        for packet in [button(0x43, 1), button(1, 2)] {
+            assert!(decoder.decode_model(&packet, 0.0, Model::N4Cn).is_empty());
+        }
     }
 }

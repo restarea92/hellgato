@@ -721,556 +721,411 @@ pub fn remove(executable: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_digest;
+    use crate::{directory::Directory, test_files::files};
     use std::path::PathBuf;
 
-    fn validate_owned(folder: &Path) -> Result<Option<Value>> {
-        let targets = STARTUP_FILES
-            .into_iter()
-            .chain([MANIFEST])
-            .map(|name| (name, Vec::new()))
-            .collect();
-        validate_replacements(folder, &targets).map(|(record, _)| record)
+    const EDITOR: &[u8] = b"offline editor fixture";
+    const PROXY: &[u8] = b"MZ\0HellgatoStartupIdentity\0fixture";
+    const PROFILE: &[u8] = b"user preferences";
+
+    struct Installation {
+        root: Directory,
+        folder: PathBuf,
+        executable: PathBuf,
     }
 
-    #[test]
-    fn disabling_ui_prunes_owned_files_and_preserves_modified_files_on_uninstall() {
-        let folder = removal_fixture("native-ui");
-        let mut manifest = validate_owned(&folder).unwrap().unwrap();
-        let mut replacements = BTreeMap::new();
-        for (name, bytes) in [
-            (NATIVE_UI, b"ui".as_slice()),
-            (NATIVE_CONFIG, b"configuration".as_slice()),
-        ] {
-            replacements.insert(name, bytes.to_vec());
-            manifest["files"][name] = json!(digest(bytes));
-        }
-        replacements.insert(MANIFEST, serde_json::to_vec(&manifest).unwrap());
-        let originals = snapshot_targets(&folder, &replacements).unwrap();
-        replace_files(&folder, &replacements, &originals).unwrap();
-        for (name, bytes) in &replacements {
-            assert_eq!(fs::read(folder.join(name)).unwrap(), *bytes);
-        }
-        assert!(validate_owned(&folder).unwrap().is_some());
-        let mut incomplete = manifest.clone();
-        incomplete["files"]
-            .as_object_mut()
-            .unwrap()
-            .remove(NATIVE_CONFIG);
-        assert!(parse_owned_manifest(&serde_json::to_vec(&incomplete).unwrap()).is_err());
-        fs::write(folder.join(NATIVE_CONFIG), b"foreign").unwrap();
-        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
-        let executable = folder.join("StreamDeck.exe");
-        let (proxy, plan, lineup) = lineup_replacements(&executable);
-        prepare_bytes(
-            &executable,
-            &file_digest(&executable).unwrap(),
-            proxy,
-            plan,
-            Some(lineup),
-            None,
-        )
-        .unwrap();
-        assert!(!folder.join(NATIVE_UI).exists());
-        assert_eq!(fs::read(folder.join(NATIVE_CONFIG)).unwrap(), b"foreign");
-        let manifest = parse_owned_manifest(&fs::read(folder.join(MANIFEST)).unwrap()).unwrap();
-        assert!(manifest["files"].get(NATIVE_UI).is_none());
-        assert!(manifest["files"].get(NATIVE_CONFIG).is_none());
-        remove(&executable).unwrap();
-        assert_eq!(fs::read(folder.join(NATIVE_CONFIG)).unwrap(), b"foreign");
-        clean_removal_fixture(folder);
-    }
-
-    #[test]
-    fn only_button_only_records_require_the_key_base() {
-        let mut bytes = vec![0; 12 + 2 * 128];
-        bytes[..8].copy_from_slice(b"HGLINE1\0");
-        bytes[8..12].copy_from_slice(&2_u32.to_le_bytes());
-        bytes[12 + 86] = 4;
-        let second = 12 + 128;
-        for (encoders, width, height, expected) in [
-            (0_u8, 0_u16, 0_u16, true),
-            (4, 0, 0, false),
-            (0, 800, 100, false),
-            (3, 800, 100, false),
-            (0, 0, 100, false),
-            (0, 800, 0, false),
-        ] {
-            bytes[second + 86] = encoders;
-            bytes[second + 92..second + 94].copy_from_slice(&width.to_le_bytes());
-            bytes[second + 94..second + 96].copy_from_slice(&height.to_le_bytes());
-            assert_eq!(lineup_needs_key_only(&bytes).unwrap(), expected);
-        }
-        bytes.pop();
-        assert!(lineup_needs_key_only(&bytes).is_err());
-        bytes.truncate(12);
-        bytes[8..12].copy_from_slice(&0_u32.to_le_bytes());
-        assert!(!lineup_needs_key_only(&bytes).unwrap());
-    }
-
-    #[test]
-    fn lineup_records_allow_empty_single_and_multiple_models() {
-        for count in [0_u32, 1, 2, 65534] {
-            for trailer in [0, 112] {
-                let end = 12 + count as usize * 128;
-                let mut bytes = vec![0; end + trailer];
-                bytes[..8].copy_from_slice(b"HGLINE1\0");
-                bytes[8..12].copy_from_slice(&count.to_le_bytes());
-                assert_eq!(lineup_end(&bytes, trailer).unwrap(), end);
-                bytes.pop();
-                assert!(lineup_end(&bytes, trailer).is_err());
-                bytes.extend_from_slice(&[0, 0]);
-                assert!(lineup_end(&bytes, trailer).is_err());
+    impl Installation {
+        fn new() -> Self {
+            let root = Directory::new();
+            let folder = root.0.join("editor");
+            fs::create_dir(&folder).unwrap();
+            let executable = folder.join("StreamDeck.exe");
+            fs::write(&executable, EDITOR).unwrap();
+            fs::write(folder.join("profile.json"), PROFILE).unwrap();
+            fs::write(root.0.join("proxy"), PROXY).unwrap();
+            let mut plan = vec![0; 72];
+            plan[..8].copy_from_slice(b"HGSTART1");
+            plan[36..68].copy_from_slice(&Sha256::digest(EDITOR));
+            fs::write(root.0.join("plan"), plan).unwrap();
+            Self {
+                root,
+                folder,
+                executable,
             }
         }
-    }
 
-    #[test]
-    fn malformed_lineup_headers_are_rejected() {
-        for size in 0..12 {
-            assert!(lineup_end(&vec![0; size], 0).is_err());
+        fn prepare(&self) -> Result<Value> {
+            prepare(
+                &self.executable,
+                &digest(EDITOR),
+                &self.root.0.join("proxy"),
+                &self.root.0.join("plan"),
+            )
         }
-        let mut bytes = vec![0; 12];
-        assert!(lineup_end(&bytes, 0).is_err());
-        bytes[..8].copy_from_slice(b"HGLINE1\0");
-        bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(lineup_end(&bytes, 0).is_err());
+
+        fn receipt(&self) -> Value {
+            serde_json::from_slice(&fs::read(self.folder.join(MANIFEST)).unwrap()).unwrap()
+        }
     }
 
     #[test]
-    fn owned_lineup_is_removed_only_when_its_digest_matches() {
-        let folder = removal_fixture("lineup");
-        fs::write(folder.join(LINEUP), b"lineup").unwrap();
-        let manifest = folder.join(MANIFEST);
-        let mut record: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        record["files"][LINEUP] = json!(digest(b"lineup"));
-        fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
-        assert!(validate_owned(&folder).unwrap().is_some());
-        fs::write(folder.join(LINEUP), b"another owner").unwrap();
-        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
+    fn preparing_upgrading_and_removing_preserves_the_editor_and_its_profile() {
+        let install = Installation::new();
+        let initial = files(&install.folder);
         assert_eq!(
-            remove(&folder.join("StreamDeck.exe")).unwrap()["removed"],
-            true
+            install.prepare().unwrap(),
+            json!({"prepared":true,"changed":true})
         );
-        assert_eq!(fs::read(folder.join(LINEUP)).unwrap(), b"another owner");
-        clean_removal_fixture(folder);
+        let installed = files(&install.folder);
+        assert_eq!(installed[DLL], PROXY);
+        assert_eq!(
+            installed[PLAN],
+            fs::read(install.root.0.join("plan")).unwrap()
+        );
+        let receipt = install.receipt();
+        assert_eq!(receipt["executableSha256"], digest(EDITOR));
+        for name in [DLL, PLAN] {
+            assert_eq!(receipt["files"][name], digest(&installed[name]));
+        }
+        assert_eq!(
+            install.prepare().unwrap(),
+            json!({"prepared":true,"changed":false})
+        );
+        assert_eq!(files(&install.folder), installed);
+
+        let update = [PROXY, b" revision two"].concat();
+        fs::write(install.root.0.join("proxy"), &update).unwrap();
+        assert_eq!(install.prepare().unwrap()["changed"], true);
+        assert_eq!(fs::read(install.folder.join(DLL)).unwrap(), update);
+        assert_eq!(install.receipt()["files"][DLL], digest(&update));
+        assert_eq!(
+            remove(&install.executable).unwrap(),
+            json!({"removed":true})
+        );
+        assert_eq!(
+            remove(&install.executable).unwrap(),
+            json!({"removed":false})
+        );
+        assert_eq!(files(&install.folder), initial);
     }
 
-    fn removal_fixture(case: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!(
-            "hellgato-host-remove-{case}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("StreamDeck.exe"), b"fixture").unwrap();
-        fs::write(folder.join(DLL), b"owned").unwrap();
-        fs::write(folder.join(PLAN), b"plan").unwrap();
-        let record = json!({
-            "owner": OWNER,
-            "files": { "version.dll": digest(b"owned"), "HellgatoStartup.plan": digest(b"plan") }
-        });
-        fs::write(folder.join(MANIFEST), serde_json::to_vec(&record).unwrap()).unwrap();
-        folder
-    }
-
-    fn clean_removal_fixture(folder: PathBuf) {
-        assert!(folder
-            .canonicalize()
-            .unwrap()
-            .starts_with(std::env::temp_dir().canonicalize().unwrap()));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    fn fixture_contents(folder: &Path) -> BTreeMap<std::ffi::OsString, Vec<u8>> {
-        fs::read_dir(folder)
-            .unwrap()
-            .map(|entry| {
-                let entry = entry.unwrap();
-                (entry.file_name(), fs::read(entry.path()).unwrap())
-            })
-            .collect()
-    }
-
-    fn lineup_replacements(executable: &Path) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-        let host_digest = Sha256::digest(fs::read(executable).unwrap());
-        let mut plan = vec![0; 72];
-        plan[..8].copy_from_slice(b"HGSTART1");
-        plan[36..68].copy_from_slice(&host_digest);
-        let mut lineup = vec![0; 12 + 112];
-        lineup[..8].copy_from_slice(b"HGLINE1\0");
-        lineup[12..20].copy_from_slice(b"HGLAYT2\0");
-        lineup[20..52].copy_from_slice(&host_digest);
-        (b"MZHellgatoStartupIdentity".to_vec(), plan, lineup)
-    }
-
-    fn assert_unowned_lineup_is_preserved(has_manifest: bool) {
-        let folder = removal_fixture("unowned-lineup");
-        let executable = folder.join("StreamDeck.exe");
-        if !has_manifest {
-            for name in [DLL, PLAN, MANIFEST] {
-                fs::remove_file(folder.join(name)).unwrap();
+    #[test]
+    fn an_update_cannot_claim_an_existing_or_modified_destination() {
+        for previously_owned in [false, true] {
+            let install = Installation::new();
+            if previously_owned {
+                install.prepare().unwrap();
             }
+            fs::write(install.folder.join(DLL), b"another application's file").unwrap();
+            let before = files(&install.folder);
+            assert_eq!(install.prepare().unwrap_err().code, "HOST_OWNERSHIP");
+            assert_eq!(files(&install.folder), before);
+            assert_eq!(
+                remove(&install.executable).unwrap()["removed"],
+                previously_owned
+            );
+            assert_eq!(fs::read(install.folder.join(DLL)).unwrap(), before[DLL]);
         }
-        let (proxy, plan, lineup) = lineup_replacements(&executable);
-        fs::write(folder.join(LINEUP), b"other integration's lineup").unwrap();
-        let before = fixture_contents(&folder);
-        let result = prepare_bytes(
-            &executable,
-            &file_digest(&executable).unwrap(),
-            proxy,
-            plan,
-            Some(lineup),
-            None,
-        );
-        let after = fixture_contents(&folder);
-        clean_removal_fixture(folder);
-        assert_eq!(after, before);
-        let error = result.unwrap_err();
-        assert_eq!(error.code, "HOST_OWNERSHIP");
-        assert!(error.message.contains(LINEUP));
+    }
+
+    fn lineup(count: u32) -> Vec<u8> {
+        let mut bytes = b"HGLINE1\0".to_vec();
+        bytes.extend(count.to_le_bytes());
+        bytes.resize(12 + count as usize * 128, 0);
+        bytes
     }
 
     #[test]
-    fn an_unowned_lineup_without_a_manifest_blocks_the_whole_update() {
-        assert_unowned_lineup_is_preserved(false);
-    }
-
-    #[test]
-    fn a_lineup_missing_from_the_manifest_blocks_owned_replacements() {
-        assert_unowned_lineup_is_preserved(true);
-    }
-
-    #[test]
-    fn owned_lineup_and_native_startup_files_can_be_updated_together() {
-        let folder = removal_fixture("update-owned-lineup");
-        let executable = folder.join("StreamDeck.exe");
-        let manifest = folder.join(MANIFEST);
-        let mut record = parse_owned_manifest(&fs::read(&manifest).unwrap()).unwrap();
-        for name in [LINEUP, NATIVE_UI, NATIVE_CONFIG] {
-            fs::write(folder.join(name), b"old").unwrap();
-            record["files"][name] = json!(digest(b"old"));
+    fn lineup_validation_requires_complete_records_and_identifies_key_only_devices() {
+        let mut records = lineup(2);
+        records[12 + 86] = 4;
+        let second = 12 + 128;
+        for (encoders, width, key_only) in [(0, 0u16, true), (2, 0, false), (0, 100, false)] {
+            records[second + 86] = encoders;
+            records[second + 92..second + 94].copy_from_slice(&width.to_le_bytes());
+            assert_eq!(lineup_needs_key_only(&records).unwrap(), key_only);
         }
-        fs::write(&manifest, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!lineup_needs_key_only(&lineup(0)).unwrap());
+        for count in [0, 1, 65534] {
+            let valid = lineup(count);
+            assert_eq!(lineup_end(&valid, 0).unwrap(), valid.len());
+            assert_eq!(
+                lineup_end(&valid[..valid.len() - 1], 0).unwrap_err().code,
+                "HOST_PLAN"
+            );
+        }
+        let mut oversized = lineup(0);
+        oversized[8..12].copy_from_slice(&65535u32.to_le_bytes());
+        assert_eq!(lineup_end(&oversized, 0).unwrap_err().code, "HOST_PLAN");
+    }
 
-        let (proxy, plan, lineup) = lineup_replacements(&executable);
-        let assets = BTreeMap::from([
-            (NATIVE_UI, b"new UI".to_vec()),
-            (NATIVE_CONFIG, b"new configuration".to_vec()),
-        ]);
-        let prepare = |assets: BTreeMap<&str, Vec<u8>>| {
-            prepare_bytes_with_assets(
-                &executable,
-                &file_digest(&executable).unwrap(),
-                proxy.clone(),
-                plan.clone(),
-                Some(lineup.clone()),
-                None,
-                assets,
+    #[test]
+    fn changing_the_lineup_requires_ownership_and_a_matching_editor() {
+        let install = Installation::new();
+        install.prepare().unwrap();
+        let path = install.root.0.join("lineup");
+        let mut reviewed = lineup(0);
+        reviewed.extend(b"HGLAYT2\0");
+        reviewed.extend(Sha256::digest(EDITOR));
+        reviewed.resize(reviewed.len() + 72, 0);
+        let prepare = || {
+            prepare_with_lineup(
+                &install.executable,
+                &digest(EDITOR),
+                &install.root.0.join("proxy"),
+                &install.root.0.join("plan"),
+                Some(&path),
             )
         };
-        assert_eq!(
-            prepare(assets.clone()).unwrap(),
-            json!({"prepared":true,"changed":true})
-        );
-        for (name, bytes) in [
-            (DLL, proxy.as_slice()),
-            (PLAN, plan.as_slice()),
-            (LINEUP, lineup.as_slice()),
-        ] {
-            assert_eq!(fs::read(folder.join(name)).unwrap(), bytes);
-        }
-        for (name, bytes) in &assets {
-            assert_eq!(fs::read(folder.join(name)).unwrap(), *bytes);
-        }
-        assert!(validate_owned(&folder).unwrap().is_some());
-        let after = fixture_contents(&folder);
-        assert_eq!(
-            prepare(assets).unwrap(),
-            json!({"prepared":true,"changed":false})
-        );
-        assert_eq!(fixture_contents(&folder), after);
+        let mut incompatible = reviewed.clone();
+        incompatible[20] ^= 1;
+        fs::write(&path, incompatible).unwrap();
+        let before = files(&install.folder);
+        assert_eq!(prepare().unwrap_err().code, "HOST_PLAN");
+        assert_eq!(files(&install.folder), before);
+        fs::write(&path, &reviewed).unwrap();
+        let installed = install.folder.join(LINEUP);
+        fs::write(&installed, &reviewed).unwrap();
+        let unclaimed = files(&install.folder);
+        assert_eq!(prepare().unwrap_err().code, "HOST_OWNERSHIP");
+        assert_eq!(files(&install.folder), unclaimed);
+        fs::remove_file(&installed).unwrap();
+        assert_eq!(prepare().unwrap()["changed"], true);
+        assert_eq!(install.receipt()["files"][LINEUP], digest(&reviewed));
+        assert_eq!(fs::read(&installed).unwrap(), reviewed);
+        assert_eq!(prepare().unwrap()["changed"], false);
+    }
 
+    #[test]
+    fn declining_invalid_inputs_leaves_the_editor_directory_untouched() {
+        let install = Installation::new();
+        let initial = files(&install.folder);
+        let proxy = install.root.0.join("proxy");
+        let plan = install.root.0.join("plan");
+        assert_eq!(
+            prepare(
+                &install.executable,
+                &digest(b"another editor"),
+                &proxy,
+                &plan
+            )
+            .unwrap_err()
+            .code,
+            "HOST_IDENTITY"
+        );
+        assert_eq!(
+            prepare(Path::new("StreamDeck.exe"), &digest(EDITOR), &proxy, &plan)
+                .unwrap_err()
+                .code,
+            "HOST_PATH"
+        );
+        fs::write(&proxy, b"wrong asset").unwrap();
+        assert_eq!(install.prepare().unwrap_err().code, "HOST_PLAN");
+        fs::write(&proxy, PROXY).unwrap();
+        fs::write(plan, b"invalid plan").unwrap();
+        assert_eq!(install.prepare().unwrap_err().code, "HOST_PLAN");
+        assert_eq!(files(&install.folder), initial);
+    }
+
+    #[test]
+    fn damaged_or_unrecognized_receipts_authorize_neither_upgrade_nor_removal() {
+        let install = Installation::new();
+        install.prepare().unwrap();
+        let valid = install.receipt();
+        let mut receipts = vec![b"{".to_vec()];
+        for (field, value) in [
+            ("owner", json!("other application")),
+            ("files", json!({DLL:digest(PROXY)})),
+            (
+                "files",
+                json!({DLL:digest(PROXY), PLAN:"unreadable digest"}),
+            ),
+            (
+                "files",
+                json!({DLL:digest(PROXY), PLAN:digest(b"plan"), NATIVE_UI:digest(b"ui")}),
+            ),
+            (
+                "files",
+                json!({DLL:digest(PROXY), PLAN:digest(b"plan"), "profile.json":digest(PROFILE)}),
+            ),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            receipts.push(serde_json::to_vec(&invalid).unwrap());
+        }
+        for bytes in receipts {
+            fs::write(install.folder.join(MANIFEST), bytes).unwrap();
+            let before = files(&install.folder);
+            assert_eq!(install.prepare().unwrap_err().code, "HOST_OWNERSHIP");
+            assert_eq!(
+                remove(&install.executable).unwrap_err().code,
+                "HOST_OWNERSHIP"
+            );
+            assert_eq!(files(&install.folder), before);
+        }
+    }
+
+    #[test]
+    fn optional_ui_assets_upgrade_together_and_can_be_disabled() {
+        let install = Installation::new();
+        let initial = files(&install.folder);
+        let plan = fs::read(install.root.0.join("plan")).unwrap();
+        for revision in ["first", "next"] {
+            let assets = BTreeMap::from([
+                (NATIVE_UI, format!("ui {revision}").into_bytes()),
+                (NATIVE_CONFIG, format!("config {revision}").into_bytes()),
+            ]);
+            let result = prepare_bytes_with_assets(
+                &install.executable,
+                &digest(EDITOR),
+                PROXY.to_vec(),
+                plan.clone(),
+                None,
+                None,
+                assets.clone(),
+            )
+            .unwrap();
+            assert_eq!(result["changed"], true);
+            let receipt = install.receipt();
+            for (name, bytes) in assets {
+                assert_eq!(receipt["files"][name], digest(&bytes));
+                assert_eq!(fs::read(install.folder.join(name)).unwrap(), bytes);
+            }
+        }
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-
-            let locked = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ)
-                .open(folder.join(NATIVE_CONFIG))
-                .unwrap();
-            assert!(prepare(BTreeMap::new()).is_err());
-            let mut interrupted = after.clone();
-            interrupted.remove(std::ffi::OsStr::new(NATIVE_UI));
-            assert_eq!(fixture_contents(&folder), interrupted);
-            drop(locked);
+            let _lock = crate::test_files::lock_for_reading(&install.folder.join(NATIVE_CONFIG));
+            let receipt = install.receipt();
+            assert!(install.prepare().is_err());
+            assert_eq!(install.receipt(), receipt);
         }
-
-        assert_eq!(
-            prepare(BTreeMap::new()).unwrap(),
-            json!({"prepared":true,"changed":true})
-        );
-        assert!(!folder.join(NATIVE_UI).exists());
-        assert!(!folder.join(NATIVE_CONFIG).exists());
-        let record = validate_owned(&folder).unwrap().unwrap();
-        assert_eq!(record["files"].as_object().unwrap().len(), 3);
-        let after = fixture_contents(&folder);
-        assert_eq!(
-            prepare(BTreeMap::new()).unwrap(),
-            json!({"prepared":true,"changed":false})
-        );
-        assert_eq!(fixture_contents(&folder), after);
-        remove(&executable).unwrap();
-        assert_eq!(
-            fixture_contents(&folder),
-            BTreeMap::from([("StreamDeck.exe".into(), b"fixture".to_vec())])
-        );
-        clean_removal_fixture(folder);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn failed_second_replacement_restores_all_files_and_removes_staging() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_SHARE_READ: u32 = 1;
-        for first_existed in [true, false] {
-            let folder = removal_fixture("rollback");
-            if !first_existed {
-                fs::remove_file(folder.join(DLL)).unwrap();
-            }
-            fs::write(folder.join("unrelated.txt"), b"preserve").unwrap();
-            let before = fixture_contents(&folder);
-            let locked = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ)
-                .open(folder.join(PLAN))
-                .unwrap();
-
-            let replacements = BTreeMap::from([
-                (DLL, b"new first".to_vec()),
-                (PLAN, b"new second".to_vec()),
-                (MANIFEST, b"new third".to_vec()),
-            ]);
-            let originals = snapshot_targets(&folder, &replacements).unwrap();
-            assert!(replace_files(&folder, &replacements, &originals).is_err());
-            drop(locked);
-            assert_eq!(fixture_contents(&folder), before);
-            clean_removal_fixture(folder);
-        }
+        assert_eq!(install.prepare().unwrap()["changed"], true);
+        assert!(!install.folder.join(NATIVE_CONFIG).exists());
+        assert!(!install.folder.join(NATIVE_UI).exists());
+        assert_eq!(install.prepare().unwrap()["changed"], false);
+        remove(&install.executable).unwrap();
+        assert_eq!(files(&install.folder), initial);
     }
 
     #[test]
-    fn a_lineup_changed_after_staging_blocks_all_publication() {
-        for initially_present in [true, false] {
-            let folder = removal_fixture("staged-conflict");
-            let lineup_path = folder.join(LINEUP);
-            if initially_present {
-                fs::write(&lineup_path, b"original lineup").unwrap();
+    fn upgrading_a_legacy_receipt_prunes_only_unchanged_obsolete_assets() {
+        let install = Installation::new();
+        let mut expected = files(&install.folder);
+        install.prepare().unwrap();
+        let mut legacy = install.receipt();
+        for name in [LINEUP, NATIVE_UI, NATIVE_CONFIG] {
+            legacy["files"][name] = json!(digest(name.as_bytes()));
+        }
+        fs::write(install.folder.join(NATIVE_UI), NATIVE_UI).unwrap();
+        fs::write(install.folder.join(NATIVE_CONFIG), PROFILE).unwrap();
+        expected.insert(NATIVE_CONFIG.to_owned(), PROFILE.to_vec());
+        let receipt = [
+            b"\xef\xbb\xbf".as_slice(),
+            &serde_json::to_vec(&legacy).unwrap(),
+        ]
+        .concat();
+        fs::write(install.folder.join(MANIFEST), receipt).unwrap();
+        assert_eq!(install.prepare().unwrap()["changed"], true);
+        assert!(!install.folder.join(NATIVE_UI).exists());
+        for name in [LINEUP, NATIVE_UI, NATIVE_CONFIG] {
+            assert!(install.receipt()["files"].get(name).is_none());
+        }
+        remove(&install.executable).unwrap();
+        assert_eq!(files(&install.folder), expected);
+    }
+
+    #[test]
+    fn a_destination_changed_during_staging_prevents_publication() {
+        let install = Installation::new();
+        install.prepare().unwrap();
+        let mut expected = files(&install.folder);
+        let targets = BTreeMap::from([(DLL, b"update".to_vec()), (PLAN, b"next plan".to_vec())]);
+        let snapshot = snapshot_targets(&install.folder, &targets).unwrap();
+        let error = replace_files_with_hook(&install.folder, &targets, &snapshot, |step| {
+            if step.is_none() {
+                fs::write(install.folder.join(PLAN), PROFILE).unwrap();
             }
-            let replacements = BTreeMap::from([
-                (DLL, b"new DLL".to_vec()),
-                (PLAN, b"new plan".to_vec()),
+        })
+        .unwrap_err();
+        expected.insert(PLAN.to_owned(), PROFILE.to_vec());
+        assert_eq!(error.code, "HOST_OWNERSHIP");
+        assert_eq!(files(&install.folder), expected);
+    }
+
+    #[test]
+    fn interrupted_publication_restores_originals_without_overwriting_concurrent_edits() {
+        for edit_published_file in [false, true] {
+            let install = Installation::new();
+            install.prepare().unwrap();
+            let mut expected = files(&install.folder);
+            let targets = BTreeMap::from([
+                (DLL, b"updated proxy".to_vec()),
+                (PLAN, b"updated plan".to_vec()),
                 (LINEUP, b"new lineup".to_vec()),
-                (MANIFEST, b"new manifest".to_vec()),
+                (MANIFEST, b"new receipt".to_vec()),
             ]);
-            let originals = snapshot_targets(&folder, &replacements).unwrap();
-            let foreign = b"foreign lineup appeared during staging";
-            let mut expected = fixture_contents(&folder);
-            expected.insert(LINEUP.into(), foreign.to_vec());
-
-            let error = replace_files_with_hook(&folder, &replacements, &originals, |name| {
-                if name.is_none() {
-                    fs::write(&lineup_path, foreign).unwrap();
-                }
-            })
-            .unwrap_err();
-            assert_eq!(error.code, "HOST_OWNERSHIP");
-            assert!(error.message.contains(LINEUP));
-            assert_eq!(fixture_contents(&folder), expected);
-            clean_removal_fixture(folder);
-        }
-    }
-
-    #[test]
-    fn publication_and_rollback_preserve_foreign_changes() {
-        let replacements = BTreeMap::from([
-            (DLL, b"new DLL".to_vec()),
-            (PLAN, b"new plan".to_vec()),
-            (LINEUP, b"new lineup".to_vec()),
-            (MANIFEST, b"new manifest".to_vec()),
-        ]);
-        let foreign_lineup = b"foreign lineup arrived immediately before publication";
-        let foreign_dll = b"foreign writer changed our installed DLL";
-
-        for late_lineup in [false, true] {
-            let folder = removal_fixture("publish-conflict");
-            let originals = snapshot_targets(&folder, &replacements).unwrap();
-            let error = replace_files_with_hook(&folder, &replacements, &originals, |name| {
-                if name == Some(LINEUP) {
-                    assert_eq!(fs::read(folder.join(DLL)).unwrap(), replacements[DLL]);
-                    assert_eq!(fs::read(folder.join(PLAN)).unwrap(), replacements[PLAN]);
-                    fs::write(folder.join(DLL), foreign_dll).unwrap();
-                    if late_lineup {
-                        fs::write(folder.join(LINEUP), foreign_lineup).unwrap();
+            let snapshot = snapshot_targets(&install.folder, &targets).unwrap();
+            let error = replace_files_with_hook(&install.folder, &targets, &snapshot, |step| {
+                if step == Some(LINEUP) {
+                    fs::write(install.folder.join(LINEUP), PROFILE).unwrap();
+                    if edit_published_file {
+                        fs::write(install.folder.join(DLL), PROFILE).unwrap();
                     }
                 }
             })
             .unwrap_err();
             assert_eq!(error.code, "HOST_OWNERSHIP");
-            assert!(error
-                .message
-                .contains(if late_lineup { LINEUP } else { DLL }));
-            assert_eq!(fs::read(folder.join(DLL)).unwrap(), foreign_dll);
-            assert_eq!(
-                read_destination(&folder.join(LINEUP)).unwrap().as_deref(),
-                late_lineup.then_some(foreign_lineup.as_slice())
-            );
-            for name in [PLAN, MANIFEST] {
+            expected.insert(LINEUP.to_owned(), PROFILE.to_vec());
+            if edit_published_file {
+                let recovery = fs::read_dir(&install.folder)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.is_dir())
+                    .unwrap();
+                assert!(error.message.contains(&recovery.display().to_string()));
                 assert_eq!(
-                    read_destination(&folder.join(name)).unwrap(),
-                    originals[name]
+                    files(&recovery),
+                    BTreeMap::from([(format!("original-{DLL}"), PROXY.to_vec())])
                 );
+                fs::rename(recovery, install.root.0.join("recovered")).unwrap();
+                expected.insert(DLL.to_owned(), PROFILE.to_vec());
             }
-            let recovery = fs::read_dir(&folder)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .find(|path| path.is_dir())
-                .unwrap();
-            assert!(error.message.contains(&recovery.display().to_string()));
-            assert_eq!(
-                Some(fs::read(recovery.join(format!("original-{DLL}"))).unwrap()),
-                originals[DLL]
-            );
-            clean_removal_fixture(folder);
+            assert_eq!(files(&install.folder), expected);
         }
-    }
-
-    #[test]
-    fn matching_hashes_do_not_grant_ownership_to_a_foreign_manifest() {
-        let folder = removal_fixture("foreign-owner");
-        let manifest = folder.join(MANIFEST);
-        let mut record: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        record["owner"] = json!("another application");
-        fs::write(manifest, serde_json::to_vec(&record).unwrap()).unwrap();
-        let before = fixture_contents(&folder);
-
-        assert_eq!(validate_owned(&folder).unwrap_err().code, "HOST_OWNERSHIP");
-        assert_eq!(fixture_contents(&folder), before);
-        clean_removal_fixture(folder);
     }
 
     #[cfg(windows)]
     #[test]
-    fn removal_can_retry_after_a_sharing_violation() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_SHARE_READ: u32 = 1;
-
-        let folder = removal_fixture("retry");
-        let exe = folder.join("StreamDeck.exe");
-        let plan = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(folder.join(PLAN))
-            .unwrap();
-        assert_eq!(remove(&exe).unwrap_err().code, "HOST_REMOVE");
-        assert!(!folder.join(DLL).exists());
-        assert!(folder.join(PLAN).is_file());
-        assert!(folder.join(MANIFEST).is_file());
-
-        drop(plan);
-        assert_eq!(remove(&exe).unwrap()["removed"], true);
-        assert!(!folder.join(PLAN).exists());
-        assert!(!folder.join(MANIFEST).exists());
-        assert_eq!(remove(&exe).unwrap()["removed"], false);
-        clean_removal_fixture(folder);
+    fn a_locked_plan_rolls_back_both_a_new_file_and_an_owned_replacement() {
+        for existing_proxy in [false, true] {
+            let install = Installation::new();
+            install.prepare().unwrap();
+            if !existing_proxy {
+                fs::remove_file(install.folder.join(DLL)).unwrap();
+            }
+            let before = files(&install.folder);
+            let targets =
+                BTreeMap::from([(DLL, b"update".to_vec()), (PLAN, b"next plan".to_vec())]);
+            let originals = snapshot_targets(&install.folder, &targets).unwrap();
+            let _lock = crate::test_files::lock_for_reading(&install.folder.join(PLAN));
+            assert!(replace_files(&install.folder, &targets, &originals).is_err());
+            assert_eq!(files(&install.folder), before);
+        }
     }
 
+    #[cfg(windows)]
     #[test]
-    fn removal_preserves_a_replacement_and_removes_the_other_owned_file() {
-        let folder = removal_fixture("replacement");
-        fs::write(folder.join(DLL), b"replacement").unwrap();
-
-        assert_eq!(
-            remove(&folder.join("StreamDeck.exe")).unwrap()["removed"],
-            true
-        );
-        assert_eq!(fs::read(folder.join(DLL)).unwrap(), b"replacement");
-        assert!(!folder.join(PLAN).exists());
-        assert!(!folder.join(MANIFEST).exists());
-        clean_removal_fixture(folder);
-    }
-
-    #[test]
-    fn removal_reports_a_corrupt_manifest_and_keeps_startup_files() {
-        let folder = removal_fixture("corrupt");
-        fs::write(folder.join(MANIFEST), b"{").unwrap();
-
-        let error = remove(&folder.join("StreamDeck.exe")).unwrap_err();
-        assert_eq!(error.code, "HOST_OWNERSHIP");
-        assert_eq!(fs::read(folder.join(DLL)).unwrap(), b"owned");
-        assert_eq!(fs::read(folder.join(PLAN)).unwrap(), b"plan");
-        assert_eq!(fs::read(folder.join(MANIFEST)).unwrap(), b"{");
-        clean_removal_fixture(folder);
-    }
-
-    #[test]
-    fn removal_preserves_foreign_files_and_requires_matching_ownership() {
-        let folder = std::env::temp_dir().join(format!(
-            "hellgato-host-remove-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&folder).unwrap();
-        let exe = folder.join("StreamDeck.exe");
-        fs::write(&exe, b"fixture").unwrap();
-        fs::write(folder.join("other.dll"), b"keep").unwrap();
-        fs::write(folder.join(DLL), b"owned").unwrap();
-        fs::write(folder.join(PLAN), b"plan").unwrap();
-        assert_eq!(remove(&exe).unwrap()["removed"], false);
-        assert!(folder.join(DLL).exists());
-        fs::write(folder.join(MANIFEST),serde_json::to_vec(&json!({"owner":OWNER,"files":{"version.dll":digest(b"owned"),"HellgatoStartup.plan":digest(b"plan")}})).unwrap()).unwrap();
-        assert_eq!(remove(&exe).unwrap()["removed"], true);
-        assert!(folder.join("other.dll").exists());
-        assert!(!folder.join(DLL).exists());
-        assert!(folder
-            .canonicalize()
-            .unwrap()
-            .starts_with(std::env::temp_dir().canonicalize().unwrap()));
-        fs::remove_dir_all(folder).unwrap();
-    }
-    #[test]
-    fn unknown_or_altered_startup_files_are_not_replaced() {
-        let folder = std::env::temp_dir().join(format!(
-            "hellgato-host-owner-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&folder).unwrap();
-        fs::write(folder.join(DLL), b"unrelated").unwrap();
-        assert!(validate_owned(&folder).is_err());
-        fs::write(folder.join(PLAN), b"plan").unwrap();
-        let record = json!({"owner":OWNER,"files":{"version.dll":digest(b"unrelated"),"HellgatoStartup.plan":digest(b"plan")}});
-        fs::write(folder.join(MANIFEST), serde_json::to_vec(&record).unwrap()).unwrap();
-        assert!(validate_owned(&folder).unwrap().is_some());
-        fs::write(folder.join(PLAN), b"changed").unwrap();
-        assert!(validate_owned(&folder).is_err());
-        assert!(folder
-            .canonicalize()
-            .unwrap()
-            .starts_with(std::env::temp_dir().canonicalize().unwrap()));
-        fs::remove_dir_all(folder).unwrap();
+    fn removal_resumes_from_the_previous_receipt_after_a_sharing_violation() {
+        let install = Installation::new();
+        let expected = files(&install.folder);
+        install.prepare().unwrap();
+        let receipt = install.receipt();
+        let lock = crate::test_files::lock_for_reading(&install.folder.join(PLAN));
+        assert_eq!(remove(&install.executable).unwrap_err().code, "HOST_REMOVE");
+        assert_eq!(install.receipt(), receipt);
+        assert!(!install.folder.join(DLL).exists());
+        drop(lock);
+        assert_eq!(remove(&install.executable).unwrap()["removed"], true);
+        assert_eq!(files(&install.folder), expected);
     }
 }

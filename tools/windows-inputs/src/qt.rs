@@ -69,34 +69,23 @@ pub(super) fn prepare(folder: &Path, fetch: impl Fn(&str, u64) -> Result<Vec<u8>
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use sha2::{Digest, Sha256};
+    use super::prepare;
+    use anyhow::Result;
+    use std::fs;
 
     #[test]
-    fn downloads_and_cache_hits_require_the_same_pinned_bytes() -> Result<()> {
+    fn corrupt_qt_archive_does_not_publish_a_completed_kit() -> Result<()> {
         let folder = tempfile::tempdir()?;
-        let file = folder.path().join("archive");
-        let digest = format!("{:x}", Sha256::digest(b"pinned"));
-        assert!(ensure_pinned_file(
-            &file,
-            "fixture",
-            &digest,
-            10,
-            |_, _| Ok(b"altered".to_vec())
-        )
-        .is_err());
-        assert!(!file.exists());
-        ensure_pinned_file(&file, "fixture", &digest, 10, |_, _| Ok(b"pinned".to_vec()))?;
-        ensure_pinned_file(&file, "fixture", &digest, 10, |_, _| {
-            panic!("cache refetched")
-        })?;
-        fs::write(&file, b"altered")?;
-        assert!(
-            ensure_pinned_file(&file, "fixture", &digest, 10, |_, _| panic!(
-                "cache refetched"
-            ))
-            .is_err()
-        );
+        let archive = folder.path().join("qtbase.7z");
+        fs::write(&archive, b"invalid archive")?;
+
+        let error = prepare(folder.path(), |_, _| {
+            panic!("cached archive was fetched again")
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("checksum mismatch"));
+        assert!(!folder.path().join("provenance.json").exists());
+        assert!(!folder.path().join("6.5.3").exists());
         Ok(())
     }
 }

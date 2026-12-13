@@ -1,132 +1,146 @@
-use super::*;
-use std::cell::Cell;
-use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
-use std::thread;
+use super::{
+    download_agent, ensure_pinned_file, prepare_sdk, Inventory, SdkFile, REPO, REQUIRED, REVISION,
+};
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::{fs, time::Duration};
 
 #[test]
-fn read_timeout_allows_slow_downloads_and_rejects_stalls() -> Result<()> {
-    let agent = download_agent(Duration::from_secs(1));
-    let read_body = |interval: Duration| -> Result<Vec<u8>, ureq::Error> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let url = format!("http://{}/", listener.local_addr()?);
-        thread::scope(|scope| {
-            let server = scope.spawn(move || -> std::io::Result<()> {
-                let (mut socket, _) = listener.accept()?;
-                for line in BufReader::new(&socket).lines() {
-                    if line?.is_empty() {
-                        break;
-                    }
-                }
-                socket.set_nodelay(true)?;
-                socket.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\na",
-                )?;
-                for byte in b"bcd" {
-                    thread::sleep(interval);
-                    if socket.write_all(&[*byte]).is_err() {
-                        break;
-                    }
-                }
-                Ok(())
-            });
-            let result = agent
-                .get(&url)
-                .config()
-                .proxy(None)
-                .build()
-                .call()?
-                .body_mut()
-                .with_config()
-                .limit(4)
-                .read_to_vec();
-            server.join().unwrap()?;
-            result
-        })
-    };
-    assert_eq!(read_body(Duration::from_millis(450))?, b"abcd");
-    assert!(matches!(
-        read_body(Duration::from_millis(1500)),
-        Err(ureq::Error::Timeout(ureq::Timeout::PerRead))
-    ));
-    Ok(())
-}
-
-fn fixture() -> serde_json::Value {
-    let files: Vec<_> = REQUIRED.iter().map(|name| json!({
-        "path": name,
-        "size": name.len(),
-        "gitBlobSha1": format!("{:x}", Sha1::new().chain_update(format!("blob {}\0", name.len())).chain_update(name.as_bytes()).finalize()),
-    })).collect();
-    json!({"schemaVersion":1, "repository":REPO, "revision":REVISION, "files":files})
-}
-
-#[test]
-fn inventory_is_pinned_and_paths_are_unique_and_relative() {
-    let checked_in =
-        Inventory::parse(include_bytes!("../../../vendor/mirabox-sdk/manifest.json")).unwrap();
-    assert_eq!(checked_in.files.len(), 10);
-    let check = |value| Inventory::parse(&serde_json::to_vec(&value).unwrap()).is_err();
-    for name in [
-        "LICENSE",
-        "Python-SDK/src/StreamDock/Transport/TransportDLL/./escape.dll",
-        "Python-SDK/src/StreamDock/Transport/TransportDLL/../escape.dll",
-        "Python-SDK/src/StreamDock/Transport/TransportDLL/TRANSPORT.dll",
-        "Python-SDK/src/StreamDock/Transport/TransportDLL/worker.py",
-        "C:/file.dll",
-        "Python-SDK/src/StreamDock/tool.exe",
-    ] {
-        let mut bad = fixture();
-        let mut entry = bad["files"][0].clone();
-        entry["path"] = json!(name);
-        bad["files"].as_array_mut().unwrap().push(entry);
-        assert!(check(bad), "{name}");
-    }
+fn accepts_reviewed_inventory_and_rejects_invalid_entries() -> Result<()> {
+    let checked_in = include_bytes!("../../../vendor/mirabox-sdk/manifest.json");
+    Inventory::parse(checked_in)?;
+    let manifest: Value = serde_json::from_slice(checked_in)?;
     for (field, value) in [
         ("schemaVersion", json!(2)),
-        ("repository", json!("another")),
-        ("revision", json!("moved")),
+        ("repository", json!("example/sdk")),
+        ("revision", json!("main")),
         ("files", json!([])),
     ] {
-        let mut bad = fixture();
-        bad[field] = value;
-        assert!(check(bad));
+        let mut changed = manifest.clone();
+        changed[field] = value;
+        assert!(
+            Inventory::parse(&serde_json::to_vec(&changed)?).is_err(),
+            "accepted {field}"
+        );
     }
-    let mut missing = fixture();
-    missing["files"].as_array_mut().unwrap().pop();
-    assert!(check(missing));
+
+    for path in [
+        REQUIRED[0].to_owned(),
+        REQUIRED[1].replace("transport.dll", "TRANSPORT.dll"),
+        REQUIRED[1].replace("transport.dll", "../transport.dll"),
+        REQUIRED[1].replace("transport.dll", r"..\transport.dll"),
+        REQUIRED[1].replace("transport.dll", "worker.exe"),
+    ] {
+        let mut changed = manifest.clone();
+        let files = changed["files"].as_array_mut().unwrap();
+        let mut entry = files[0].clone();
+        entry["path"] = json!(path);
+        files.push(entry);
+        assert!(
+            Inventory::parse(&serde_json::to_vec(&changed)?).is_err(),
+            "accepted {path}"
+        );
+    }
+    for (field, value) in [
+        (
+            "gitBlobSha1",
+            json!("F2BA8F84AB5C1BCE84A7B441CB1959CFC7093B7F"),
+        ),
+        ("size", json!((16 << 20) + 1)),
+    ] {
+        let mut changed = manifest.clone();
+        changed["files"][0][field] = value;
+        assert!(
+            Inventory::parse(&serde_json::to_vec(&changed)?).is_err(),
+            "accepted {field}"
+        );
+    }
+    let mut changed = manifest;
+    changed["files"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["path"] != REQUIRED[1]);
+    assert!(Inventory::parse(&serde_json::to_vec(&changed)?).is_err());
+    Ok(())
 }
 
 #[test]
-fn sdk_cache_fetches_only_missing_files_and_preserves_corrupt_entries() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let sdk = temp.path().join("sdk");
-    let inventory = Inventory::parse(&serde_json::to_vec(&fixture())?)?;
-    let prefix = format!("https://raw.githubusercontent.com/{REPO}/{REVISION}/");
-    let calls = Cell::new(0);
-    let fetch = |url: &str, _| {
-        calls.set(calls.get() + 1);
-        Ok(url.strip_prefix(&prefix).unwrap().as_bytes().to_vec())
+fn sdk_cache_verifies_downloads_and_refuses_to_replace_modified_files() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let inventory = Inventory {
+        schema_version: 1,
+        repository: REPO.into(),
+        revision: REVISION.into(),
+        files: REQUIRED
+            .into_iter()
+            .map(|path| SdkFile {
+                path: path.into(),
+                size: 3,
+                git_blob_sha1: "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f".into(),
+            })
+            .collect(),
     };
-    assert!(prepare_sdk(&sdk, &inventory, |_, _| Ok(b"corrupt".to_vec())).is_err());
-    assert!(!sdk.join("LICENSE").exists());
-    assert!(!sdk.join("revision.txt").exists());
-    assert_eq!(prepare_sdk(&sdk, &inventory, fetch)?, REQUIRED.len());
-    assert_eq!(calls.get(), REQUIRED.len());
-    assert_eq!(fs::read(sdk.join("revision.txt"))?, REVISION.as_bytes());
-    assert_eq!(prepare_sdk(&sdk, &inventory, fetch)?, REQUIRED.len());
-    assert_eq!(calls.get(), REQUIRED.len());
-    fs::remove_file(sdk.join(REQUIRED[1]))?;
-    prepare_sdk(&sdk, &inventory, fetch)?;
-    assert_eq!(calls.get(), REQUIRED.len() + 1);
-    for name in [REQUIRED[1], "LICENSE"] {
-        fs::write(sdk.join(name), "stale")?;
-        assert!(prepare_sdk(&sdk, &inventory, fetch).is_err());
-        assert_eq!(fs::read(sdk.join(name))?, b"stale");
-        fs::write(sdk.join(name), name)?;
-    }
-    assert_eq!(calls.get(), REQUIRED.len() + 1);
-    fs::write(sdk.join("extra.py"), "")?;
-    assert!(check_cache(&sdk, &inventory.files).is_err());
+    let license = root.join(REQUIRED[0]);
+    assert!(prepare_sdk(root, &inventory, |_, _| Ok(b"bad".to_vec())).is_err());
+    assert!(!license.exists());
+    assert!(!root.join("revision.txt").exists());
+
+    fs::write(&license, b"abc")?;
+    assert_eq!(
+        prepare_sdk(root, &inventory, |url, limit| {
+            assert_eq!(
+                url,
+                format!(
+                    "https://raw.githubusercontent.com/{REPO}/{REVISION}/{}",
+                    REQUIRED[1]
+                )
+            );
+            assert_eq!(limit, 3);
+            Ok(b"abc".to_vec())
+        })?,
+        2
+    );
+    assert_eq!(fs::read(root.join(REQUIRED[1]))?, b"abc");
+    assert_eq!(fs::read(root.join("revision.txt"))?, REVISION.as_bytes());
+    let no_fetch = |_: &str, _| panic!("fetched from a complete cache");
+    prepare_sdk(root, &inventory, no_fetch)?;
+    fs::write(&license, b"bad")?;
+    assert!(prepare_sdk(root, &inventory, no_fetch).is_err());
+    assert_eq!(fs::read(&license)?, b"bad");
+    fs::write(&license, b"abc")?;
+    fs::write(root.join("unlisted.dll"), b"")?;
+    assert!(prepare_sdk(root, &inventory, no_fetch).is_err());
     Ok(())
+}
+
+#[test]
+fn sha256_pins_cover_downloads_and_cached_inputs() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("cache/input.bin");
+    let url = "https://example.invalid/input.bin";
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let no_fetch = |_: &str, _| panic!("cache was fetched again");
+
+    assert!(ensure_pinned_file(&file, url, digest, 3, |_, _| Ok(b"bad".to_vec())).is_err());
+    assert!(!file.exists());
+    ensure_pinned_file(&file, url, digest, 3, |_, _| Ok(b"abc".to_vec()))?;
+    ensure_pinned_file(&file, url, digest, 3, no_fetch)?;
+    fs::write(&file, b"bad")?;
+    assert!(ensure_pinned_file(&file, url, digest, 3, no_fetch).is_err());
+    assert_eq!(fs::read(&file)?, b"bad");
+    Ok(())
+}
+
+#[test]
+fn download_agent_limits_each_read_without_capping_total_download_time() {
+    let timeout = Duration::from_secs(2);
+    let agent = download_agent(timeout);
+    let config = agent.config();
+    assert_eq!(config.timeout_per_read(), Some(timeout));
+    assert_eq!(config.timeout_per_write(), Some(timeout));
+    assert_eq!(config.timeouts().resolve, Some(timeout));
+    assert_eq!(config.timeouts().connect, Some(timeout));
+    assert_eq!(config.timeouts().global, None);
+    assert_eq!(config.timeouts().per_call, None);
 }

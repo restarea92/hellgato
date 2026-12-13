@@ -167,29 +167,69 @@ pub fn inspect(_pid: u32) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn record() -> [u8; 56] {
-        let mut bytes = [0; 56];
-        bytes[..8].copy_from_slice(b"HGREADY1");
-        bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&42_u32.to_le_bytes());
-        bytes[16..24].copy_from_slice(&123_u64.to_le_bytes());
-        bytes[24..28].copy_from_slice(&2_u32.to_le_bytes());
-        for offset in [32, 40, 48] {
-            bytes[offset..offset + 8].copy_from_slice(&1_u64.to_le_bytes());
+
+    const PID: u32 = 71;
+    const CREATED: u64 = (1 << 54) + 1;
+
+    fn record(state: u32, observations: [u64; 3]) -> Vec<u8> {
+        let mut bytes = b"HGREADY1".to_vec();
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(PID.to_le_bytes());
+        bytes.extend(CREATED.to_le_bytes());
+        bytes.extend(state.to_le_bytes());
+        bytes.extend(7u32.to_le_bytes());
+        for value in observations {
+            bytes.extend(value.to_le_bytes());
         }
         bytes
     }
+
     #[test]
-    fn rejects_stale_host_lifetime_and_incomplete_ready_record() {
-        let mut bytes = record();
-        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], true);
-        assert!(decode_status(&bytes, 42, 124).is_err());
-        assert!(decode_status(&bytes, 43, 123).is_err());
-        bytes[48..56].fill(0);
-        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], false);
-        bytes[40..48].fill(0);
-        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], true);
-        bytes[32..40].fill(0);
-        assert_eq!(decode_status(&bytes, 42, 123).unwrap()["ready"], false);
+    fn readiness_requires_a_completed_registration_in_the_current_process() {
+        for (state, observations, ready) in [
+            (1, [1, 2, 3], false),
+            (2, [1, 2, 3], true),
+            (2, [1, 0, 0], true),
+            (2, [0, 2, 3], false),
+            (2, [1, 0, 3], false),
+            (2, [1, 2, 0], false),
+            (3, [1, 2, 3], false),
+            (4, [1, 2, 3], false),
+        ] {
+            assert_eq!(
+                decode_status(&record(state, observations), PID, CREATED).unwrap(),
+                json!({"pid":PID,"created":CREATED.to_string(),"state":state,"running":true,"ready":ready,"error":7})
+            );
+        }
+    }
+
+    #[test]
+    fn stale_and_unrecognized_status_records_cannot_report_readiness() {
+        let valid = record(2, [1, 0, 0]);
+        for (pid, created) in [(PID + 1, CREATED), (PID, CREATED - 1)] {
+            assert_eq!(
+                decode_status(&valid, pid, created).unwrap_err().code,
+                "ERR_HOST_STATUS"
+            );
+        }
+        for bytes in [
+            valid[..valid.len() - 1].to_vec(),
+            [valid.as_slice(), &[0]].concat(),
+            record(0, [0; 3]),
+            record(5, [0; 3]),
+        ] {
+            assert_eq!(
+                decode_status(&bytes, PID, CREATED).unwrap_err().code,
+                "ERR_HOST_STATUS"
+            );
+        }
+        for index in [0, 8] {
+            let mut invalid = valid.clone();
+            invalid[index] ^= 1;
+            assert_eq!(
+                decode_status(&invalid, PID, CREATED).unwrap_err().code,
+                "ERR_HOST_STATUS"
+            );
+        }
     }
 }

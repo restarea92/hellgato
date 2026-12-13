@@ -452,193 +452,232 @@ pub fn reserve_output() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use image::{codecs::jpeg::JpegEncoder, Rgb, RgbImage};
     use std::io::Cursor;
 
-    fn request(method: &str, params: Value) -> Request {
-        Request {
-            id: json!(1),
-            method: method.into(),
-            params,
-        }
-    }
-
     #[test]
-    fn verified_pro_variants_open_without_firmware_warnings() {
-        for firmware in ["V4.N4 Pro E.02.010", "V4.N4 Pro_HJDF.02.015"] {
-            let mut controller = Controller::new(FakeBackend {
-                firmware: Some(firmware.into()),
-                ..FakeBackend::default()
-            });
-            let result = controller.execute(&request("open", json!({"deviceId":"fake-n4-pro"})));
-            assert_eq!(result["result"]["status"], "open");
-            assert_eq!(result["result"]["warnings"], json!([]));
-        }
-    }
-
-    #[test]
-    fn untested_firmware_opens_with_a_warning_and_retains_controls() {
-        let mut controller = Controller::new(FakeBackend {
-            firmware: Some("future firmware".into()),
-            ..FakeBackend::default()
-        });
-        let result = controller.execute(&request("open", json!({"deviceId":"fake-n4-pro"})));
-        assert_eq!(result["result"]["status"], "open");
-        assert_eq!(result["result"]["firmware"], "future firmware");
-        assert_eq!(
-            result["result"]["warnings"][0]["code"],
-            "DEVICE_FIRMWARE_UNTESTED"
-        );
-        assert!(controller.execute(&request(
-            "control",
-            json!({"control":"brightness","value":30})
-        ))["result"]
-            .is_object());
-    }
-
-    #[test]
-    fn vibration_requires_supported_firmware_and_an_explicit_boolean() {
-        for (firmware, supported) in [
-            ("V4.N4 Pro E.02.005", false),
-            ("V4.N4 Pro E.02.006", true),
-            ("V4.N4 Pro.02.010", true),
-            ("V4.Unknown.02.010", false),
-            ("V4.N4 Pro E.02.010.beta", false),
-        ] {
-            let mut controller = Controller::new(FakeBackend {
-                firmware: Some(firmware.into()),
-                ..FakeBackend::default()
-            });
-            let request_open = request("open", json!({"deviceId":"fake-n4-pro"}));
-            let result = controller.execute(&request_open);
-            assert_eq!(
-                result["result"]["capabilities"]["features"]["vibration"]["status"],
-                if supported { "native" } else { "unsupported" },
-                "{firmware}"
-            );
-            for enabled in [false, true] {
-                let response = controller.execute(&request(
-                    "control",
-                    json!({"control":"vibration","value":enabled}),
-                ));
-                if supported {
-                    assert_eq!(response["result"]["status"], "applied");
-                } else {
-                    assert_eq!(response["error"]["code"], "ERR_UNSUPPORTED");
-                }
-            }
-            let invalid = controller.execute(&request(
-                "control",
-                json!({"control":"vibration","value":1}),
-            ));
-            assert_eq!(invalid["error"]["code"], "ERR_CONTRACT");
-        }
-    }
-
-    #[test]
-    fn command_contract_rejects_partial_output_and_persistent_controls() {
-        let mut controller = Controller::new(FakeBackend::default());
-        assert!(controller.execute(&request("frame", json!({})))["error"].is_object());
-        assert_eq!(
-            controller.execute(&request(
-                "open",
-                json!({"deviceId":"fake-n4-pro","generation":7,"sessionId":"test"})
-            ))["result"]["generation"],
-            7
-        );
-        assert_eq!(
-            controller.execute(&request("frame", json!({"region":{}})))["error"]["code"],
-            "ERR_FRAME"
-        );
-        assert_eq!(
-            controller.execute(&request("control", json!({"control":"setStandbyImage"})))["error"]
-                ["code"],
-            "ERR_UNSUPPORTED"
-        );
-        assert!(controller.execute(&request(
-            "control",
-            json!({"control":"brightness","value":101})
-        ))["error"]
-            .is_object());
-        for value in [json!(-1), json!(101), json!(true)] {
-            assert!(controller.execute(&request(
-                "control",
-                json!({"control":"knobBrightness","value":value})
-            ))["error"]
-                .is_object());
-        }
-        assert!(controller.execute(&request(
-            "control",
-            json!({"control":"knobBrightness","value":35})
-        ))["result"]
-            .is_object());
-        controller.close().unwrap();
-        assert!(controller.execute(&request(
-            "open",
-            json!({"deviceId":"fake-n4-pro","generation":7})
-        ))["error"]
-            .is_object());
-    }
-
-    #[test]
-    fn bounded_reader_rejects_oversize_and_invalid_envelopes() {
-        assert!(Request::parse(br#"{"id":null,"method":"open"}"#).is_err());
-        assert!(Request::parse(br#"{"id":1,"method":"open","params":[]}"#).is_err());
-        let oversized = vec![b'x'; MAX_MESSAGE_BYTES + 1];
-        assert!(read_request(&mut Cursor::new(oversized)).is_err());
-        let mut input = Cursor::new(b"{\"id\":1,\"method\":\"describe\"}\n");
+    fn jsonl_accepts_the_line_limit_and_rejects_invalid_envelopes() {
+        let mut line = br#"{"id":9007199254740991,"method":"describe"}"#.to_vec();
+        line.resize(MAX_MESSAGE_BYTES - 1, b' ');
+        line.push(b'\n');
+        let mut input = Cursor::new(&line);
         assert_eq!(
             read_request(&mut input).unwrap().unwrap().method,
             "describe"
         );
         assert!(read_request(&mut input).unwrap().is_none());
+        line.insert(MAX_MESSAGE_BYTES - 1, b' ');
+        assert_eq!(
+            read_request(&mut Cursor::new(line)).err().unwrap().code,
+            "ERR_PROTOCOL"
+        );
+
+        for request in [
+            json!({"id":null,"method":"describe"}),
+            json!({"id":-1,"method":"describe"}),
+            json!({"id":9_007_199_254_740_992_u64,"method":"describe"}),
+            json!({"id":1.5,"method":"describe"}),
+            json!({"id":"","method":"describe"}),
+            json!({"id":"a".repeat(129),"method":"describe"}),
+            json!({"id":1,"method":""}),
+            json!({"id":1,"method":"describe","params":[]}),
+            json!({"id":1,"method":"describe","extra":true}),
+        ] {
+            let bytes = serde_json::to_vec(&request).unwrap();
+            assert!(Request::parse(&bytes).is_err(), "{request}");
+        }
+    }
+
+    #[derive(Default)]
+    struct ObservedBackend {
+        submissions: Vec<Vec<u8>>,
+        controls: Vec<(String, Option<u8>)>,
+        reports: Vec<Vec<u8>>,
+    }
+
+    impl Backend for ObservedBackend {
+        fn discover(&mut self) -> Result<Vec<Value>> {
+            Ok(vec![])
+        }
+        fn firmware(&self) -> &str {
+            "V4.N4 Pro E.02.099"
+        }
+        fn open(&mut self, _: &str, _: u8) -> Result<()> {
+            Ok(())
+        }
+        fn frame(&mut self, jpeg: &[u8]) -> Result<()> {
+            self.submissions.push(jpeg.to_vec());
+            Ok(())
+        }
+        fn control(&mut self, name: &str, level: Option<u8>) -> Result<()> {
+            self.controls.push((name.into(), level));
+            Ok(())
+        }
+        fn poll(&mut self) -> Result<Vec<Vec<u8>>> {
+            Ok(std::mem::take(&mut self.reports))
+        }
+        fn maintain(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn execute(controller: &mut Controller<impl Backend>, method: &str, params: Value) -> Value {
+        controller.execute(&Request {
+            id: json!("request"),
+            method: method.into(),
+            params,
+        })
     }
 
     #[test]
-    fn rejects_stale_and_foreign_output_after_reopen() {
-        let mut controller = Controller::new(FakeBackend::default());
-        let first = request(
-            "open",
-            json!({"deviceId":"fake-n4-pro","generation":1,"sessionId":"first"}),
-        );
-        assert!(controller.execute(&first)["result"].is_object());
+    fn output_requires_the_active_session_and_passes_the_wire_frame_once() {
+        let mut controller = Controller::new(ObservedBackend::default());
+        let open = |generation, session| json!({"deviceId":"selected","generation":generation,"sessionId":session});
+        execute(&mut controller, "open", open(7, "prior"));
         controller.close().unwrap();
-        let second = request(
-            "open",
-            json!({"deviceId":"fake-n4-pro","generation":2,"sessionId":"second"}),
-        );
-        assert!(controller.execute(&second)["result"].is_object());
+        for (method, params, expected) in [
+            ("frame", json!({}), "ERR_DEVICE_CLOSED"),
+            ("open", open(7, "prior"), "ERR_CONTRACT"),
+        ] {
+            assert_eq!(
+                execute(&mut controller, method, params)["error"]["code"],
+                expected
+            );
+        }
+        let open = execute(&mut controller, "open", open(8, "active"));
         assert_eq!(
-            controller.execute(&request(
-                "frame",
-                json!({"generation":1,"jpeg":"","width":800,"height":480})
-            ))["error"]["code"],
-            "ERR_STALE_GENERATION"
+            open["result"]["warnings"],
+            json!([{
+                "code":"DEVICE_FIRMWARE_UNTESTED","observed":"V4.N4 Pro E.02.099","tested":crate::EXPECTED_FIRMWARE
+            }])
         );
-        assert_eq!(
-            controller.execute(&request(
-                "control",
-                json!({"generation":1,"control":"wake"})
-            ))["error"]["code"],
-            "ERR_STALE_GENERATION"
+
+        for (params, expected) in [
+            (json!({"generation":7}), "ERR_STALE_GENERATION"),
+            (json!({"deviceId":"other"}), "ERR_DEVICE_ID"),
+            (json!({"sessionId":"prior"}), "ERR_SESSION"),
+            (json!({"control":"brightness","value":101}), "ERR_CONTRACT"),
+            (
+                json!({"control":"knobBrightness","value":true}),
+                "ERR_CONTRACT",
+            ),
+            (json!({"control":"vibration","value":1}), "ERR_CONTRACT"),
+            (json!({"control":"setStandbyImage"}), "ERR_UNSUPPORTED"),
+        ] {
+            assert_eq!(
+                execute(&mut controller, "control", params)["error"]["code"],
+                expected
+            );
+        }
+        let partial = execute(&mut controller, "frame", json!({"region":[0,0,800,480]}));
+        assert_eq!(partial["error"]["code"], "ERR_FRAME");
+        let image = RgbImage::from_fn(800, 480, |x, _| {
+            if x < 400 {
+                Rgb([240, 8, 2])
+            } else {
+                Rgb([5, 6, 177])
+            }
+        });
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg).encode_image(&image).unwrap();
+        let reply = execute(
+            &mut controller,
+            "frame",
+            json!({
+                "jpeg":STANDARD.encode(&jpeg),"width":800,"height":480,
+                "deviceId":"selected","generation":8,"sessionId":"active"
+            }),
         );
-        assert_eq!(
-            controller.execute(&request(
-                "frame",
-                json!({"generation":2,"deviceId":"other-device"})
-            ))["error"]["code"],
-            "ERR_DEVICE_ID"
-        );
-        assert_eq!(
-            controller.execute(&request(
-                "frame",
-                json!({"generation":2,"sessionId":"first"})
-            ))["error"]["code"],
-            "ERR_SESSION"
-        );
-        assert!(controller.execute(&request(
+        assert_eq!(reply["id"], "request");
+        let result = &reply["result"];
+        for (field, expected) in [
+            ("status", json!("submitted")),
+            ("verification", json!("unconfirmed")),
+            ("bytes", json!(jpeg.len())),
+            ("deviceId", json!("selected")),
+            ("generation", json!(8)),
+        ] {
+            assert_eq!(result[field], expected, "{field}");
+        }
+        let control = execute(
+            &mut controller,
             "control",
-            json!({"generation":2,"sessionId":"second","deviceId":"fake-n4-pro","control":"wake"})
-        ))["result"]
-            .is_object());
+            json!({"control":"knobBrightness","value":0}),
+        );
+        assert_eq!(control["result"]["status"], "submitted");
+        assert_eq!(controller.backend.submissions, [jpeg]);
+        assert_eq!(
+            controller.backend.controls,
+            [("knobBrightness".into(), Some(0))]
+        );
+    }
+
+    #[test]
+    fn input_events_are_sequenced_again_from_one_after_reopen() {
+        let mut controller = Controller::new(ObservedBackend::default());
+        let key = b"ACK\0\0OK\0\0\x01\x01".to_vec();
+        let point = b"ACK\0ARX\0\0\0\x00\x20\x00\x38".to_vec();
+        for (generation, session) in [(1, "first"), (2, "next")] {
+            execute(
+                &mut controller,
+                "open",
+                json!({"deviceId":"selected","sessionId":session}),
+            );
+            controller
+                .backend
+                .reports
+                .extend([point.clone(), key.clone()]);
+            assert_eq!(
+                controller.poll().unwrap(),
+                [
+                    json!({"event":"touchPoint","type":"touchPoint","x":32,"y":50,"rawY":56,
+                    "deviceId":"selected","generation":generation,"sessionId":session,"sequence":1}),
+                    json!({"event":"input","type":"key","index":0,"state":"down","raw":{"code":1,"state":1},
+                    "deviceId":"selected","generation":generation,"sessionId":session,"sequence":2}),
+                ]
+            );
+            controller.close().unwrap();
+            controller.backend.reports.push(key.clone());
+            assert!(controller.poll().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn firmware_recognition_and_vibration_support_use_distinct_versions() {
+        for (firmware, verified, vibration) in [
+            ("V4.N4 Pro E.02.010", true, true),
+            ("V4.N4 Pro_HJDF.02.015", true, false),
+            ("V4.N4 Pro E.02.005", false, false),
+            ("V4.N4 Pro E.02.006", false, true),
+            ("V4.N4 Pro.02.010", false, true),
+            ("V4.Unknown.02.010", false, false),
+            ("V4.N4 Pro E.02.010.beta", false, false),
+        ] {
+            let mut worker = Controller::new(FakeBackend {
+                firmware: Some(firmware.into()),
+                ..FakeBackend::default()
+            });
+            let opened = execute(&mut worker, "open", json!({"deviceId":"fake-n4-pro"}));
+            let result = &opened["result"];
+            assert_eq!(result["warnings"] == json!([]), verified, "{firmware}");
+            assert_eq!(
+                result["capabilities"]["features"]["vibration"]["status"],
+                if vibration { "native" } else { "unsupported" },
+                "{firmware}"
+            );
+            for enabled in [true, false] {
+                let request = json!({"control":"vibration","value":enabled});
+                let reply = execute(&mut worker, "control", request);
+                if vibration {
+                    assert_eq!(reply["result"]["status"], "applied", "{firmware}");
+                } else {
+                    assert_eq!(reply["error"]["code"], "ERR_UNSUPPORTED", "{firmware}");
+                }
+            }
+        }
     }
 }

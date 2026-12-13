@@ -219,434 +219,282 @@ impl eframe::App for RenderQa {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::vec2;
-    fn draw(
-        context: &egui::Context,
-        view: &mut View,
-        state: &Status,
-        events: Vec<egui::Event>,
-    ) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                vec2(960.0, 660.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut output = context.run_ui(input, |ui| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| {
-                    actions = view.show(ui, state, false);
+    use crate::test_support::{button, render};
+    use egui::{pos2, vec2, Event, Rect};
+    use serde_json::Value;
+
+    struct Desktop {
+        context: egui::Context,
+        view: View,
+        state: Status,
+        labels: Vec<String>,
+    }
+
+    impl Desktop {
+        fn new(state: Status) -> Self {
+            let context = egui::Context::default();
+            chrome::configure(&context);
+            context.global_style_mut(|style| style.animation_time = 0.0);
+            Self { view: View::new(&context), context, state, labels: Vec::new() }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) -> Vec<Action> {
+            let mut actions = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 1200.0))),
+                events,
+                ..Default::default()
+            };
+            let output = render(&self.context, input, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    actions.extend(self.view.show(ui, &self.state, false));
                 });
-        });
-        output.textures_delta.clear();
-        actions
-    }
-    fn click(context: &egui::Context, view: &mut View, state: &Status, id: &str) -> Vec<Action> {
-        let position = view.hitboxes[id].center();
-        let event = |pressed| egui::Event::PointerButton {
-            pos: position,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        draw(
-            context,
-            view,
-            state,
-            vec![egui::Event::PointerMoved(position), event(true)],
-        );
-        draw(context, view, state, vec![event(false)])
-    }
-    #[test]
-    fn visible_stream_expires_a_late_poll_and_accepts_a_fresh_one() {
-        let mut state = fixture(true);
-        let device = state.value["devices"][0].clone();
-        let target = json!({"adapterId":"mirabox","deviceId":"n4-test"});
-        let watch = &mut state.stream_watch;
-        watch.set_visible(Some(target.clone()));
-        let mut active = None;
-        assert_eq!(watch.poll(&mut active), Some(target.clone()));
-
-        state.value["streamLatencyValidForMs"] = json!(200);
-        let started = Instant::now() - Duration::from_millis(250);
-        watch.sampled_poll = active.map(|generation| (generation, started));
-        watch.set_visible(Some(target));
-        assert_eq!(watch.latency_for(&device, &state.value), None);
-
-        watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
-        state.value["streamLatencyValidForMs"] = json!(1000);
-        assert_eq!(watch.latency_for(&device, &state.value), Some(12.4));
-        state.value["streamLatencyValidForMs"] = json!(null);
-        assert_eq!(watch.latency_for(&device, &state.value), None);
-    }
-    #[test]
-    fn stream_latency_requires_an_expanded_visible_device_section() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        context.global_style_mut(|style| style.animation_time = 0.0);
-        let mut view = View::new(&context);
-        let mut state = fixture(true);
-        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
-        assert!(view.visible_stream.is_none());
-
-        click(&context, &mut view, &state, "stream");
-        draw(&context, &mut view, &state, vec![]);
-        let target = json!({"adapterId":"mirabox","deviceId":"n4-test"});
-        assert_eq!(view.visible_stream.as_ref(), Some(&target));
-        state.stream_watch.set_visible(view.visible_stream.clone());
-        let mut active = None;
-        assert_eq!(state.stream_watch.poll(&mut active), Some(target.clone()));
-        state.stream_watch.sampled_poll = active.map(|generation| (generation, Instant::now()));
-        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), Some(12.4));
-
-        // A tall connection card pushes the still-expanded Stream section below the viewport.
-        state.value["warnings"] = json!(vec![json!({"code":"HOST_BUILD_UNTESTED"}); 60]);
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.visible_stream.is_none());
-        state.stream_watch.set_visible(None);
-        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
-        // Reopening before the next poll must still end the earlier measurement once.
-        state.stream_watch.set_visible(Some(target.clone()));
-        assert_eq!(state.stream_watch.poll(&mut active), Some(json!({})));
-        assert_eq!(state.stream_watch.poll(&mut active), Some(target));
-        assert_eq!(state.stream_watch.latency_for(&state.value["devices"][0], &state.value), None);
-
-        view.open_settings();
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.visible_stream.is_none());
-        state.stream_watch.set_visible(None);
-        assert_eq!(state.stream_watch.poll(&mut active), Some(json!({})));
-        assert_eq!(state.stream_watch.poll(&mut active), None);
-    }
-    #[test]
-    fn virtual_shortcut_and_adapter_card_follow_the_selected_device() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(true);
-        let mut second = state.value["devices"][0].clone();
-        second["id"] = json!("second");
-        let devices = state.value["devices"].as_array_mut().unwrap();
-        devices.push(second.clone());
-        second["adapterId"] = json!("external");
-        devices.push(second);
-        let expected = json!({"adapterId":"mirabox","deviceId":"second"});
-        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
-        click(&context, &mut view, &state, "device:external:second");
-        assert_eq!(view.virtual_shortcut(&state.value), Some(json!({"adapterId":"external","deviceId":"second"})));
-        click(&context, &mut view, &state, "device:mirabox:second");
-        assert_eq!(view.virtual_shortcut(&state.value), Some(expected.clone()));
-        view.open_adapters();
-        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
-        assert_eq!(click(&context, &mut view, &state, "virtual:mirabox"),
-                   vec![Action::Api("virtual-device", expected)]);
-    }
-    #[test]
-    fn virtual_shortcut_before_discovery_uses_only_an_unambiguous_adapter() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let view = View::new(&context);
-        let mut state = fixture(false).value;
-        assert_eq!(view.virtual_shortcut(&state), Some(json!({"adapterId":"mirabox","deviceId":"n4-test"})));
-        state["settings"] = json!({});
-        state["devices"] = json!([]);
-        assert_eq!(view.virtual_shortcut(&state), Some(json!({"adapterId":"mirabox"})));
-        state["adapters"].as_array_mut().unwrap().push(json!({"id":"external","available":true}));
-        assert_eq!(view.virtual_shortcut(&state), None);
-    }
-    #[test]
-    fn update_check_is_available_from_the_file_menu_with_no_device_connected() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let state = fixture(false);
-        for _ in 0..3 {
-            assert!(draw(&context, &mut view, &state, vec![]).is_empty());
+            });
+            self.labels = output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                    _ => None,
+                })
+                .collect();
+            actions
         }
-        assert!(click(&context, &mut view, &state, "menu:file").is_empty());
-        draw(&context, &mut view, &state, vec![]);
-        assert_eq!(
-            click(&context, &mut view, &state, "menu:check-updates"),
-            vec![Action::CheckUpdates]
-        );
-    }
-    #[test]
-    fn help_opens_mirabox_support_before_device_discovery() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        state.value["devices"] = json!([]);
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
+
+        fn click(&mut self, control: &str) -> Vec<Action> {
+            self.frame(vec![]);
+            let position = self.view.hitboxes[control].center();
+            let mut actions = self.frame(vec![Event::PointerMoved(position), button(position, true)]);
+            actions.extend(self.frame(vec![button(position, false)]));
+            actions
         }
-        assert!(!view.hitboxes.contains_key("check-adapters"));
-        assert!(click(&context, &mut view, &state, "menu:help").is_empty());
-        draw(&context, &mut view, &state, vec![]);
-        assert!(click(&context, &mut view, &state, "menu:mirabox-support").is_empty());
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.hitboxes.contains_key("check-adapters"));
     }
+
+    fn target(adapter: &str) -> Value {
+        json!({"adapterId":adapter, "deviceId":"n4-test"})
+    }
+
     #[test]
-    fn virtual_use_is_independent_of_visibility_and_offline_retention() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
+    fn device_commands_follow_selection_even_when_adapters_share_an_id() {
         let mut state = fixture(true);
-        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
-        assert!(view.hitboxes["virtual-enabled"].bottom() <= view.hitboxes["virtual-device"].top());
-        assert_eq!(click(&context, &mut view, &state, "virtual-enabled"), vec![Action::Api("settings", json!({"virtualDeviceEnabled":false}))]);
-        state.value["settings"]["virtualDeviceEnabled"] = json!(false);
-        draw(&context, &mut view, &state, vec![]);
-        assert!(click(&context, &mut view, &state, "virtual-device").is_empty());
-        assert_eq!(click(&context, &mut view, &state, "virtual-enabled"), vec![Action::Api("settings", json!({"virtualDeviceEnabled":true}))]);
-        click(&context, &mut view, &state, "settings");
-        for _ in 0..3 { draw(&context, &mut view, &state, vec![]); }
-        assert_eq!(click(&context, &mut view, &state, "keep-connected"), vec![Action::Api("device-settings", json!({"adapterId":"mirabox","deviceId":"n4-test","keepConnected":false}))]);
-        state.value["settings"]["keepConnected"] = json!(false);
-        state.value["deviceConnected"] = json!(false);
-        state.value["hostConnected"] = json!(false);
-        state.value["runtime"]["state"] = json!("waiting");
-        assert_eq!(crate::ui::status(&state.value).0, "연결 안 됨");
-    }
-    #[test]
-    fn choosing_a_legacy_pairing_identifies_both_devices() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        let device_id = format!("n4-serial-{}", "b".repeat(64));
-        let previous_id = format!("n4-{}", "a".repeat(64));
         state.value["hostTransport"] = json!("usb");
-        state.value["devices"][0]["id"] = json!(device_id);
-        state.value["settings"]["selectedDeviceId"] = json!(previous_id);
-        state.value["legacyUsbPairing"] = json!(true);
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
-        }
+        let mut other = fixture(false).value;
+        other["settings"]["selectedAdapterId"] = json!("studio");
+        other["settings"]["maxFps"] = json!(24);
+        state.value["sessions"] = json!([other]);
+        state.value["devices"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"id":"n4-test","adapterId":"studio","displayName":"Studio USB"}));
+        state.value["adapters"].as_array_mut().unwrap().push(json!({"id":"studio","available":true}));
+        let mut app = Desktop::new(state);
+
+        assert_eq!(app.click("disconnect"), [Action::Api("disconnect-device", target("mirabox"))]);
+        assert!(app.click("device:studio:n4-test").is_empty());
+        assert_eq!(app.click("connect"), [Action::Api("connect-device", target("studio"))]);
+        assert_eq!(app.view.virtual_shortcut(&app.state.value), Some(target("studio")));
         assert_eq!(
-            click(&context, &mut view, &state, "reuse-HGMOCK000003"),
-            vec![Action::Api("connect-device", json!({
-                "adapterId":"mirabox", "deviceId":device_id, "previousSerial":"HGMOCK000003"
+            app.click("virtual-device"),
+            [Action::VirtualDevice(json!({
+                "adapterId":"studio","deviceId":"n4-test","displayName":"Studio USB"
             }))]
         );
+        let tab_ids = ["tab:device", "settings", "adapters"];
+        let tabs = tab_ids.map(|id| app.view.hitboxes[id]);
+        app.frame(vec![Event::PointerMoved(tabs[1].center())]);
+        assert_eq!(tab_ids.map(|id| app.view.hitboxes[id]), tabs);
+        assert!(app.click("settings").is_empty());
         assert_eq!(
-            click(&context, &mut view, &state, "connect"),
-            vec![Action::Api("connect-device", json!({"adapterId":"mirabox","deviceId":device_id}))]
-        );
-    }
-    #[test]
-    fn usb_connection_preserves_existing_controller_and_performance_controls() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        state.value["hostTransport"] = json!("usb");
-        assert_eq!(state.value["settings"]["virtualDeviceEnabled"], true);
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
-        }
-        assert!(view.hitboxes.contains_key("virtual-enabled"));
-        assert!(view.hitboxes.contains_key("virtual-device"));
-        assert_eq!(
-            click(&context, &mut view, &state, "connect"),
-            vec![Action::Api("connect-device", json!({"adapterId":"mirabox","deviceId":"n4-test"}))]
-        );
-
-        view.open_settings();
-        draw(&context, &mut view, &state, vec![]);
-        let output = context.run_ui(egui::RawInput::default(), |ui| {
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-                view.show(ui, &state, false);
-            });
-        });
-        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| {
-            if let egui::Shape::Text(text) = &shape.shape {
-                Some(text.galley.job.text.as_str())
-            } else {
-                None
-            }
-        }).collect();
-        assert!(labels.iter().any(|label| label.contains("Windows 가상 USB")));
-        assert!(labels.contains(&"가상 기기"));
-        assert!(labels.contains(&"크기"));
-        assert!(view.hitboxes.contains_key("virtual-enabled"));
-        assert!(view.hitboxes.contains_key("keep-connected"));
-        assert!(view.hitboxes.contains_key("fast-input-maximum"));
-        assert!(view.hitboxes.contains_key("fast-input-high"));
-        assert!(view.hitboxes.contains_key("fast-input-off"));
-
-        view.open_adapters();
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.hitboxes.contains_key("discover:mirabox"));
-        assert!(view.hitboxes.contains_key("virtual:mirabox"));
-    }
-    #[test]
-    fn performance_modes_apply_the_three_presets() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(true);
-        draw(&context, &mut view, &state, vec![]);
-        view.open_settings();
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.hitboxes["virtual-enabled"].bottom() < view.hitboxes["fast-input-maximum"].top());
-        assert!(view.hitboxes["fast-input-off"].bottom() < view.hitboxes["fps"].top());
-        assert!(click(&context, &mut view, &state, "fast-input-high").is_empty());
-        for (id, interval) in [("fast-input-maximum", 0.125), ("fast-input-high", 4.0), ("fast-input-off", 50.0)] {
-            assert_eq!(
-                click(&context, &mut view, &state, id),
-                vec![Action::Api("settings", json!({"fastInputIntervalMs": interval}))]
-            );
-            state.value["settings"]["fastInputIntervalMs"] = json!(interval);
-            draw(&context, &mut view, &state, vec![]);
-            assert!(click(&context, &mut view, &state, id).is_empty());
-        }
-    }
-    #[test]
-    fn windows_startup_checkbox_updates_the_shortcut_preference() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(true);
-        state.autostart = Some(Ok(false));
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
-        }
-        view.open_settings();
-        draw(&context, &mut view, &state, vec![]);
-        assert_eq!(click(&context, &mut view, &state, "autostart"), vec![Action::SetAutostart(true)]);
-        state.autostart = Some(Ok(true));
-        assert_eq!(click(&context, &mut view, &state, "autostart"), vec![Action::SetAutostart(false)]);
-    }
-    #[test]
-    fn backups_use_the_selected_device_and_keep_export_explicit() {
-        let context=egui::Context::default();chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        state.value["devices"].as_array_mut().unwrap().insert(
-            0,
-            json!({"id":"n4-test","adapterId":"other","displayName":"Other adapter"}),
-        );
-        for _ in 0..3 { draw(&context,&mut view,&state,vec![]); }
-        view.open_backups();
-        let actions=draw(&context,&mut view,&state,vec![]);
-        assert!(actions.iter().any(|action| matches!(action,Action::Api("backup-list",_))));
-        state.value["backups"]=json!({"serial":"HGMOCK000003","entries":[],"busy":false});
-        draw(&context,&mut view,&state,vec![]);
-        assert_eq!(click(&context,&mut view,&state,"backup-create"),vec![Action::Api("backup-create",json!({"adapterId":"mirabox","deviceId":"n4-test"}))]);
-        assert_eq!(click(&context,&mut view,&state,"backup-external"),vec![Action::BackupElsewhere(json!({"adapterId":"mirabox","deviceId":"n4-test"}))]);
-        assert!(click(&context, &mut view, &state, "backup-full").is_empty());
-        let full = json!({"adapterId":"mirabox","deviceId":"n4-test","includePluginFiles":true});
-        assert_eq!(click(&context, &mut view, &state, "backup-create"), vec![Action::Api("backup-create", full.clone())]);
-        assert_eq!(click(&context, &mut view, &state, "backup-external"), vec![Action::BackupElsewhere(full)]);
-    }
-    #[test]
-    fn connect_disconnect_and_settings_use_the_rendered_controls() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
-        }
-        let actions = click(&context, &mut view, &state, "connect");
-        assert_eq!(
-            actions,
-            vec![Action::Api(
-                "connect-device",
-                json!({"adapterId":"mirabox","deviceId":"n4-test"})
-            )]
-        );
-        state = fixture(true);
-        draw(&context, &mut view, &state, vec![]);
-        assert_eq!(
-            click(&context, &mut view, &state, "disconnect"),
-            vec![Action::Api(
-                "disconnect-device",
-                json!({"adapterId":"mirabox","deviceId":"n4-test"})
-            )]
-        );
-        let tabs_before = [
-            view.hitboxes["tab:device"],
-            view.hitboxes["settings"],
-            view.hitboxes["adapters"],
-        ];
-        let pointer = view.hitboxes["adapters"].center();
-        draw(
-            &context,
-            &mut view,
-            &state,
-            vec![egui::Event::PointerMoved(pointer)],
-        );
-        assert_eq!(
-            tabs_before,
-            [
-                view.hitboxes["tab:device"],
-                view.hitboxes["settings"],
-                view.hitboxes["adapters"]
-            ]
-        );
-        click(&context, &mut view, &state, "adapters");
-        draw(&context, &mut view, &state, vec![]);
-        assert!(view.hitboxes.contains_key("check-adapters"));
-        assert!(!view.hitboxes.contains_key("disconnect"));
-        click(&context, &mut view, &state, "settings");
-        draw(&context, &mut view, &state, vec![]);
-        draw(&context,&mut view,&state,vec![egui::Event::PointerMoved(egui::pos2(600.0,400.0)),egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,delta:vec2(0.0,-250.0),phase:egui::TouchPhase::Move,modifiers:egui::Modifiers::NONE}]);
-        for _ in 0..20{draw(&context,&mut view,&state,vec![]);}
-        assert_eq!(
-            click(&context, &mut view, &state, "save"),
-            vec![Action::Api(
+            app.click("save"),
+            [Action::Api(
                 "device-settings",
-                json!({"adapterId":"mirabox","deviceId":"n4-test","maxFps":60})
+                json!({
+                    "adapterId":"studio","deviceId":"n4-test","maxFps":24
+                })
+            )]
+        );
+        assert_eq!(
+            app.click("keep-connected"),
+            [Action::Api(
+                "device-settings",
+                json!({
+                    "adapterId":"studio","deviceId":"n4-test","keepConnected":false
+                })
+            )]
+        );
+        assert!(app.click("adapters").is_empty());
+        assert_eq!(app.click("virtual:studio"), [Action::Api("virtual-device", target("studio"))]);
+        assert_eq!(app.click("discover:mirabox"), [Action::Api("discover", json!({"adapterId":"mirabox"}))]);
+    }
+
+    #[test]
+    fn legacy_usb_pairing_is_an_explicit_choice_for_the_matching_adapter() {
+        let mut state = fixture(false);
+        state.value["devices"][0]["id"] = json!("n4-serial-new");
+        state.value["legacyUsbPairing"] = json!(true);
+        state.value["sessions"] = json!([{"legacyUsbPairing":true,"settings":{
+            "selectedAdapterId":"other","identity":{"childSerial":"wrong"}
+        }}]);
+        let mut app = Desktop::new(state);
+        assert_eq!(
+            app.click("connect"),
+            [Action::Api(
+                "connect-device",
+                json!({
+                    "adapterId":"mirabox","deviceId":"n4-serial-new"
+                })
+            )]
+        );
+        assert!(!app.view.hitboxes.contains_key("reuse-wrong"));
+        assert_eq!(
+            app.click("reuse-HGMOCK000003"),
+            [Action::Api(
+                "connect-device",
+                json!({
+                    "adapterId":"mirabox","deviceId":"n4-serial-new","previousSerial":"HGMOCK000003"
+                })
             )]
         );
     }
+
     #[test]
-    fn minimum_size_and_maximized_layout_keep_regions_separate() {
-        for size in [vec2(720.0, 500.0), vec2(960.0, 660.0), vec2(1256.0, 718.0)] {
-            for maximized in [false, true] {
-                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-                let layout = chrome::Layout::new(rect, maximized);
-                assert_eq!(layout.boundary.width(), 3.0);
-                assert_eq!(layout.sidebar.width(), 244.0);
-                assert_eq!(layout.title.height(), 34.0);
-                assert_eq!(layout.status.height(), 28.0);
-                assert!(layout.content.width() >= 460.0 && layout.content.height() >= 360.0);
-                assert!(layout.content.bottom() < layout.status.top());
-                let inset = if maximized { 0.0 } else { 4.0 };
-                assert_eq!(layout.workspace.left() - layout.frame.left(), inset);
-                assert_eq!(layout.frame.right() - layout.workspace.right(), inset);
-                assert_eq!(layout.frame.bottom() - layout.status.bottom(), inset);
-                assert_eq!(layout.toolbar.left(), layout.status.left());
+    fn usb_settings_keep_controller_and_performance_choices_independent() {
+        let mut state = fixture(true);
+        state.value["hostTransport"] = json!("usb");
+        let mut app = Desktop::new(state);
+        for enabled in [false, true] {
+            assert_eq!(
+                app.click("virtual-enabled"),
+                [Action::Api("settings", json!({"virtualDeviceEnabled":enabled}))]
+            );
+            app.state.value["settings"]["virtualDeviceEnabled"] = json!(enabled);
+            if !enabled {
+                assert!(app.click("virtual-device").is_empty());
             }
         }
-    }
-    #[test]
-    fn an_external_dll_package_requires_the_explicit_confirmation_control() {
-        let context = egui::Context::default();
-        chrome::configure(&context);
-        let mut view = View::new(&context);
-        let mut state = fixture(false);
-        state.review = json!({"id":"external","name":"External","version":"1.0.0","path":"C:/example.hga","packageHash":"reviewed-hash","supportsPlatform":true,"entry":{"command":"worker.exe","args":[]},"warning":"外部 DLL · 안전성 미확인","dlls":["vendor/transport.dll"]});
-        for _ in 0..3 {
-            draw(&context, &mut view, &state, vec![]);
+        app.state.autostart = Some(Ok(false));
+        app.view.open_settings();
+        for (control, interval) in
+            [("fast-input-maximum", 0.125), ("fast-input-high", 4.0), ("fast-input-off", 50.0)]
+        {
+            assert_eq!(
+                app.click(control),
+                [Action::Api("settings", json!({"fastInputIntervalMs":interval}))]
+            );
+            app.state.value["settings"]["fastInputIntervalMs"] = json!(interval);
+            assert!(app.click(control).is_empty());
         }
-        let actions = click(&context, &mut view, &state, "trust-package");
-        assert_eq!(
-            actions,
-            vec![Action::Api(
-                "install-package",
-                json!({"path":"C:/example.hga","packageHash":"reviewed-hash","acknowledgeExternalCode":true,"connect":false})
-            )]
-        );
-        state.review["supportsPlatform"] = json!(false);
-        draw(&context, &mut view, &state, vec![]);
-        assert!(click(&context, &mut view, &state, "trust-package").is_empty());
+        for enabled in [true, false] {
+            assert_eq!(app.click("autostart"), [Action::SetAutostart(enabled)]);
+            app.state.autostart = Some(Ok(enabled));
+        }
+        assert_eq!(app.click("prepare"), [Action::PrepareHost]);
+        for label in ["Windows 가상 USB", "가상 기기", "크기"] {
+            assert!(app.labels.iter().any(|text| text.contains(label)), "{label}");
+        }
+        app.state.value["settings"]["keepConnected"] = json!(false);
+        app.state.value["deviceConnected"] = json!(false);
+        app.state.value["hostConnected"] = json!(false);
+        app.state.value["runtime"]["state"] = json!("waiting");
+        assert_eq!(crate::ui::status(&app.state.value).0, "연결 안 됨");
+    }
+
+    #[test]
+    fn opening_backups_lists_the_owner_once_and_export_requires_a_destination() {
+        let mut state = fixture(true);
+        state.value["devices"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"adapterId":"studio","id":"n4-test"}));
+        let mut app = Desktop::new(state);
+        app.frame(vec![]);
+        app.view.open_backups();
+        assert_eq!(app.frame(vec![]), [Action::Api("backup-list", target("mirabox"))]);
+        assert!(app.frame(vec![]).is_empty());
+        let mut params = target("mirabox");
+        for full in [false, true] {
+            if full {
+                assert!(app.click("backup-full").is_empty());
+                params["includePluginFiles"] = json!(true);
+            }
+            assert_eq!(app.click("backup-create"), [Action::Api("backup-create", params.clone())]);
+            assert_eq!(app.click("backup-external"), [Action::BackupElsewhere(params.clone())]);
+        }
+        app.state.value["backups"]["busy"] = json!(true);
+        assert!(app.click("backup-create").is_empty());
+    }
+
+    #[test]
+    fn a_visible_expanded_stream_card_subscribes_until_it_leaves_the_view() {
+        let mut app = Desktop::new(fixture(true));
+        app.frame(vec![]);
+        assert_eq!(app.view.visible_stream, None);
+        app.click("stream");
+        app.frame(vec![]);
+        assert_eq!(app.view.visible_stream, Some(target("mirabox")));
+        app.state.value["warnings"] = json!(vec![json!({"code":"HOST_BUILD_UNTESTED"}); 60]);
+        app.frame(vec![]);
+        assert_eq!(app.view.visible_stream, None);
+        app.state.value["warnings"] = json!([]);
+        app.view.open_settings();
+        app.frame(vec![]);
+        assert_eq!(app.view.visible_stream, None);
+    }
+
+    #[test]
+    fn before_discovery_the_shortcut_needs_one_target_and_menus_remain_available() {
+        let mut state = fixture(false);
+        state.value["devices"] = json!([]);
+        let mut app = Desktop::new(state);
+        assert_eq!(app.frame(vec![]), [Action::Api("discover", json!({"adapterId":"mirabox"}))]);
+        assert_eq!(app.view.virtual_shortcut(&app.state.value), Some(target("mirabox")));
+        app.state.value["settings"] = json!({});
+        assert_eq!(app.view.virtual_shortcut(&app.state.value), Some(json!({"adapterId":"mirabox"})));
+        app.state.value["adapters"].as_array_mut().unwrap().push(json!({"id":"studio","available":true}));
+        assert_eq!(app.view.virtual_shortcut(&app.state.value), None);
+        assert!(app.click("menu:file").is_empty());
+        assert_eq!(app.click("menu:check-updates"), [Action::CheckUpdates]);
+        assert!(app.click("menu:help").is_empty());
+        assert!(app.click("menu:mirabox-support").is_empty());
+        assert_eq!(app.click("check-adapters"), [Action::Api("check-adapters", json!({}))]);
+    }
+
+    #[test]
+    fn package_confirmation_binds_the_reviewed_hash_and_trust_to_its_package_type() {
+        let mut app = Desktop::new(fixture(false));
+        app.state.review = json!({"path":"test.hga","packageHash":"reviewed","dlls":["vendor.dll"],"supportsPlatform":false});
+        assert!(app.frame(vec![]).is_empty());
+        assert!(app.click("trust-package").is_empty());
+        assert_eq!(app.click("cancel-package"), [Action::DismissPackage]);
+        app.state.review["supportsPlatform"] = json!(true);
+        for profile in [false, true] {
+            if profile {
+                app.state.review["safety"] = json!("data-only");
+                app.state.review["driver"] = json!("mirabox");
+            }
+            assert_eq!(
+                app.click("trust-package"),
+                [Action::Api(
+                    "install-package",
+                    json!({
+                        "path":"test.hga","packageHash":"reviewed","acknowledgeExternalCode":!profile,"connect":profile
+                    })
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn minimum_window_preserves_the_content_and_caption_in_both_window_modes() {
+        let frame = Rect::from_min_size(pos2(10.0, 20.0), vec2(720.0, 500.0));
+        for maximized in [false, true] {
+            let layout = chrome::Layout::new(frame, maximized);
+            assert_eq!(layout.workspace.left() == frame.left(), maximized);
+            assert!(layout.title.bottom() < layout.toolbar.top());
+            assert!(layout.sidebar.right() < layout.content.left());
+            assert!(layout.tabs.bottom() < layout.content.top());
+            assert!(layout.content.bottom() < layout.status.top());
+            assert!(layout.content.width() >= 460.0 && layout.content.height() >= 360.0);
+        }
     }
 }

@@ -43,3 +43,32 @@ pub fn verify(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_intact_files_inside_the_inventory_root_pass_verification() {
+        let temp = crate::directory::Directory::new();
+        let directory = temp.0.as_path();
+        let root = directory.join("runtime");
+        fs::create_dir(&root).unwrap();
+        let inventory = |name: &str| {
+            let digest = format!("{:x}", Sha256::digest(b"worker"));
+            let manifest =
+                json!({"schemaVersion":1,"kind":"hellgato-stream-dog-rust","files":{name:digest}});
+            fs::write(root.join("bundle-manifest.json"), manifest.to_string()).unwrap();
+        };
+        let worker = root.join("worker");
+        fs::write(&worker, "worker").unwrap();
+        inventory("worker");
+        assert_eq!(verify(&root), Ok(()));
+        fs::write(&worker, "changed").unwrap();
+        assert!(verify(&root).is_err());
+        fs::write(directory.join("outside"), "worker").unwrap();
+        inventory("../outside");
+        assert!(verify(&root).is_err());
+    }
+}

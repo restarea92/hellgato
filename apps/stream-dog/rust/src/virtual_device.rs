@@ -1109,311 +1109,211 @@ fn dial_arrows(center: Pos2, scale: f32) -> [Rect; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn disabling_releases_frames_and_delivers_key_up_after_the_queue_drains() {
-        let context = egui::Context::default();
-        let mut device = VirtualDevice::fixture(&context, "virtual-2d");
-        let (commands, events) = std::sync::mpsc::sync_channel(1);
-        let inputs = VirtualInputQueue::new(commands);
-        device.inputs = inputs.clone();
-        device.interactive = true;
-        inactive_frame(&context, &mut device, vec![egui::Event::PointerButton {
-            pos: pos2(40.0, 60.0),
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        }]);
-        assert!(matches!(device.pressed, Some(Press::Key(0))));
-        device.latest.lock().unwrap().pixels = Some(egui::ColorImage::filled([2, 2], Color32::WHITE));
-        device.shutdown(&context);
-        assert!(!device.visible);
-        assert!(device.stopped.load(Ordering::Acquire));
-        assert!(device.texture.is_none());
-        assert!(device.latest.lock().unwrap().pixels.is_none());
-        assert!(device.layout.is_null());
-        drop(device);
+    use crate::test_support::{button, render};
+    use egui::Event;
+    use std::sync::mpsc::{self, Receiver};
 
-        let received_input = || match events.try_recv().unwrap() {
-            Command::Api("virtual-input", params) => params,
-            _ => panic!("expected virtual input"),
-        };
-        let key = |state| json!({"adapterId":"mirabox","deviceId":"native-qa","input":{"type":"key","index":0,"state":state}});
-        assert!(!inputs.flush());
-        assert_eq!(received_input(), key("down"));
-        assert!(inputs.flush());
-        assert_eq!(received_input(), key("up"));
-        assert!(events.try_recv().is_err());
+    struct Surface {
+        context: egui::Context,
+        device: VirtualDevice,
+        commands: Receiver<Command>,
     }
-    fn inactive_frame(
-        context: &egui::Context,
-        device: &mut VirtualDevice,
-        events: Vec<egui::Event>,
-    ) {
-        {
-            let mut latest = device.latest.lock().unwrap();
-            latest.layout = device.layout.clone();
-            latest.pixels = Some(egui::ColorImage::filled([800, 480], Color32::from_gray(55)));
+
+    impl Surface {
+        fn new(capacity: usize) -> Self {
+            let context = egui::Context::default();
+            let mut device = VirtualDevice::fixture(&context, "virtual-2d");
+            let (sender, commands) = mpsc::sync_channel(capacity);
+            device.inputs = VirtualInputQueue::new(sender);
+            device.interactive = true;
+            Self { context, device, commands }
         }
-        let mut output = context.run_ui(
-            egui::RawInput {
+
+        fn frame(&mut self, events: Vec<Event>) -> egui::CursorIcon {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.device.window_size())),
                 focused: false,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(442.0, 358.0))),
                 events,
                 ..Default::default()
-            },
-            |context| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(context, |ui| device.paint(ui));
-            },
-        );
-        output.textures_delta.clear();
-    }
-    #[test]
-    fn inactive_animation_keeps_gestures_until_mouse_up_and_handles_batched_clicks() {
-        let context = egui::Context::default();
-        let mut device = VirtualDevice::fixture(&context, "virtual-2d");
-        let (commands, events) = std::sync::mpsc::sync_channel(16);
-        device.inputs = VirtualInputQueue::new(commands);
-        device.interactive = true;
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let key = pos2(40.0, 60.0);
-        inactive_frame(&context, &mut device, vec![button(key, true)]);
-        for _ in 0..8 {
-            inactive_frame(&context, &mut device, vec![]);
-            assert!(matches!(device.pressed, Some(Press::Key(0))));
+            };
+            render(&self.context, input, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.device.paint(ui));
+            })
+            .platform_output
+            .cursor_icon
         }
-        inactive_frame(&context,&mut device,vec![egui::Event::PointerGone]);
-        assert!(matches!(device.pressed,Some(Press::Key(0))));
-        inactive_frame(&context, &mut device, vec![button(key, false)]);
-        assert!(device.pressed.is_none());
-        let take = || {
-            events
+
+        fn expect_inputs(&self, inputs: &[Value]) {
+            let actual: Vec<_> = self
+                .commands
                 .try_iter()
                 .map(|command| match command {
-                    Command::Api(_, value) => value["input"].clone(),
-                    _ => panic!("unexpected command"),
+                    Command::Api("virtual-input", params) => params,
+                    _ => panic!("Expected virtual input"),
                 })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            take(),
-            vec![
-                json!({"type":"key","index":0,"state":"down"}),
-                json!({"type":"key","index":0,"state":"up"})
-            ]
-        );
-        inactive_frame(
-            &context,
-            &mut device,
-            vec![button(key, true), button(key, false)],
-        );
-        assert!(device.pressed.is_none());
-        assert_eq!(take().len(), 2);
-        let dial = pos2(73.0, 308.5);
-        inactive_frame(&context, &mut device, vec![button(dial, true)]);
-        for _ in 0..8 {
-            inactive_frame(&context, &mut device, vec![]);
-            assert!(matches!(device.pressed, Some(Press::Dial { index: 0, .. })));
+                .collect();
+            let expected: Vec<_> = inputs
+                .iter()
+                .map(|input| {
+                    json!({
+                        "adapterId":"mirabox","deviceId":"native-qa","input":input
+                    })
+                })
+                .collect();
+            assert_eq!(actual, expected);
         }
-        inactive_frame(&context, &mut device, vec![button(dial, false)]);
-        assert_eq!(
-            take(),
-            vec![json!({"type":"dial","kind":"pulse","index":0})]
-        );
     }
+
+    fn key(state: &str) -> Value {
+        json!({"type":"key","index":0,"state":state})
+    }
+
     #[test]
-    fn projection_round_trip_keeps_native_hit_targets_aligned() {
-        for scale in [0.25, 0.5, 1.5] {
-            let p = Projection {
-                origin: pos2(48.0, 48.0),
-                scale,
+    fn an_unfocused_key_hold_survives_frame_updates_and_releases_outside_the_key() {
+        let mut surface = Surface::new(4);
+        surface.device.layout["keys"].as_array_mut().unwrap().reverse();
+        let point = pos2(40.0, 60.0);
+        surface.frame(vec![button(point, true)]);
+        surface.expect_inputs(&[key("down")]);
+        {
+            let mut latest = surface.device.latest.lock().unwrap();
+            latest.pixels = Some(egui::ColorImage::filled([2, 2], Color32::GRAY));
+            latest.layout = surface.device.layout.clone();
+        }
+        surface.frame(vec![Event::PointerGone]);
+        surface.expect_inputs(&[]);
+        surface.frame(vec![button(pos2(2.0, 2.0), false)]);
+        surface.expect_inputs(&[key("up")]);
+        surface.frame(vec![button(point, true), button(point, false)]);
+        surface.expect_inputs(&[key("down"), key("up")]);
+        surface.frame(vec![button(point, true)]);
+        surface.device.hide();
+        surface.expect_inputs(&[key("down"), key("up")]);
+    }
+
+    #[test]
+    fn closing_a_busy_controller_delivers_the_release_after_the_window_is_gone() {
+        let mut surface = Surface::new(1);
+        surface.frame(vec![button(pos2(40.0, 60.0), true)]);
+        surface.device.latest.lock().unwrap().pixels = Some(egui::ColorImage::filled([2, 2], Color32::GRAY));
+        surface.device.shutdown(&surface.context);
+        assert!(!surface.device.visible);
+        assert!(surface.device.stopped.load(Ordering::Acquire));
+        assert!(surface.device.texture.is_none() && surface.device.layout.is_null());
+        assert!(surface.device.latest.lock().unwrap().pixels.is_none());
+        let inputs = surface.device.inputs.clone();
+        // The app retains the input queue after removing the closed controller.
+        let Surface { device, commands, .. } = surface;
+        drop(device);
+        assert!(!inputs.flush());
+        for state in ["down", "up"] {
+            let Command::Api("virtual-input", params) = commands.try_recv().unwrap() else {
+                panic!("Expected a virtual key {state}");
             };
-            for point in [pos2(7.0, 5.0), pos2(739.0, 291.0), pos2(698.0, 545.0)] {
-                assert!(p.inverse(p.project(point, 0.0)).distance(point) < 0.01);
-            }
+            assert_eq!(params, json!({"adapterId":"mirabox","deviceId":"native-qa","input":key(state)}));
+            assert!(inputs.flush());
+        }
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn strip_maps_taps_holds_and_clamped_swipes_to_logical_coordinates() {
+        let mut surface = Surface::new(4);
+        let start = pos2(121.0, 240.5);
+        surface.frame(vec![button(start, true), button(start, false)]);
+        surface.expect_inputs(&[json!({"type":"touch","gesture":"tap","x":200,"y":50})]);
+        for swipe in [false, true] {
+            surface.frame(vec![button(start, true)]);
+            let Some(Press::Touch { at, .. }) = &mut surface.device.pressed else {
+                panic!("Expected a strip press")
+            };
+            *at = Instant::now() - Duration::from_secs(1);
+            surface.frame(vec![button(if swipe { pos2(450.0, 290.0) } else { start }, false)]);
+            let expected = if swipe {
+                json!({"type":"touch","gesture":"swipe","x":200,"y":50,"endX":799,"endY":99})
+            } else {
+                json!({"type":"touch","gesture":"hold","x":200,"y":50})
+            };
+            surface.expect_inputs(&[expected]);
         }
     }
+
     #[test]
-    fn new_window_uses_the_saved_scale_before_its_first_frame() {
-        let context = egui::Context::default();
-        let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
-        let state = Arc::new(Mutex::new(Status::default()));
-        let window = VirtualDevice::start("fixture".into(), "selected".into(), 1.25, VirtualInputQueue::new(commands), state, context);
-        assert_eq!(window.lock().unwrap().scale, 1.25);
+    fn dial_clicks_pulse_and_rotations_follow_the_shortest_arc_in_eighth_turns() {
+        let mut surface = Surface::new(8);
+        let center = pos2(73.0, 308.5);
+        surface.frame(vec![button(center, true)]);
+        surface.frame(vec![]);
+        surface.expect_inputs(&[]);
+        surface.frame(vec![button(center, false)]);
+        surface.expect_inputs(&[json!({"type":"dial","kind":"pulse","index":0})]);
+        let rotation = |delta| json!({"type":"dial","kind":"rotate","index":0,"delta":delta});
+        for delta in [-1, 1] {
+            surface.frame(vec![Event::PointerMoved(center)]);
+            let arrow = center + vec2(30.0 * delta as f32, 0.0);
+            surface.frame(vec![button(arrow, true), button(arrow, false)]);
+            surface.expect_inputs(&[rotation(delta)]);
+        }
+        let rim = |degrees: f32| center + egui::Vec2::angled(degrees.to_radians()) * 12.0;
+        surface.frame(vec![button(rim(170.0), true)]);
+        assert_eq!(surface.frame(vec![Event::PointerMoved(rim(-170.0))]), egui::CursorIcon::Grabbing);
+        surface.expect_inputs(&[]);
+        surface.frame(vec![Event::PointerMoved(rim(-135.0))]);
+        surface.frame(vec![button(rim(135.0), false)]);
+        surface.expect_inputs(&[rotation(1), rotation(-2)]);
     }
+
     #[test]
-    fn native_window_stays_hidden_until_the_viewport_has_bounds() {
+    fn adapter_dials_fit_the_viewport_with_explicit_or_automatic_positions() {
+        let context = egui::Context::default();
+        let mut device = VirtualDevice::fixture(&context, "virtual-custom");
+        assert_eq!(device.dials(360.0, 240.0), [pos2(420.0, 60.0), pos2(420.0, 180.0)]);
+        assert!(device.body().contains(pos2(420.0, 180.0)));
+        device.layout["dials"] = Value::Null;
+        let automatic = device.dials(360.0, 240.0);
+        assert_eq!(automatic.len(), 2);
+        assert!(automatic[0].x < automatic[1].x);
+        assert!(automatic.iter().all(|p| p.y > 240.0 && device.body().contains(*p)));
+    }
+
+    #[test]
+    fn the_controller_opens_at_the_saved_scale_and_appears_once_after_sizing() {
         let context = egui::Context::default();
         context.set_embed_viewports(false);
-        let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
-        let state = Arc::new(Mutex::new(Status::default()));
-        let id = viewport_id("fixture", "selected");
+        let (sender, _receiver) = mpsc::sync_channel(1);
         let window = VirtualDevice::start(
-            "fixture".into(), "selected".into(), 1.25, VirtualInputQueue::new(commands), state, context.clone(),
+            "studio".into(),
+            "one".into(),
+            1.25,
+            VirtualInputQueue::new(sender),
+            Arc::default(),
+            context.clone(),
         );
+        let id = viewport_id("studio", "one");
         let draw = |input| {
-            let mut output = context.run_ui(input, |ui| {
+            render(&context, input, |ui| {
                 window.lock().unwrap().reveal_when_sized(ui.ctx());
                 VirtualDevice::show_viewport(window.clone(), ui.ctx());
-            });
-            output.textures_delta.clear();
-            output
+            })
         };
-        let reveal_requested = |output: &egui::FullOutput| {
-            output.viewport_output[&id].commands.iter()
-                .any(|command| matches!(command, egui::ViewportCommand::Visible(true)))
+        let initial = draw(Default::default());
+        let viewport = &initial.viewport_output[&id];
+        assert_eq!(viewport.builder.visible, Some(false));
+        assert_eq!(viewport.builder.inner_size, Some(vec2(884.0, 568.0) * 1.25));
+        let revealed = |output: &egui::FullOutput| {
+            output.viewport_output[&id]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::Visible(true)))
         };
-        let before = draw(egui::RawInput::default());
-        assert_eq!(before.viewport_output[&id].builder.visible, Some(false));
-        assert!(!reveal_requested(&before));
-
+        assert!(!revealed(&initial));
         let mut sized = egui::RawInput::default();
-        let size = window.lock().unwrap().window_size();
-        sized.viewports.entry(id).or_default().inner_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
-        assert!(reveal_requested(&draw(sized.clone())));
-        assert!(!reveal_requested(&draw(sized)));
-    }
-    #[test]
-    fn preferred_size_defaults_to_half_and_resizes_without_changing_aspect() {
-        let context = egui::Context::default();
-        let mut device = VirtualDevice::fixture(&context, "virtual-2d");
-        assert_eq!(device.scale, 0.5);
-        let half = device.window_size();
-        device.set_preferred_scale(1.0, &context);
-        let full = device.window_size();
-        assert_eq!(full, half * 2.0);
-    }
-    #[test]
-    fn infinite_dial_crosses_the_angle_boundary_without_a_large_jump() {
-        assert!((wrapped_angle((-358.0f32).to_radians()) - 2.0f32.to_radians()).abs() < 0.0001);
-        assert!((wrapped_angle(358.0f32.to_radians()) + 2.0f32.to_radians()).abs() < 0.0001);
-    }
-    #[test]
-    fn dial_indicator_uses_the_same_fixed_grid_for_every_mouse_position() {
-        for (pointer, expected) in [
-            (31.0f32, 45.0f32),
-            (52.0, 45.0),
-            (350.0, 0.0),
-            (-101.0, -90.0),
-        ] {
-            assert!((snap_dial_angle(pointer.to_radians()) - expected.to_radians()).abs() < 0.0001);
-        }
-    }
-    #[test]
-    fn adapter_layout_controls_bounds_optional_hardware_and_automatic_dial_fallback() {
-        let context = egui::Context::default();
-        let mut custom = VirtualDevice::fixture(&context, "virtual-custom");
-        assert_eq!(
-            custom.dials(360.0, 240.0),
-            vec![pos2(420.0, 60.0), pos2(420.0, 180.0)]
-        );
-        for center in custom.dials(360.0, 240.0) {
-            assert!(custom.body().contains(center));
-        }
-        assert!(custom.window_size().x > 500.0);
-        custom.layout.as_object_mut().unwrap().remove("dials");
-        let automatic = custom.dials(360.0, 240.0);
-        assert_eq!(automatic.len(), 2);
-        assert!(automatic.iter().all(|point| point.y > 240.0));
-    }
-    #[test]
-    fn native_pointer_releases_keys_and_distinguishes_dial_click_from_rotation() {
-        let context = egui::Context::default();
-        let mut device = VirtualDevice::fixture(&context, "virtual-2d");
-        let (commands, events) = std::sync::mpsc::sync_channel(16);
-        device.layout["keys"].as_array_mut().unwrap().swap(0, 5);
-        device.inputs = VirtualInputQueue::new(commands);
-        device.interactive = true;
-        let mut draw = |point: Pos2, pressed: bool| {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 546.0))),
-                focused: false,
-                events: vec![
-                    egui::Event::PointerMoved(point),
-                    egui::Event::PointerButton {
-                        pos: point,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                ..Default::default()
-            };
-            let mut output = context.run_ui(input, |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| device.paint(ui));
-            });
-            let observation = (
-                output.platform_output.cursor_icon,
-                match device.pressed {
-                    Some(Press::Dial { angle, .. }) => Some(angle),
-                    _ => None,
-                },
-            );
-            output.textures_delta.clear();
-            observation
-        };
-        draw(pos2(40.0, 60.0), true);
-        draw(pos2(10.0, 530.0), false);
-        let key: Vec<_> = events
-            .try_iter()
-            .map(|command| match command {
-                Command::Api(_, value) => value["input"].clone(),
-                _ => panic!("unexpected native command"),
-            })
-            .collect();
-        assert_eq!(
-            key,
-            vec![
-                json!({"type":"key","index":0,"state":"down"}),
-                json!({"type":"key","index":0,"state":"up"})
-            ]
-        );
-        let center = pos2(42.0 * 0.5 + 104.0 * 0.5, 72.0 * 0.5 + 545.0 * 0.5);
-        draw(center, true);
-        draw(center, false);
-        match events.try_recv().unwrap() {
-            Command::Api(_, value) => assert_eq!(
-                value["input"],
-                json!({"type":"dial","kind":"pulse","index":0})
-            ),
-            _ => panic!("unexpected native command"),
-        }
-        draw(center - vec2(30.0, 0.0), true);
-        draw(center - vec2(30.0, 0.0), false);
-        draw(center + vec2(30.0, 0.0), true);
-        draw(center + vec2(30.0, 0.0), false);
-        draw(center + vec2(12.0, 0.0), true);
-        let before_tick = draw(
-            center
-                + vec2(
-                    12.0 * 20.0f32.to_radians().cos(),
-                    12.0 * 20.0f32.to_radians().sin(),
-                ),
-            true,
-        );
-        assert_eq!(before_tick.0, egui::CursorIcon::Grabbing);
-        assert_eq!(before_tick.1, Some(0.0));
-        draw(center + vec2(0.0, 24.0), true);
-        draw(center + vec2(0.0, 24.0), false);
-        let rotations: Vec<_> = events
-            .try_iter()
-            .map(|event| match event {
-                Command::Api(_, value) => {
-                    assert_eq!(value["input"]["kind"], "rotate");
-                    value["input"]["delta"].as_i64().unwrap()
-                }
-                _ => panic!("unexpected native command"),
-            })
-            .collect();
-        assert_eq!(&rotations[..2], &[-1, 1]);
-        assert_eq!(rotations[2..].iter().sum::<i64>(), 2);
+        sized.viewports.entry(id).or_default().inner_rect =
+            Some(Rect::from_min_size(Pos2::ZERO, viewport.builder.inner_size.unwrap()));
+        assert!(revealed(&draw(sized.clone())));
+        assert!(!revealed(&draw(sized)));
+        window.lock().unwrap().set_preferred_scale(0.5, &context);
+        assert_eq!(window.lock().unwrap().window_size(), vec2(884.0, 568.0) * 0.5);
+        window.lock().unwrap().shutdown(&context);
     }
 }

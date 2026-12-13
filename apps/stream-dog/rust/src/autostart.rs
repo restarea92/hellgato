@@ -59,41 +59,26 @@ pub fn configure(_: Option<bool>) -> Result<bool, String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
-    };
-
-    struct TestFolder(PathBuf);
-    impl Drop for TestFolder {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(self.0.join("Hellgato Stream Dog.lnk"));
-            let _ = fs::remove_dir(&self.0);
-        }
-    }
 
     #[test]
-    fn reads_enables_and_removes_only_the_owned_startup_shortcut() {
-        let folder = TestFolder(std::env::temp_dir().join(format!(
-            "hellgato-startup-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
-        )));
-        fs::create_dir(&folder.0).unwrap();
+    fn startup_preference_cannot_replace_or_remove_another_installations_shortcut() {
+        let temp = crate::directory::Directory::new();
+        let directory = temp.0.as_path();
         let target = std::env::current_exe().unwrap();
-        let other = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
-        let update = |enabled| shortcut(&target, enabled, Some(&folder.0));
-
-        assert_eq!(update(None), Ok(false));
-        assert_eq!(update(Some(true)), Ok(true));
-        assert_eq!(update(None), Ok(true));
-        let path = folder.0.join("Hellgato Stream Dog.lnk");
-        let original = fs::read(&path).unwrap();
-        assert!(shortcut(&other, Some(false), Some(&folder.0)).is_err());
-        assert!(shortcut(&other, Some(true), Some(&folder.0)).is_err());
-        assert_eq!(fs::read(&path).unwrap(), original);
-        assert_eq!(update(Some(false)), Ok(false));
-        assert_eq!(update(None), Ok(false));
+        let other =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+        let preference = |enabled| shortcut(&target, enabled, Some(directory));
+        assert_eq!(preference(None), Ok(false));
+        assert_eq!(preference(Some(true)), Ok(true));
+        let path = directory.join("Hellgato Stream Dog.lnk");
+        let original = std::fs::read(&path).unwrap();
+        for enabled in [Some(true), Some(false)] {
+            assert!(shortcut(&other, enabled, Some(directory)).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+        assert_eq!(preference(None), Ok(true));
+        assert_eq!(preference(Some(false)), Ok(false));
+        assert_eq!(preference(None), Ok(false));
+        assert!(!path.exists());
     }
 }

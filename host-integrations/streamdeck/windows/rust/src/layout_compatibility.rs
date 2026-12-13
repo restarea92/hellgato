@@ -184,160 +184,136 @@ pub fn check(image: &[u8], plan: &[u8]) -> Result<LayoutCompatibility> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        prepare::prepare_bundled_layout,
+        directory::Directory, test_files::files,
+    };
+    use serde_json::json;
+    use std::fs;
 
-    const PE: usize = 0x80;
-    const OPTIONAL: usize = PE + 24;
-    const SECTION: usize = OPTIONAL + 112;
-    const RAW: usize = 0x200;
-    const RVA: u32 = 0x1000;
+    const SECTION_TABLE: usize = 64 + 24 + 112;
+    const SECTION_ADDRESS: u32 = 0x1000;
+    const FILE_OFFSET: usize = 256;
 
-    fn write32(data: &mut [u8], offset: usize, value: u32) {
-        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    fn field(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    fn image() -> Vec<u8> {
-        let mut data = vec![0; RAW + 64];
-        data[..2].copy_from_slice(b"MZ");
-        write32(&mut data, 0x3c, PE as u32);
-        data[PE..PE + 4].copy_from_slice(b"PE\0\0");
-        data[PE + 4..PE + 6].copy_from_slice(&0x8664u16.to_le_bytes());
-        data[PE + 6] = 1;
-        data[PE + 20] = 112;
-        data[OPTIONAL..OPTIONAL + 2].copy_from_slice(&0x20bu16.to_le_bytes());
-        write32(&mut data, OPTIONAL + 56, 0x2000);
-        write32(&mut data, OPTIONAL + 60, RAW as u32);
-        write32(&mut data, SECTION + 8, 0x100);
-        write32(&mut data, SECTION + 12, RVA);
-        write32(&mut data, SECTION + 16, 64);
-        write32(&mut data, SECTION + 20, RAW as u32);
-        data[RAW..RAW + 3].copy_from_slice(b"abc");
-        data[RAW + 16..RAW + 19].copy_from_slice(b"xyz");
-        data
+    fn editor_image() -> Vec<u8> {
+        let mut image = vec![0; FILE_OFFSET + 8];
+        image[..2].copy_from_slice(b"MZ");
+        field(&mut image, 60, 64);
+        let header = &mut image[64..];
+        header[..4].copy_from_slice(b"PE\0\0");
+        header[4..6].copy_from_slice(&0x8664u16.to_le_bytes());
+        header[6] = 1;
+        header[20] = 112;
+        header[24..26].copy_from_slice(&0x20bu16.to_le_bytes());
+        field(header, 24 + 56, 0x2000);
+        field(header, 24 + 60, FILE_OFFSET as u32);
+        field(&mut image, SECTION_TABLE + 8, 16);
+        field(&mut image, SECTION_TABLE + 12, SECTION_ADDRESS);
+        field(&mut image, SECTION_TABLE + 16, 8);
+        field(&mut image, SECTION_TABLE + 20, FILE_OFFSET as u32);
+        image[FILE_OFFSET..].copy_from_slice(b"abcdefgh");
+        image
     }
 
-    fn plan(guard: u32, original: u32) -> Vec<u8> {
-        let mut data = b"HGSTART1".to_vec();
-        data.extend(1u32.to_le_bytes());
-        data.extend(0x2000u32.to_le_bytes());
-        data.resize(68, 0);
-        for n in [1u32, guard, 3] {
-            data.extend(n.to_le_bytes());
+    fn comparison_plan(address: u32, original: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 68];
+        bytes[..8].copy_from_slice(b"HGSTART1");
+        field(&mut bytes, 8, 1);
+        field(&mut bytes, 12, 0x2000);
+        for value in [1u32, 0, 2] {
+            bytes.extend(value.to_le_bytes());
         }
-        data.extend(b"abc");
-        data.extend(1u32.to_le_bytes());
-        data.push(0);
-        for n in [0, 1, original, 3] {
-            data.extend(n.to_le_bytes());
+        bytes.extend(b"MZ");
+        bytes.extend(1u32.to_le_bytes());
+        bytes.push(0);
+        for value in [0, 1, address, original.len() as u32] {
+            bytes.extend(value.to_le_bytes());
         }
-        data.extend(b"xyz");
-        data.extend(b"XYZ");
-        data.extend(0u32.to_le_bytes());
-        data
+        bytes.extend(original);
+        bytes.resize(bytes.len() + original.len() + 4, 0);
+        bytes
     }
 
     #[test]
-    fn counts_only_original_bytes_at_their_file_backed_positions() {
-        let mut data = image();
-        let plan = plan(RVA, RVA + 16);
+    fn compatibility_counts_only_bytes_backed_by_the_original_file_at_the_requested_location() {
+        let mut image = editor_image();
+        image.extend(b"overlay");
+        for (address, original, matched) in [
+            (SECTION_ADDRESS, b"abc".as_slice(), 2),
+            (SECTION_ADDRESS + 1, b"abc", 1),
+            (SECTION_ADDRESS + 7, b"hov", 1),
+            (SECTION_ADDRESS + 8, &[0], 1),
+            (SECTION_ADDRESS + 8, b"overlay", 1),
+        ] {
+            assert_eq!(
+                check(&image, &comparison_plan(address, original)).unwrap(),
+                LayoutCompatibility { matched, total: 2 }
+            );
+        }
+        field(&mut image, SECTION_TABLE + 8, 2);
         assert_eq!(
-            check(&data, &plan).unwrap(),
-            LayoutCompatibility {
-                matched: 2,
-                total: 2
-            }
+            check(&image, &comparison_plan(SECTION_ADDRESS, b"abc"))
+                .unwrap()
+                .matched,
+            1
         );
-        data[RAW + 16..RAW + 19].copy_from_slice(b"XYZ");
-        data[RAW + 32..RAW + 35].copy_from_slice(b"xyz");
-        assert_eq!(
-            check(&data, &plan).unwrap(),
-            LayoutCompatibility {
-                matched: 1,
-                total: 2
-            }
-        );
-        data[RAW] ^= 1;
-        assert_eq!(check(&data, &plan).unwrap().matched, 0);
     }
 
     #[test]
-    fn virtual_zero_fill_padding_and_overlay_cannot_match() {
-        let mut data = image();
-        data.resize(RAW + 256, 0);
-        let mut plan = plan(RVA + 63, RVA + 64);
-        plan[80..83].fill(0);
-        let original = plan.len() - 10;
-        plan[original..original + 3].fill(0);
-        assert_eq!(check(&data, &plan).unwrap().matched, 0);
-        write32(&mut data, SECTION + 8, 32);
-        write32(&mut data, SECTION + 16, 256);
-        assert_eq!(check(&data, &plan).unwrap().matched, 0);
-    }
-
-    #[test]
-    fn rejects_truncated_files_and_invalid_plan_sizes() {
-        let data = image();
-        let p = plan(RVA, RVA + 16);
-        for len in 0..data.len() {
-            assert!(check(&data[..len], &p).is_err());
+    fn the_report_distinguishes_incomplete_images_from_incomplete_or_invalid_plans() {
+        let image = editor_image();
+        let plan = comparison_plan(SECTION_ADDRESS, b"a");
+        for length in 0..image.len() {
+            assert_eq!(
+                check(&image[..length], &plan).unwrap_err().code,
+                "HOST_FILE"
+            );
         }
-        for len in 0..p.len() {
-            assert!(check(&data, &p[..len]).is_err());
+        for length in 0..plan.len() {
+            assert_eq!(
+                check(&image, &plan[..length]).unwrap_err().code,
+                "HOST_PLAN"
+            );
         }
-        let mut extra = p.clone();
+        let mut extra = plan.clone();
         extra.push(0);
-        assert!(check(&data, &extra).is_err());
-        for (index, value) in [(8, 2), (12, 1), (68, u32::MAX), (76, 0), (76, u32::MAX)] {
-            let mut changed = p.clone();
-            write32(&mut changed, index, value);
-            assert!(check(&data, &changed).is_err());
+        assert_eq!(check(&image, &extra).unwrap_err().code, "HOST_PLAN");
+        for (offset, invalid) in [(8, 2), (12, 0), (68, 0), (76, u32::MAX)] {
+            let mut corrupt = plan.clone();
+            field(&mut corrupt, offset, invalid);
+            assert_eq!(check(&image, &corrupt).unwrap_err().code, "HOST_PLAN");
         }
-        let mut data = data;
-        write32(&mut data, SECTION + 20, u32::MAX);
-        assert!(check(&data, &p).is_err());
     }
 
     #[test]
-    fn bundled_preparation_requires_the_candidate_digest_even_when_all_originals_match() {
-        use crate::prepare::prepare_bundled_layout;
-        use serde_json::json;
-        use sha2::{Digest, Sha256};
-        use std::{
-            fs,
-            time::{SystemTime, UNIX_EPOCH},
-        };
-
-        let temp = std::env::temp_dir().canonicalize().unwrap();
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = temp.join(format!(
-            "hellgato-compatibility-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir(&root).unwrap();
-        let host_dir = root.join("host");
-        fs::create_dir(&host_dir).unwrap();
-        let executable = host_dir.join("StreamDeck.exe");
-        let proxy = root.join("fixture-proxy");
-        let bundle_plan = root.join("fixture-plan");
-        fs::write(&proxy, b"MZ\0HellgatoStartupIdentity").unwrap();
-
-        let mut candidate = image();
-        let reference = Sha256::digest(&candidate);
-        let expected = format!("{reference:x}");
-        let mut bundled = plan(RVA, RVA + 16);
-        bundled[36..68].copy_from_slice(&reference);
-        fs::write(&bundle_plan, &bundled).unwrap();
-        candidate[RAW + 50] ^= 1;
-        let prepare =
-            || prepare_bundled_layout(&executable, &expected, &proxy, &bundle_plan, None).unwrap();
+    fn compatibility_is_reported_without_installing_files_for_an_unrecognized_editor() {
+        let temp = Directory::new();
+        let host = temp.0.join("editor");
+        fs::create_dir(&host).unwrap();
+        let executable = host.join("StreamDeck.exe");
+        let source = temp.0.join("reference.plan");
+        let plan = comparison_plan(SECTION_ADDRESS, b"abc");
+        fs::write(&source, &plan).unwrap();
+        fs::write(host.join("profile.json"), b"user settings").unwrap();
+        let mut image = editor_image();
         for matched in [2, 1] {
             if matched == 1 {
-                candidate[RAW + 16] ^= 1;
+                image[FILE_OFFSET] = b'x';
             }
-            fs::write(&executable, &candidate).unwrap();
-            let result = prepare();
+            fs::write(&executable, &image).unwrap();
+            let expected = files(&host);
+            let result = prepare_bundled_layout(
+                &executable,
+                &"0".repeat(64),
+                &temp.0.join("absent-proxy"),
+                &source,
+                None,
+            )
+            .unwrap();
             assert_eq!(result["prepared"], false);
             assert_eq!(result["changed"], false);
             assert_eq!(
@@ -346,25 +322,9 @@ mod tests {
             );
             assert!(result["discoveryError"]
                 .as_str()
-                .is_some_and(|message| !message.is_empty()));
-            assert_eq!(fs::read_dir(&host_dir).unwrap().count(), 1);
-            assert_eq!(fs::read(&executable).unwrap(), candidate);
-            assert_eq!(fs::read(&bundle_plan).unwrap(), bundled);
+                .is_some_and(|error| !error.is_empty()));
+            assert_eq!(files(&host), expected);
+            assert_eq!(fs::read(&source).unwrap(), plan);
         }
-
-        candidate[RAW + 16] ^= 1;
-        fs::write(&executable, &candidate).unwrap();
-        bundled[36..68].copy_from_slice(&Sha256::digest(&candidate));
-        fs::write(&bundle_plan, &bundled).unwrap();
-        assert_eq!(prepare(), json!({"prepared":true,"changed":true}));
-        assert_eq!(fs::read(&executable).unwrap(), candidate);
-        assert_eq!(
-            fs::read(host_dir.join("HellgatoStartup.plan")).unwrap(),
-            bundled
-        );
-        assert_eq!(prepare(), json!({"prepared":true,"changed":false}));
-
-        assert_eq!(root.canonicalize().unwrap().parent(), Some(temp.as_path()));
-        fs::remove_dir_all(root).unwrap();
     }
 }

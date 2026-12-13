@@ -106,21 +106,69 @@ pub fn attach(_: &Path, _: &str, _: &Path, _: &Path) -> Result<serde_json::Value
 }
 
 #[cfg(test)]
+#[path = "../../../../../test/support/directory.rs"]
+mod directory;
+
+#[cfg(test)]
+mod test_files {
+    use std::{collections::BTreeMap, fs, path::Path};
+
+    pub(crate) fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().into_string().unwrap(),
+                    fs::read(entry.path()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn lock_for_reading(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
     #[test]
-    fn native_config_requires_loopback_and_one_named_virtual_device() {
-        let valid = serde_json::json!({"endpoint":"http://127.0.0.1:5345","token":"a".repeat(64),"serial":"HGMOCK000003","autoReconnect":true});
-        assert!(validate_native_config(&valid).is_ok());
-        for (key, replacement) in [
-            ("endpoint", serde_json::json!("http://example.com:5345")),
-            ("serial", serde_json::json!("other")),
-            ("autoReconnect", serde_json::json!(1)),
-            ("token", serde_json::json!("short")),
+    fn local_configuration_accepts_optional_reconnect_and_bounded_tokens() {
+        let config = json!({"endpoint":"http://127.0.0.1:5345","serial":"HGMOCK000012","token":"x".repeat(32)});
+        validate_native_config(&config).unwrap();
+        let mut configured = config.clone();
+        configured["token"] = json!("x".repeat(256));
+        for reconnect in [true, false] {
+            configured["autoReconnect"] = json!(reconnect);
+            validate_native_config(&configured).unwrap();
+        }
+        for (field, value) in [
+            ("endpoint", json!("http://example.invalid:5345")),
+            ("serial", json!("HGMOCK00001x")),
+            ("serial", json!("HGMOCK0000001")),
+            ("token", json!("x".repeat(31))),
+            ("token", json!("x".repeat(257))),
+            ("token", json!(format!("{}\t", "x".repeat(32)))),
+            ("autoReconnect", json!("false")),
         ] {
-            let mut changed = valid.clone();
-            changed[key] = replacement;
-            assert!(validate_native_config(&changed).is_err());
+            let mut invalid = config.clone();
+            invalid[field] = value;
+            assert_eq!(
+                validate_native_config(&invalid).unwrap_err().code,
+                "HOST_CONFIG",
+                "{field}"
+            );
         }
     }
 }

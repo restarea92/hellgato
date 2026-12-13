@@ -318,21 +318,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shutdown_takes_priority_when_the_command_queue_is_full() {
+    fn latency_belongs_to_one_visible_device_and_one_observation() {
+        let mut watch = StreamWatch::default();
+        let mut active = None;
+        let target = json!({"adapterId":"left","deviceId":"shared"});
+        let device = json!({"adapterId":"left","id":"shared"});
+        let session = json!({"streamLatencyMs":7.5,"streamLatencyValidForMs":250});
+        watch.set_visible(Some(target.clone()));
+        assert_eq!(watch.poll(&mut active), Some(target.clone()));
+        let generation = active.unwrap();
+        watch.sampled_poll = Some((generation, Instant::now()));
+        watch.set_visible(Some(target.clone()));
+        assert_eq!(watch.latency_for(&device, &session), Some(7.5));
+        for other in [json!({"adapterId":"right","id":"shared"}), json!({"adapterId":"left","id":"other"})] {
+            assert_eq!(watch.latency_for(&other, &session), None);
+        }
+        assert_eq!(watch.latency_for(&device, &json!({"streamLatencyMs":7.5})), None);
+        watch.sampled_poll = Some((generation, Instant::now() - Duration::from_millis(251)));
+        assert_eq!(watch.latency_for(&device, &session), None);
+
+        watch.sampled_poll = Some((generation, Instant::now()));
+        watch.set_visible(None);
+        watch.set_visible(Some(target.clone()));
+        assert_eq!(watch.poll(&mut active), Some(json!({})));
+        assert_eq!(watch.poll(&mut active), Some(target));
+        assert_eq!(watch.latency_for(&device, &session), None);
+
+        watch.visible.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(2);
+        assert_eq!(watch.poll(&mut active), Some(json!({})));
+        assert_eq!(watch.poll(&mut active), None);
+    }
+
+    #[test]
+    fn quit_preempts_pending_work_even_when_the_queue_is_full() {
         let (commands, receiver) = mpsc::sync_channel(1);
         let backend = Backend {
             commands,
-            shutdown_requested: Arc::new(AtomicBool::new(false)),
-            state: Arc::new(Mutex::new(Status::default())),
             opened_virtuals: mpsc::channel().1,
+            state: Arc::default(),
+            shutdown_requested: Arc::default(),
         };
-        let worker = CommandReceiver {
-            receiver,
-            shutdown_requested: backend.shutdown_requested.clone(),
-        };
+        let worker = CommandReceiver { receiver, shutdown_requested: backend.shutdown_requested.clone() };
         backend.send(Command::PrepareHost);
         backend.shutdown();
-
         assert!(matches!(worker.recv_timeout(Duration::ZERO), Ok(Command::Shutdown)));
         assert!(backend.state.lock().unwrap().error.is_empty());
     }

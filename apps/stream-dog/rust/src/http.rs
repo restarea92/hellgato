@@ -113,74 +113,68 @@ fn read_response(stream: impl Read) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
     #[test]
-    fn endpoints_are_numeric_loopback_only() {
-        assert_eq!(address("http://127.0.0.1:5345").unwrap(), "127.0.0.1:5345");
-        for value in [
-            "http://example.com:5345",
-            "http://127.0.0.1:5345/",
+    fn runtime_endpoints_require_a_numeric_loopback_address_and_a_valid_port() {
+        assert_eq!(address("http://127.0.0.1:65535").unwrap(), "127.0.0.1:65535");
+        for endpoint in [
+            "http://localhost:80",
+            "https://127.0.0.1:80",
+            "http://192.0.2.1:80",
             "http://127.0.0.1:0",
             "http://127.0.0.1:65536",
+            "http://127.0.0.1:80/path",
         ] {
-            assert!(address(value).is_err());
+            assert!(address(endpoint).is_err(), "{endpoint}");
         }
     }
 
     #[test]
-    fn complete_responses_do_not_wait_for_connection_close() {
-        struct ResetAfterBody(std::io::Cursor<Vec<u8>>);
-        impl Read for ResetAfterBody {
-            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                if self.0.position() == self.0.get_ref().len() as u64 {
-                    return Err(std::io::ErrorKind::ConnectionReset.into());
-                }
-                self.0.read(buffer)
-            }
-        }
-        let bytes = b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
-        assert_eq!(
-            read_response(ResetAfterBody(std::io::Cursor::new(bytes.to_vec()))).unwrap(),
-            serde_json::json!({"ok":true})
-        );
-        for bytes in [
-            b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{}".as_slice(),
-            b"HTTP/1.1 200 OK\r\nContent-Length: 9999999\r\n\r\n{}".as_slice(),
-            b"HTTP/1.1 200 OK\r\n\r\n{}".as_slice(),
-        ] {
-            assert!(read_response(std::io::Cursor::new(bytes)).is_err());
-        }
-    }
-
-    #[test]
-    fn a_live_connection_can_finish_one_response_before_eof() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    fn a_command_sends_credentials_and_completes_on_a_framed_keep_alive_reply() {
+        use std::{io::BufRead, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let params = json!({"adapterId":"reader","deviceId":"one"});
+        let expected = json!({"action":"connect-device","params":params});
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                socket.read_exact(&mut byte).unwrap();
-                headers.push(byte[0]);
-            }
-            socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
-                .unwrap();
-            let mut byte = [0];
-            // Windows can report a client close as a reset rather than EOF.
-            match socket.read(&mut byte) {
-                Ok(0) => {},
-                Err(error) if error.kind()==std::io::ErrorKind::ConnectionReset => {},
-                result => panic!("Client did not close the completed response: {result:?}"),
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut headers = (&mut reader).lines().map(Result::unwrap).take_while(|line| !line.is_empty());
+            assert_eq!(headers.next().unwrap(), "POST /api/command HTTP/1.1");
+            let headers: Vec<_> = headers.collect();
+            assert!(headers.iter().any(|line| line == "Authorization: Bearer desktop-token"));
+            let length = headers.iter().find_map(|line| line.strip_prefix("Content-Length: ")).unwrap();
+            let mut body = vec![0; length.parse().unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncOnTeNt-LeNgTh: 4\r\n\r\ntrue").unwrap();
+            // Keep the response open until the client finishes reading its declared body.
+            match socket.read(&mut [0]) {
+                Ok(0) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                other => panic!("Expected the client to close: {other:?}"),
             }
         });
-        assert_eq!(
-            request(&endpoint, "fixture-token", None).unwrap(),
-            serde_json::json!({"ok":true})
-        );
+        assert_eq!(request(&endpoint, "desktop-token", Some(("connect-device", &params))).unwrap(), true);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn only_one_complete_bounded_json_body_is_accepted() {
+        for (headers, body) in [
+            ("", "{}"),
+            ("Content-Length: 2\r\ncontent-length: 2", "{}"),
+            ("Content-Length: 3", "{}"),
+            ("Content-Length: 9999999", "{}"),
+            ("Content-Length: nope", "{}"),
+            ("Content-Length: 4", "oops"),
+        ] {
+            let reply = format!("HTTP/1.1 200 OK\r\n{headers}\r\n\r\n{body}");
+            assert!(read_response(reply.as_bytes()).is_err(), "{headers}");
+        }
+        let reply = b"HTTP/1.1 409 Conflict\r\nContent-Length: 16\r\n\r\n{\"error\":\"busy\"}";
+        assert_eq!(read_response(reply.as_slice()), Err("busy".into()));
     }
 }
