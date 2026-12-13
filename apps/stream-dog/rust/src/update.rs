@@ -312,117 +312,74 @@ fn run_installer(_: &Path) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use CheckSource::{Manual, Startup};
 
-    fn release(version: &str) -> Release {
-        Release {
-            version: version.into(),
-            sha256: "a".repeat(64),
-            size: 100,
-        }
-    }
-
-    fn complete_check(updater: &mut Updater, result: Result<ResultMessage, &'static str>) {
+    fn pending(
+        directory: &Path,
+        source: CheckSource,
+    ) -> (Updater, mpsc::Sender<Result<ResultMessage, &'static str>>) {
+        let mut updater = Updater::new(PathBuf::new(), directory.to_owned());
         let (sender, receiver) = mpsc::channel();
+        updater.state = State::Checking(source);
         updater.result = Some(receiver);
-        sender.send(result).unwrap();
-        updater.poll();
-        assert!(updater.result.is_none());
+        (updater, sender)
     }
 
-    #[test]
-    fn manual_check_results_are_ready_without_drawing_the_dialog() {
-        let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
-        updater.state = State::Checking(CheckSource::Manual);
-        complete_check(&mut updater, Ok(ResultMessage::Checked(None)));
-        assert!(matches!(updater.state, State::Latest));
-
-        updater.state = State::Checking(CheckSource::Manual);
-        complete_check(
-            &mut updater,
-            Ok(ResultMessage::Checked(Some(release("1.2.3")))),
-        );
-        assert!(
-            matches!(updater.state, State::Found(release, CheckSource::Manual) if release.version == "1.2.3")
-        );
-
-        updater.state = State::Checking(CheckSource::Manual);
-        complete_check(&mut updater, Err("offline"));
-        assert!(matches!(updater.state, State::Failed("offline")));
-    }
-
-    fn shows_modal(updater: &mut Updater, visible: bool) -> bool {
+    fn modal_visible(updater: &mut Updater, visible: bool) -> bool {
         let context = egui::Context::default();
-        let mut output = context.run_ui(Default::default(), |ui| updater.show(ui.ctx(), visible));
-        output.textures_delta.clear();
+        crate::test_support::render(&context, Default::default(), |ui| updater.show(ui.ctx(), visible));
         context.memory(|memory| memory.top_modal_layer().is_some())
     }
 
     #[test]
-    fn startup_offers_each_release_once_when_visible() {
-        let directory = std::env::temp_dir().join(format!(
-            "hellgato-update-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
-        let checked = |source, version| {
-            let mut updater = Updater::new(PathBuf::new(), directory.clone());
-            updater.state = State::Checking(source);
-            complete_check(
-                &mut updater,
-                Ok(ResultMessage::Checked(Some(release(version)))),
-            );
-            updater
-        };
-
-        let mut first = checked(CheckSource::Startup, "1.2.3");
-        assert!(!shows_modal(&mut first, false));
-        assert!(!directory.exists());
-        assert!(shows_modal(&mut first, true));
-        assert!(first.result.is_none());
-
-        assert!(!shows_modal(
-            &mut checked(CheckSource::Startup, "1.2.3"),
-            true
-        ));
-        assert!(shows_modal(
-            &mut checked(CheckSource::Manual, "1.2.3"),
-            true
-        ));
-        assert!(shows_modal(
-            &mut checked(CheckSource::Startup, "1.2.4"),
-            true
-        ));
-
-        fs::remove_dir_all(&directory).unwrap();
-        fs::write(&directory, b"unavailable prompt storage").unwrap();
-        assert!(shows_modal(
-            &mut checked(CheckSource::Startup, "1.2.5"),
-            true
-        ));
-        fs::remove_file(directory).unwrap();
+    fn manual_checks_report_completion_and_take_over_the_pending_startup_worker() {
+        for manual in [false, true] {
+            for error in [None, Some("offline")] {
+                let (mut updater, worker) = pending(Path::new(""), Startup);
+                assert!(!modal_visible(&mut updater, true));
+                if manual {
+                    updater.check(&egui::Context::default(), Manual);
+                    assert!(modal_visible(&mut updater, true));
+                }
+                worker
+                    .send(match error {
+                        None => Ok(ResultMessage::Checked(None)),
+                        Some(message) => Err(message),
+                    })
+                    .unwrap();
+                updater.poll();
+                assert!(matches!(
+                    (manual, error, &updater.state),
+                    (false, _, State::Idle)
+                        | (true, None, State::Latest)
+                        | (true, Some("offline"), State::Failed("offline"))
+                ));
+                assert_eq!(modal_visible(&mut updater, true), manual);
+            }
+        }
     }
 
     #[test]
-    fn startup_checks_are_quiet_and_manual_checks_can_take_over() {
-        let context = egui::Context::default();
-        let mut updater = Updater::new(PathBuf::new(), PathBuf::new());
-        updater.state = State::Checking(CheckSource::Startup);
-        assert!(!shows_modal(&mut updater, true));
-        complete_check(&mut updater, Err("offline"));
-        assert!(matches!(updater.state, State::Idle));
-        updater.state = State::Checking(CheckSource::Startup);
-        complete_check(&mut updater, Ok(ResultMessage::Checked(None)));
-        assert!(matches!(updater.state, State::Idle));
-
-        updater.state = State::Checking(CheckSource::Startup);
-        let (sender, receiver) = mpsc::channel();
-        updater.result = Some(receiver);
-        updater.check(&context, CheckSource::Manual);
-        sender.send(Err("offline")).unwrap();
-        updater.poll();
-        assert!(matches!(updater.state, State::Failed("offline")));
+    fn an_offer_is_recorded_when_shown_and_manual_checks_can_reopen_it() {
+        let temp = crate::directory::Directory::new();
+        let directory = temp.0.as_path();
+        let offer = |directory: &Path, version: &str, source| {
+            let (mut updater, worker) = pending(directory, source);
+            let release = Release { version: version.into(), sha256: "a".repeat(64), size: 10 };
+            worker.send(Ok(ResultMessage::Checked(Some(release)))).unwrap();
+            updater.poll();
+            assert!(matches!(&updater.state, State::Found(release, _) if release.version == version));
+            updater
+        };
+        let mut first = offer(directory, "2.0", Startup);
+        assert!(!modal_visible(&mut first, false));
+        assert_eq!(fs::read_dir(directory).unwrap().count(), 0);
+        assert!(modal_visible(&mut first, true));
+        assert!(!modal_visible(&mut offer(directory, "2.0", Startup), true));
+        assert!(modal_visible(&mut offer(directory, "2.0", Manual), true));
+        assert!(modal_visible(&mut offer(directory, "2.1", Startup), true));
+        let blocked = directory.join("file");
+        fs::write(&blocked, b"").unwrap();
+        assert!(modal_visible(&mut offer(&blocked, "2.2", Startup), true));
     }
 }

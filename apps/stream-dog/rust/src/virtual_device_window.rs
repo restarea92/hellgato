@@ -196,67 +196,69 @@ impl Drop for Drag {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetForegroundWindow, GetLayeredWindowAttributes,
-            WS_POPUP,
+            CreateWindowExW, DestroyWindow, GetForegroundWindow, GetLayeredWindowAttributes, WS_POPUP,
         },
     };
 
+    struct TestWindow(HWND);
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            unsafe {
+                DestroyWindow(self.0);
+            }
+        }
+    }
+
     #[test]
-    fn inactive_window_moves_without_activation_and_uses_one_opacity_value() {
+    fn the_native_controller_can_fade_capture_and_drag_without_taking_focus() {
         unsafe {
-            let title = format!("Hellgato inactive drag test {}", GetCurrentProcessId());
-            let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
-            let caption: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-            let handle = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                class.as_ptr(),
-                caption.as_ptr(),
+            let title = format!("Controller drag test {}", GetCurrentProcessId());
+            let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+            let window = TestWindow(CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide(&title).as_ptr(),
                 WS_POPUP,
                 -3000,
                 -3000,
                 100,
                 80,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            );
-            assert!(!handle.is_null());
-            struct Window(HWND);
-            impl Drop for Window {
-                fn drop(&mut self) {
-                    unsafe {
-                        DestroyWindow(self.0);
-                    }
-                }
-            }
-            let _window = Window(handle);
-            let foreground = GetForegroundWindow();
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            ));
+            assert!(!window.0.is_null());
             assert!(configure(&title, 12.0));
+            let styles = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+            assert_eq!(GetWindowLongPtrW(window.0, GWL_EXSTYLE) as u32 & styles, styles);
             assert!(opacity(&title, 209));
-            let mut alpha = 0;
-            let mut flags = 0;
-            let mut color = 0;
-            assert_ne!(
-                GetLayeredWindowAttributes(handle, &mut color, &mut alpha, &mut flags),
-                0
-            );
-            assert_eq!(alpha, 209);
-            assert_eq!(flags, LWA_ALPHA);
-            let drag = Drag::begin(&title).unwrap();
-            drag.move_to([drag.pointer[0] + 24, drag.pointer[1] - 17]);
-            let mut rect = RECT::default();
-            GetWindowRect(handle, &mut rect);
-            assert_eq!([rect.left, rect.top], [-2976, -3017]);
-            assert_eq!(GetForegroundWindow(), foreground);
-            drop(drag);
+            let (mut alpha, mut flags, mut color) = (0, 0, 0);
+            assert_ne!(GetLayeredWindowAttributes(window.0, &mut color, &mut alpha, &mut flags), 0);
+            assert_eq!((alpha, flags), (209, LWA_ALPHA));
+
             capture(&title);
-            assert_eq!(GetCapture(), handle);
+            assert_eq!(GetCapture(), window.0);
             release(&title);
-            assert_ne!(GetCapture(), handle);
+            assert_ne!(GetCapture(), window.0);
+            let position = || {
+                let mut rect = RECT::default();
+                assert_ne!(GetWindowRect(window.0, &mut rect), 0);
+                [rect.left, rect.top]
+            };
+            let [x, y] = position();
+            let drag = Drag::begin(&title).unwrap();
+            assert_eq!(GetCapture(), window.0);
+            drag.move_to([drag.pointer[0] + 24, drag.pointer[1] - 17]);
+            assert_eq!(position(), [x + 24, y - 17]);
+            assert_ne!(GetForegroundWindow(), window.0);
+            drop(drag);
+            assert_ne!(GetCapture(), window.0);
         }
     }
 }

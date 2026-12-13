@@ -43,17 +43,38 @@ pub fn stamp(_: &std::fs::File) -> Option<serde_json::Value> {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use crate::directory::Directory;
+    use std::{fs, process::Command};
+
     #[test]
-    fn stamps_match_node_bigint_stat() {
-        let path = std::env::current_exe().unwrap();
-        let file = std::fs::File::open(&path).unwrap();
-        let output = std::process::Command::new("node")
-            .args(["-e", "const s=require('node:fs').statSync(process.argv[1],{bigint:true});console.log(JSON.stringify([s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs,s.birthtimeNs].map(String)))"])
-            .arg(path)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(super::stamp(&file), Some(expected));
+    fn edits_invalidate_the_verified_stamp_used_by_the_node_core() {
+        let root = Directory::new();
+        let path = root.0.join("fixture");
+        let mut previous = None;
+        for contents in ["first", "updated content"] {
+            fs::write(&path, contents).unwrap();
+            let node = Command::new("node")
+                .args([
+                    "-e",
+                    r#"
+                const info = require('node:fs').statSync(process.argv[1], { bigint: true });
+                const fields = ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs'];
+                console.log(JSON.stringify(fields.map(name => String(info[name]))));
+            "#,
+                ])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                node.status.success(),
+                "{}",
+                String::from_utf8_lossy(&node.stderr)
+            );
+            let expected: serde_json::Value = serde_json::from_slice(&node.stdout).unwrap();
+            let current = super::stamp(&fs::File::open(&path).unwrap());
+            assert_eq!(current.as_ref(), Some(&expected));
+            assert_ne!(current, previous);
+            previous = current;
+        }
     }
 }

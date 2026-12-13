@@ -134,16 +134,17 @@ fn tested_build(actual: &str, bundled: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tested_build_tests {
+mod tests {
     use super::tested_build;
 
     #[test]
-    fn recognizes_the_verified_761_build_without_trusting_unknown_digests() {
-        const BUNDLED: &str = "2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3";
-        const VERIFIED_761: &str = "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618";
-        assert!(tested_build(BUNDLED, BUNDLED));
-        assert!(tested_build(VERIFIED_761, BUNDLED));
-        assert!(!tested_build(&"0".repeat(64), BUNDLED));
+    fn the_bundled_build_and_reviewed_761_build_are_recognized() {
+        let bundled = "ab".repeat(32);
+        let reviewed_761 = "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618";
+        for digest in [bundled.as_str(), &bundled.to_uppercase(), reviewed_761] {
+            assert!(tested_build(digest, &bundled));
+        }
+        assert!(!tested_build(&"ef".repeat(32), &bundled));
     }
 }
 
