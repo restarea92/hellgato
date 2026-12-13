@@ -5,8 +5,7 @@
   },
   "include": [
     "apps/stream-dog/node/frame-profile-schema.mts",
-    "test/architecture-core-types.mts",
-    "test/architecture-session-types.mts",
+    "test/sdk/consumer.mts",
     "packages/core/types/**/*.d.ts"
   ]
 }

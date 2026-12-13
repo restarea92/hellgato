@@ -51,7 +51,7 @@ jobs:
             node --check -- $file
             if ($LASTEXITCODE) { throw "Syntax check failed: $file" }
           }
-          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer scripts/stream-dog/build-installer.ps1 test/test_installer_migration.ps1 .github/workflows/checks.yml
+          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer scripts/stream-dog/build-installer.ps1 test/windows/installer-migration.ps1 .github/workflows/checks.yml
           if ($LASTEXITCODE) { throw 'Installer change lookup failed' }
           if ($installer) { 'installer=true' >> $env:GITHUB_OUTPUT }
       - name: Select pull request regressions
@@ -68,16 +68,16 @@ jobs:
           $sdk = '^(packages/(core|hellgato)/|app/cora/|scripts/(build-npm|build-typescript|prepare-cora|cora-paths)\.mjs$|tsconfig\.sdk)'
           $workspace = '^(package\.json|pnpm-[^/]+\.yaml|\.github/workflows/checks\.yml)$'
           if ($paths -match $native -or $paths -contains '.github/workflows/checks.yml') { 'native=true' >> $env:GITHUB_OUTPUT }
-          if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/(frame-|full-frame-|helpers/(frame-|rgb-pixel\.mjs$)|trace-log\.test\.mjs$)|\.github/workflows/windows-build\.yml$)") {
+          if ($paths -match "$native|$sdk|$workspace|^(apps/stream-dog/node/|adapters/simulator/|installer/|docs/adapters/examples/|scripts/stream-dog/|test/app/|\.github/workflows/windows-build\.yml$)") {
             'runtime=true' >> $env:GITHUB_OUTPUT
           }
-          if ($paths -match "$sdk|$workspace|^(test/(architecture-ipc\.test\.mjs$|fixtures/|support/sidecar-worker))") {
+          if ($paths -match "$sdk|$workspace|^(test/(ipc/|fixtures/|support/sidecar-worker))") {
             'ipc=true' >> $env:GITHUB_OUTPUT
           }
           $releaseInputs = '^(app/release\.json|apps/site/(package|release)\.json|apps/stream-dog/rust/Cargo\.(toml|lock)|installer/(version|stream-dog-rust)\.iss|packages/[^/]+/package\.json)$'
           $releaseTools = '^scripts/(.*release.*|version-.*|pack-npm|verify-npm|stage-sdk|stage-windows-sdk|build-npm|cora-paths|check-architecture|stream-dog/stage)\.mjs$'
-          $release = @(($paths -ne 'test/release-downloads.test.mjs') -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/(release-|version-|architecture-packaging\.test\.mjs$)|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)")
-          $appSource = '^(apps/stream-dog/(node|rust/src)/|apps/site/|adapters/(simulator/|mirabox-rust/(src|tests)/)|host-integrations/streamdeck/windows/(native|rust/src)/|test/(frame-|full-frame-|helpers/frame-)).+\.(mjs|rs|cpp|h|hpp|html|css)$'
+          $release = @($paths -match "$workspace|$releaseInputs|$releaseTools|^((\.changeset|\.release)/|test/release/|\.github/workflows/(npm-sdk|versions|windows-(build|release|verify-install))\.yml$)")
+          $appSource = '^(apps/stream-dog/(node|rust/src)/|apps/site/|adapters/(simulator/|mirabox-rust/(src|tests)/)|host-integrations/streamdeck/windows/(native|rust/src)/|test/app/).+\.(mjs|rs|cpp|h|hpp|html|css)$'
           if ($release.Count -eq 1 -and $release[0] -cmatch '^\.changeset/[a-z0-9][a-z0-9-]*\.md$' -and
               !(($paths -ne $release[0]) -cnotmatch $appSource)) {
             # Only a new regular file qualifies. Replacements, links and renames keep the full checks.
@@ -92,23 +92,24 @@ jobs:
           }
           if ($release.Count -or $paths -match '^"') {
             'release=true' >> $env:GITHUB_OUTPUT
-          } elseif ($paths -match '^(apps/site/|test/release-downloads\.test\.mjs$)') {
+          }
+          if ($paths -match '^apps/site/' -and !($paths -match '^test/app/')) {
             'site=true' >> $env:GITHUB_OUTPUT
           }
-          if ($paths -match '^(test/(qa-square-plugin\.test\.mjs$|windows/fixtures/com\.hellgato\.qa\.square\.sdPlugin/)|\.github/workflows/checks\.yml$)') {
+          if ($paths -match '^(test/windows/(editor-grid\.test\.mjs$|fixtures/com\.hellgato\.qa\.square\.sdPlugin/)|\.github/workflows/checks\.yml$)') {
             'square=true' >> $env:GITHUB_OUTPUT
           }
       - name: Test site downloads
         if: steps.regressions.outputs.site == 'true'
-        run: node --test test/release-downloads.test.mjs
+        run: node --test test/app/updates.test.mjs
       - name: Test editor labels
         if: steps.regressions.outputs.square == 'true'
-        run: node --test test/qa-square-plugin.test.mjs
+        run: node --test test/windows/editor-grid.test.mjs
       - name: Test Windows installer
         if: steps.changed.outputs.installer == 'true'
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1 -Iscc $iscc
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/windows/installer-migration.ps1 -Iscc $iscc
   pr-regressions:
     needs: source
     if: needs.source.outputs.runtime == 'true' || needs.source.outputs.ipc == 'true' || needs.source.outputs.release == 'true' || needs.source.outputs.changeset != ''
@@ -138,7 +139,7 @@ jobs:
         run: pnpm run build:npm
       - name: Test Windows runtime
         if: needs.source.outputs.runtime == 'true'
-        run: node --test 'test/frame-*.test.mjs' 'test/full-frame-*.test.mjs' test/trace-log.test.mjs
+        run: node --test 'test/app/*.test.mjs'
       - name: Test Windows native components
         if: needs.source.outputs.native == 'true'
         run: |
@@ -154,7 +155,7 @@ jobs:
           }
       - name: Test SDK IPC
         if: needs.source.outputs.ipc == 'true'
-        run: node --test test/architecture-ipc.test.mjs
+        run: node --test 'test/ipc/*.test.mjs'
       - name: Check the proposed app version
         id: changeset
         if: needs.source.outputs.changeset != ''
@@ -180,7 +181,7 @@ jobs:
           npm install --prefix work/pr-tooling npm@11.9.0 --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'Pinned npm installation failed' }
           $env:PATH = (Join-Path $PWD 'work/pr-tooling/node_modules/.bin') + ';' + $env:PATH
-          node --test 'test/release-*.test.mjs' 'test/version-*.test.mjs' test/architecture-packaging.test.mjs
+          node --test 'test/release/*.test.mjs'
   test:
     if: github.event_name == 'workflow_dispatch' && !inputs.virtual_usb
     runs-on: windows-latest
@@ -216,12 +217,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native startup checks failed' }
           cargo run --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --output work/build-native-startup-lineup --test
           if ($LASTEXITCODE) { throw 'Native lineup checks failed' }
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/test_installer_migration.ps1
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/windows/installer-migration.ps1
           if ($LASTEXITCODE) { throw 'Installer migration checks failed' }
           pnpm run typecheck
           if ($LASTEXITCODE) { throw 'SDK type checks failed' }
-          $applicationTests = @(Get-ChildItem test -Filter '*.test.mjs' | Where-Object { $_.Name -notlike 'release-*.test.mjs' } | ForEach-Object { $_.FullName })
-          ./work/build-runtime/node.exe --test @applicationTests
+          ./work/build-runtime/node.exe --test 'test/app/*.test.mjs' 'test/sdk/*.test.mjs' 'test/ipc/*.test.mjs' 'test/windows/*.test.mjs' test/release/versions.test.mjs
           if ($LASTEXITCODE) { throw 'Application checks failed' }
 
   virtual-usb:
