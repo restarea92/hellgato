@@ -75,23 +75,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn verifies_exact_bundle_inventory() -> Result<()> {
+    fn verifies_the_exact_bundle_inventory() -> Result<()> {
         let folder = tempfile::tempdir()?;
-        let file = folder.path().join("payload");
-        fs::write(&file, b"expected")?;
-        let manifest = serde_json::json!({"schemaVersion": 1, "kind": "hellgato-stream-dog-rust", "files": {"payload": sha256(&file)?}});
-        fs::write(
-            folder.path().join("bundle-manifest.json"),
-            manifest.to_string(),
-        )?;
-        verify_bundle(folder.path())?;
-        fs::write(&file, b"changed")?;
-        assert!(verify_bundle(folder.path()).is_err());
-        fs::remove_file(&file)?;
-        assert!(verify_bundle(folder.path()).is_err());
-        fs::write(&file, b"expected")?;
-        fs::write(folder.path().join("extra"), b"unexpected")?;
-        assert!(verify_bundle(folder.path()).is_err());
+        let root = folder.path();
+        let payload = root.join("runtime/payload.bin");
+        fs::create_dir(root.join("runtime"))?;
+        fs::write(&payload, b"abc")?;
+        let manifest = serde_json::json!({
+            "schemaVersion": 1,
+            "kind": "hellgato-stream-dog-rust",
+            "files": {
+                "runtime/payload.bin": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            }
+        });
+        fs::write(root.join("bundle-manifest.json"), manifest.to_string())?;
+        verify_bundle(root)?;
+
+        fs::write(&payload, b"xyz")?;
+        assert!(verify_bundle(root).is_err());
+        fs::remove_file(&payload)?;
+        assert!(verify_bundle(root).is_err());
+        fs::write(&payload, b"abc")?;
+        fs::write(root.join("unlisted.txt"), b"")?;
+        assert!(verify_bundle(root).is_err());
         Ok(())
     }
 }

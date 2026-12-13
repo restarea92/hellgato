@@ -139,15 +139,20 @@ mod tests {
 
     #[test]
     fn delays_fit_gif_units_and_match_the_capture() {
-        let capture = |durations, period| json!({ "frames": 2, "frameDurations": durations, "period": period });
-        assert_eq!(delays(&capture([40, 50], 90)).unwrap(), [4, 5]);
-        for (durations, period) in [
-            ([10, 50], 60),
-            ([41, 50], 91),
-            ([40, 50], 100),
-            ([655360, 20], 655380),
+        let capture = |frames, durations, period| json!({ "frames": frames, "frameDurations": durations, "period": period });
+        assert_eq!(
+            delays(&capture(2, &[20, 655_350][..], 655_370)).unwrap(),
+            [2, u16::MAX]
+        );
+        for settings in [
+            capture(0, &[], 0),
+            capture(1, &[40, 50], 90),
+            capture(2, &[10, 50], 60),
+            capture(2, &[41, 50], 91),
+            capture(2, &[40, 50], 100),
+            capture(2, &[655_360, 20], 655_380),
         ] {
-            assert!(delays(&capture(durations, period)).is_err());
+            assert!(delays(&settings).is_err(), "accepted {settings}");
         }
     }
 }
