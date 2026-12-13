@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createSidecarAdapter } from 'hellgato';
+import { validateRpcMessage } from '../../packages/hellgato/src/sidecar/index.mjs';
 
 const device = {
   id: 'pipe-device', adapterId: 'hellgato.sidecar', modelId: 'pipe-model',
@@ -61,6 +62,23 @@ function nextDiagnostic(adapter, code) {
     });
   });
 }
+
+test('the SDK distinguishes requests, notifications and replies from malformed JSON-RPC envelopes', () => {
+  const request = { jsonrpc: '2.0', id: '1', method: 'hello', params: {} };
+  const notification = { jsonrpc: '2.0', method: 'input', params: { generation: 1 } };
+  const success = { jsonrpc: '2.0', id: '1', result: {} };
+  const failure = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Malformed message' } };
+  for (const message of [request, notification, success, failure]) {
+    assert.equal(validateRpcMessage(message), message);
+  }
+  for (const message of [
+    null, [], {}, { ...success, jsonrpc: '1.0' }, { ...request, id: 1 }, { ...request, id: '' },
+    { ...request, params: [] }, { ...request, result: {} }, { ...success, error: failure.error },
+    { ...failure, error: { code: 'bad', message: 'Malformed message' } }, { jsonrpc: '2.0', result: {} },
+  ]) {
+    assert.throws(() => validateRpcMessage(message), { code: 'ERR_IPC_PROTOCOL' }, JSON.stringify(message));
+  }
+});
 
 test('SDK IPC pairs concurrent replies by ID across fragmented and coalesced JSONL', { timeout: 8000 }, async t => {
   const adapter = sidecar(t, `

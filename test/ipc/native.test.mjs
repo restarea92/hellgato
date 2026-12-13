@@ -11,7 +11,7 @@ import { createSession, createSidecarAdapter } from 'hellgato';
 import { createSimulatorProfile } from 'hellgato/testing';
 import { stageSidecarWorker } from '../support/sidecar-worker.mjs';
 
-const buildId = 'sdk-wire-test';
+const buildId = 'hellgato-sdk-test-worker';
 let directory;
 let executable;
 
@@ -26,7 +26,7 @@ after(async () => {
 
 function nativeAdapter(t, args = [], options = {}) {
   const adapter = createSidecarAdapter({
-    command: executable, args: ['--backend', 'fake', '--build-id', buildId, ...args],
+    command: executable, args,
     cwd: directory, expectedBuildId: buildId, ...options,
   });
   t.after(() => adapter.stop());
@@ -50,7 +50,7 @@ test('a verified native SDK worker negotiates input and applies partial frames i
   await assert.rejects(unverified.start(), { code: 'ERR_WORKER_DIGEST' });
   assert.equal(unverified.pid, null);
 
-  const adapter = nativeAdapter(t, ['--fake-input-count', '4'], { manifest });
+  const adapter = nativeAdapter(t, ['--emit-keys'], { manifest });
   assert.deepEqual(await adapter.preflight(), { verified: true, buildId });
   assert.equal(adapter.pid, null);
   const greetings = await Promise.all([adapter.start(), adapter.start()]);
@@ -107,7 +107,7 @@ test('a verified native SDK worker negotiates input and applies partial frames i
 });
 
 test('the native SDK worker rejects expired output without writing, then serves a valid frame', { timeout: 10000 }, async t => {
-  const adapter = nativeAdapter(t, ['--fake-write-delay-ms', '200']);
+  const adapter = nativeAdapter(t, ['--slow-output']);
   await adapter.start();
   const [device] = await adapter.discover();
   await adapter.open(device.id);
@@ -156,7 +156,7 @@ test('a fresh SDK session can reuse the standalone worker adapter after the prio
 });
 
 test('the standalone native worker exits cleanly on stdin EOF while a device is open', { timeout: 8000 }, async t => {
-  const worker = spawn(executable, ['--backend', 'fake'], { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'] });
+  const worker = spawn(executable, [], { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'] });
   const closed = once(worker, 'close');
   t.after(async () => {
     if (worker.exitCode === null && worker.signalCode === null) worker.kill();
