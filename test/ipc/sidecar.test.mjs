@@ -248,7 +248,7 @@ test('SDK IPC fails closed on invalid framing and excessive stderr', { timeout: 
   for (const [name, output, code] of [
     ['invalid UTF-8', 'process.stdout.write(Buffer.from([0xff, 10]));', 'ERR_IPC_PROTOCOL'],
     ['an oversized unfinished line', "process.stdout.write('x'.repeat(1024));", 'ERR_MESSAGE_TOO_LARGE'],
-    ['EOF with an unfinished line', 'process.stdout.end(\'{"id":\');', 'ERR_WORKER_EOF'],
+    ['EOF with an unfinished line', 'process.stdout.write(\'{"id":\', () => process.exit(0));', 'ERR_WORKER_EOF'],
     ['a worker request', "send({ id: 'foreign', method: 'close', params: {} });", 'ERR_IPC_PROTOCOL'],
     ['a response with result and error', "send({ id, result: {}, error: { code: -32000, message: 'fault' } });", 'ERR_IPC_PROTOCOL'],
     ['a diagnostic burst', "process.stderr.write('x'.repeat(8192));", 'ERR_WORKER_DIAGNOSTICS'],
