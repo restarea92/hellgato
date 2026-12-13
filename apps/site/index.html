@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Use compatible controllers with the official Elgato Stream Deck app. A Rust management app, Node core and independent device adapters.">
+<meta name="description" content="Use a MiraBox N4 Pro with the official Elgato Stream Deck app on Windows. Download Hellgato Stream Dog, check compatibility and see what changed in 0.7.0.">
 <meta name="theme-color" content="#f8f9fb">
 <title>Hellgato — Unofficial hardware. Official software.</title>
 <link rel="icon" href="assets/hellgato.png"><link rel="stylesheet" href="style.css">
@@ -12,64 +12,71 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header"><div class="header-inner">
 <a class="brand" href="#"><img src="assets/hellgato.png" alt="" width="46" height="46">hellgato</a>
-<nav aria-label="Main"><a href="#devices">Devices</a><a href="#how-it-works">How it works</a><a href="#download">Download</a></nav>
+<nav aria-label="Main"><a href="#whats-new">What’s new</a><a href="#devices">Devices</a><a href="#how-it-works">How it works</a><a href="#download">Download</a></nav>
 </div></header>
 <main id="main">
 <section class="hero">
 <p class="eyebrow">Windows x64<span data-release-version></span></p>
 <h1>Unofficial hardware.<br>Official software.</h1>
-<p class="lede">Your controller. Your Stream Deck profiles and plugins.<br>Hellgato Stream Dog connects the two.</p>
-<p class="hero-note">No StreamDock app. No Python runtime. Node and Rust are bundled.</p>
+<p class="lede">Use your MiraBox N4 Pro with the official Elgato Stream Deck app.<br>Set up ten keys and four dials with your existing profiles and plugins.</p>
+<p class="hero-note">Connect over USB. No StreamDock app or separate runtime required.</p>
 </section>
 <section id="download" class="client-download">
 <img class="client-mascot" src="assets/stream-dog.png" alt="Stream Dog mascot holding a controller" width="112" height="112">
 <h2>Hellgato Stream Dog</h2>
-<p>Manage devices, adapters and per-device backups from one tray app.</p>
 <a class="download-button" href="{{REPO_URL}}/releases/latest" data-release-installer>Download for Windows</a>
-<p class="client-meta">Windows x64 · Unsigned installer</p>
-<p><a href="{{REPO_URL}}/releases/latest" data-release-notes>Release notes &amp; SHA-256</a> · <a href="{{REPO_URL}}#install-and-connect">User guide</a> · <a href="{{REPO_URL}}">Source on GitHub</a></p>
+<p class="client-meta">Windows x64 · Unsigned installer · Korean interface</p>
+<p><a href="{{REPO_URL}}/releases/latest" data-release-notes>Release notes &amp; SHA-256</a> · <a href="#get-started">Get started</a> · <a href="{{REPO_URL}}">GitHub</a></p>
+</section>
+<section id="whats-new"><h2>What’s new in 0.7.0</h2>
+<p>Stream Dog now checks for updates at startup. When a new stable release is available, you’ll see one prompt in the main window. Choose <strong>Install update</strong> to download and verify the installer, or <strong>Later</strong> to dismiss the prompt.</p>
+<ul>
+<li><strong>Device discovery.</strong> Scan for a newly connected controller without disconnecting the one you’re using.</li>
+<li><strong>Backup recovery.</strong> If Stream Dog closes while saving or deleting a backup, it repairs the backup list on restart.</li>
+<li><strong>Device settings.</strong> Switch devices while a change is pending and keep adjusting brightness or vibration on the selected device.</li>
+<li><strong>Virtual keys.</strong> Closing or disabling the virtual controller releases any keys you were holding.</li>
+</ul>
+<p><strong>Already using Stream Dog?</strong> In 0.4.0 or later, choose <strong>File → Check for updates</strong> to update now or revisit a dismissed offer. For earlier versions, <a href="#download">run the installer</a> manually.</p>
 </section>
 <section id="get-started"><h2>Get started</h2>
 <ol>
-<li>Install a <a href="#devices">supported version</a> of the official <a href="https://www.elgato.com/downloads">Stream Deck app</a>, then run Hellgato setup.</li>
-<li>If setup offers the bundled <code>usbip-win2</code> driver, finish USB transfers and recordings before accepting. Driver installation restarts USB hubs and may require a Windows restart. Setup preserves profiles, settings and plugins and reopens Stream Deck if it was running.</li>
-<li>Plug in your controller. Close any other software using it, then open Stream Dog, select the matching adapter, and discover and connect the USB device.</li>
-<li>Select the adapter's device in Stream Deck. The bundled adapter appears as <strong>Stream Dog N4 Pro</strong>. No Network Device pairing is needed.</li>
+<li>Install a <a href="#devices">supported build</a> of the <a href="https://www.elgato.com/downloads">Stream Deck app for Windows</a> in its default location. Run Hellgato setup.</li>
+<li>If setup offers the <code>usbip-win2</code> driver, finish USB transfers and recordings first. Installing the driver restarts USB hubs and may require a Windows restart.</li>
+<li>Plug in your N4 Pro and close other apps using it. In Stream Dog, choose <strong>Discover devices</strong> on the included MiraBox adapter. Select the controller. Choose <strong>Connect</strong> for a new pairing or <a href="#pairing">reuse an older pairing</a>.</li>
+<li>In Stream Deck, select <strong>Stream Dog N4 Pro</strong> to set up your keys and dials.</li>
 </ol>
-<p>Closing the window keeps the core running in the tray. Use Quit to disconnect. Stream Deck continues to own your actions, profiles and plugins.</p>
+<p id="pairing"><strong>Keeping an older USB pairing?</strong> Choose the saved settings with the matching virtual serial to keep your Stream Deck profiles. <strong>Connect</strong> creates a separate pairing and leaves the old one available. <a href="{{REPO_URL}}#updates">Upgrade guide</a></p>
+<p>Closing the window leaves Stream Dog running in the tray. Choose <strong>File → Quit</strong> to disconnect. Stream Deck stays open even if Stream Dog restarted it during device setup.</p>
 </section>
 <section id="devices"><h2>MiraBox device compatibility</h2>
-<p>Officially supported Stream Deck versions for Windows are <strong>7.6.0</strong> (build <code>7.6.0.23012</code>) and <strong>7.6.1</strong> (build <code>7.6.1.23033</code>).</p>
+<p>Supported Stream Deck builds for Windows are <code>7.6.0.23012</code> and <code>7.6.1.23033</code>. The included N4 Pro adapter supports both models below.</p>
 <div class="table-scroll" role="region" aria-label="Hardware-verified MiraBox devices" tabindex="0"><table>
 <thead><tr><th>Model</th><th>Verified firmware</th></tr></thead>
 <tbody>
 <tr><td>N4 Pro E <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro E.02.010</code></td></tr>
 <tr><td>N4 Pro CN <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro_HJDF.02.015</code></td></tr>
 </tbody></table></div>
-<p>Both models use the included N4 Pro adapter. The N4 Pro CN owner confirmed that Hellgato detected their device automatically and it worked with this adapter.</p>
-<p>The SDK also lists other N4 Pro USB IDs, XL and M3 for full-frame streaming. Hardware verification with matching adapters is pending.</p>
-<p>The standard N4 CN (<code>6602:1001</code>) showed a black screen in the full-screen JPEG test. <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">N4 CN hardware test</a> · <a href="{{REPO_URL}}#compatibility">MiraBox compatibility table</a></p>
-<p>Physical N4 Pro E checks used Stream Deck <strong>7.6.0.23012</strong>. Windows editor tests used five virtual models on <strong>7.6.1.23033</strong>. <a href="{{REPO_URL}}#compatibility">Hardware evidence</a> · <a href="{{REPO_URL}}/blob/a197da9ce439317e66bf1e14486e56888cabaea0/docs/adapters/layout-examples.md">Editor test results</a></p>
-<p>Independent sessions are tested in simulation. Simultaneous use of multiple physical devices remains unverified. Each Mirabox session sends frames to its selected USB device.</p>
+<p>Physical N4 Pro E checks used Stream Deck 7.6.0. An N4 Pro CN owner confirmed detection and operation. Device vibration settings require N4 Pro E firmware 02.006 or later.</p>
+<p>On 7.6.1, <a href="{{REPO_URL}}/blob/a197da9ce439317e66bf1e14486e56888cabaea0/docs/adapters/layout-examples.md">editor tests</a> covered five virtual devices at once. Simultaneous use of multiple physical devices remains unverified.</p>
+<p>Other N4 Pro USB IDs, XL and M3 still need hardware checks. The <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">standard N4 CN test</a> produced a black screen. See the <a href="{{REPO_URL}}#compatibility">compatibility table</a> for USB IDs and limits.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
-<p>Device input travels through an independent Rust adapter and the Node core to Stream Deck. Returning key images, the continuous touch strip and screensavers compose into one retained canvas. The included Mirabox N4 Pro adapter sends complete USB frames.</p>
-<p>The Rust app manages devices, adapter packages, backups and the core lifetime. The canvas lives in memory, without an OS virtual monitor driver. Idle screens send no frames; active output is capped at 60 fps, keeping only the newest pending state.</p>
+<p>Stream Dog registers a virtual USB model in Stream Deck. Stream Deck runs your actions and plugins. Hellgato combines key images, the touch strip and screensavers in memory and sends the complete picture to the N4 Pro over USB.</p>
+<p>Idle screens send no frames. When the display changes, output is capped at 60 fps and only the newest pending frame is kept.</p>
 </section>
-<section id="manage"><h2>Keep device management simple</h2>
+<section id="manage"><h2>Manage your devices</h2>
 <ul>
-<li><strong>Devices in the sidebar.</strong> Select a device to inspect its model, virtual serial, connection and stream statistics.</li>
-<li><strong>Independent adapters.</strong> Add an <code>.hga</code> package without changing the core. External packages can execute native code; integrity checks do not establish malware safety.</li>
-<li><strong>Per-device backups.</strong> In <strong>Backups</strong>, choose the default location or an external folder. A standard backup saves the selected device's profiles and Hellgato identity and settings, shared Stream Deck icons, assets and settings, and a plugin inventory in <code>backup.json</code>. Select <strong>Full Backup (Include Plugin Files)</strong> to also copy plugin files. Stream Deck can stay open. If source files change during the backup, wait for the edits to finish and retry. See the <a href="{{REPO_URL}}#backups-and-troubleshooting">backup guide</a> for recovery details.</li>
+<li><strong>Devices.</strong> Choose a device in the sidebar to see its model, virtual serial, connection and stream statistics.</li>
+<li><strong>Adapters.</strong> Install <code>.hga</code> packages only from sources you trust. They can run native code. Integrity checks alone cannot establish that a package is safe.</li>
+<li><strong>Backups.</strong> A standard backup saves device profiles and identity, settings, shared assets and a plugin inventory. Choose <strong>Full Backup (Include Plugin Files)</strong> to copy the plugins themselves. <a href="{{REPO_URL}}#backups-and-troubleshooting">Backup guide</a></li>
 </ul>
 <p><a href="{{REPO_URL}}/blob/main/docs/adapters/frame-adapter-guide.md">Develop an adapter</a> · <a href="{{REPO_URL}}/blob/main/apps/stream-dog/rust/README.md">Build and test</a> · <a href="{{REPO_URL}}/issues">Report an issue</a></p>
 </section>
-<section id="limits"><h2>Before you install</h2>
-<p>Startup support registers virtual USB models at launch. <code>StreamDeck.exe</code> stays unchanged on disk, and the genuine Stream Deck + retains its model definition.</p>
-<p>Physical dial holds/releases, RGB lighting effects and standby/boot-logo uploads are not implemented. The current GUI uses Korean labels. Choose <strong>File → Check for updates</strong> to review the latest stable release.</p>
-<p>Read the <a href="{{REPO_URL}}#compatibility">full compatibility notes</a> for model-specific limits.</p>
+<section id="limits"><h2>Current limits</h2>
+<p>Physical dial holds and releases, RGB lighting effects and standby or boot image uploads are unsupported.</p>
+<p>Startup support leaves <code>StreamDeck.exe</code> unchanged on disk and preserves the original Stream Deck + model definition.</p>
 </section>
 </main>
-<footer><span>Hellgato · <a href="{{REPO_URL}}/blob/main/LICENSE">MIT license</a></span><span>Independent project. Not affiliated with Elgato or Mirabox.</span></footer>
+<footer><span>Hellgato · <a href="{{REPO_URL}}/blob/main/LICENSE">MIT license</a></span><span>Independent project. Unaffiliated with Elgato or MiraBox.</span></footer>
 </body>
 </html>
