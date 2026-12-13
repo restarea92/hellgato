@@ -117,23 +117,65 @@ impl ProfileLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn profile() -> Value {
+        json!({
+            "display": {
+                "width": 160, "height": 88,
+                "keys": [{"id": "key:0", "rect": [0, 0, 40, 40], "sourceWidth": 40, "sourceHeight": 40}],
+                "encoderCount": 1, "dials": [[80, 42]]
+            },
+            "keyInputs": [7], "dialInputs": [[31, 32, 33]]
+        })
+    }
+
     #[test]
-    fn custom_codes_select_only_the_mapped_control_and_region() {
-        let layout: ProfileLayout = serde_json::from_value(json!({"display":{"width":192,"height":96,"encoderCount":1,"keys":[
-            {"id":"key:0","rect":[0,0,96,96],"sourceWidth":96,"sourceHeight":96},
-            {"id":"key:1","rect":[96,0,96,96],"sourceWidth":96,"sourceHeight":96}]},"keyInputs":[27,12],
-            "dialInputs":[[83,84,85]]}))
-        .unwrap();
+    fn input_mapping_uses_profile_registration_order_and_release_rules() {
+        let layout: ProfileLayout = serde_json::from_value(profile()).unwrap();
         assert!(layout.validate());
-        assert_eq!(layout.input(12, 1).unwrap()["index"], 1);
-        assert_eq!(layout.input(83, 0).unwrap()["delta"], -1);
-        assert_eq!(layout.input(84, 0).unwrap()["delta"], 1);
-        assert_eq!(layout.input(85, 1).unwrap()["kind"], "pulse");
-        assert!(layout.input(85, 0).is_none());
-        assert!(layout.input(22, 1).is_none());
-        assert_eq!(
-            layout.descriptor("grid")["layout"]["keys"][1]["rect"],
-            json!([96, 0, 96, 96])
-        );
+        for (code, state, event) in [
+            (7, 1, json!({"type":"key","index":0,"state":"down"})),
+            (7, 0, json!({"type":"key","index":0,"state":"up"})),
+            (
+                31,
+                0,
+                json!({"type":"dial","index":0,"kind":"rotate","delta":-1}),
+            ),
+            (
+                32,
+                0,
+                json!({"type":"dial","index":0,"kind":"rotate","delta":1}),
+            ),
+            (33, 1, json!({"type":"dial","index":0,"kind":"pulse"})),
+        ] {
+            assert_eq!(layout.input(code, state), Some(event));
+        }
+        for (code, state) in [(7, 2), (33, 0), (99, 1)] {
+            assert_eq!(layout.input(code, state), None);
+        }
+    }
+
+    #[test]
+    fn profile_rejects_unrepresentable_layouts_and_ambiguous_input_codes() {
+        for (path, invalid) in [
+            ("/display/width", json!(0)),
+            ("/display/keys/0/rect", json!([150, 0, 40, 40])),
+            ("/display/keys/0/sourceWidth", json!(0)),
+            ("/display/keys/0/id", json!("key:1")),
+            ("/display/encoderCount", json!(2)),
+            ("/display/dials", json!([[17000, 42]])),
+            ("/keyInputs", json!([])),
+            ("/dialInputs/0/0", json!(7)),
+            ("/dialInputs/0/0", json!(255)),
+        ] {
+            let mut layout = profile();
+            *layout.pointer_mut(path).unwrap() = invalid;
+            assert!(
+                !serde_json::from_value::<ProfileLayout>(layout)
+                    .unwrap()
+                    .validate(),
+                "{path}"
+            );
+        }
     }
 }

@@ -105,38 +105,78 @@ pub fn validate_jpeg(bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{codecs::jpeg::JpegEncoder, RgbImage};
+    use image::{codecs::jpeg::JpegEncoder, ExtendedColorType};
 
-    pub fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    fn jpeg(width: u32, height: u32, color: ExtendedColorType) -> Vec<u8> {
         let mut bytes = Vec::new();
-        JpegEncoder::new_with_quality(&mut bytes, 85)
-            .encode_image(&RgbImage::new(width, height))
+        JpegEncoder::new(&mut bytes)
+            .encode(
+                &vec![0; width as usize * height as usize * usize::from(color.channel_count())],
+                width,
+                height,
+                color,
+            )
             .unwrap();
         bytes
     }
 
     #[test]
-    fn accepts_only_full_valid_baseline_frame() {
-        let bytes = jpeg(800, 480);
-        assert_eq!(
-            decode_frame(&STANDARD.encode(&bytes), 800, 480).unwrap(),
-            bytes
-        );
-        assert!(decode_frame(&STANDARD.encode(jpeg(200, 100)), 800, 480).is_err());
-        assert!(decode_frame(&STANDARD.encode(&bytes), 200, 100).is_err());
+    fn full_frame_preserves_wire_bytes_and_requires_canonical_base64() {
+        let (width, height) = crate::model::current().canvas();
+        let bytes = jpeg(width, height, ExtendedColorType::Rgb8);
+        let encoded = STANDARD.encode(&bytes);
+        let decoded = decode_frame(&encoded, width.into(), height.into()).unwrap();
+        assert_eq!(decoded, bytes);
+
+        for (encoded, width, height) in [
+            (format!("{encoded}\n"), width, height),
+            (encoded.clone(), height, width),
+            (String::new(), width, height),
+            (STANDARD.encode(vec![0; MAX_FRAME_BYTES + 1]), width, height),
+        ] {
+            assert_eq!(
+                decode_frame(&encoded, width.into(), height.into())
+                    .unwrap_err()
+                    .code,
+                "ERR_FRAME"
+            );
+        }
     }
 
     #[test]
-    fn rejects_truncated_and_progressive_frames() {
-        let mut bytes = jpeg(800, 480);
-        bytes.truncate(bytes.len() / 2);
-        assert!(validate_jpeg(&bytes).is_err());
-        let mut progressive = jpeg(800, 480);
-        let marker = progressive
+    fn jpeg_must_be_complete_baseline_rgb_at_canvas_size() {
+        let (width, height) = crate::model::current().canvas();
+        let bytes = jpeg(width, height, ExtendedColorType::Rgb8);
+        let baseline = bytes
             .windows(2)
-            .position(|pair| pair == [0xff, 0xc0])
+            .position(|marker| marker == [0xff, 0xc0])
             .unwrap();
-        progressive[marker + 1] = 0xc2;
-        assert!(validate_jpeg(&progressive).is_err());
+        let scan = bytes
+            .windows(2)
+            .position(|marker| marker == [0xff, 0xda])
+            .unwrap();
+        let mut progressive_marker = bytes.clone();
+        progressive_marker[baseline + 1] = 0xc2;
+        let mut missing_scan = bytes[..scan].to_vec();
+        missing_scan.extend_from_slice(&[0xff, 0xd9]);
+        let mut leading_image = [0xff, 0xd8, 0xff, 0xd9].to_vec();
+        leading_image.extend_from_slice(&bytes);
+        for (case, invalid) in [
+            (
+                "mismatched SOF dimensions",
+                jpeg(width - 1, height, ExtendedColorType::Rgb8),
+            ),
+            ("grayscale", jpeg(width, height, ExtendedColorType::L8)),
+            ("progressive SOF marker", progressive_marker),
+            ("missing scan", missing_scan),
+            ("missing end marker", bytes[..bytes.len() - 2].to_vec()),
+            ("concatenated image", leading_image),
+        ] {
+            assert_eq!(
+                validate_jpeg(&invalid).unwrap_err().code,
+                "ERR_FRAME",
+                "{case}"
+            );
+        }
     }
 }

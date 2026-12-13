@@ -952,140 +952,112 @@ impl Backend for NativeBackend {
 }
 
 #[cfg(test)]
-mod read_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn sdk_discovery_matches_the_profile_and_supported_usage() {
+    fn serial_identity_survives_a_path_change_and_rejects_unusable_serials() {
         let usb = (0x5548, 0x1021);
-        for page in [1026, 0xff00, 0xffa0] {
-            assert!(matches_sdk_interface(usb, usb, page, 1));
-        }
-        for (actual, page, usage) in [
-            (usb, 1, 1),
-            (usb, 1025, 1),
-            (usb, 0xffa0, 2),
-            ((0x5548, 0x1008), 0xffa0, 1),
-            ((0x6602, 0x1021), 0xffa0, 1),
-        ] {
-            assert!(!matches_sdk_interface(usb, actual, page, usage));
-        }
-    }
-
-    #[test]
-    fn usb_serial_identity_survives_port_moves_and_preserves_legacy_path_ids() {
-        use sha2::{Digest, Sha256};
-        let usb = (0x5548, 0x1021);
-        let serial: Vec<u16> = "N4-1234\0".encode_utf16().collect();
-        let other: Vec<u16> = "N4-1235\0".encode_utf16().collect();
-        let id = device_identity(b"port1", &serial, usb, true).unwrap();
-        assert_eq!(id, device_identity(b"port2", &serial, usb, true).unwrap());
-        assert_ne!(id, device_identity(b"port1", &other, usb, true).unwrap());
+        let path = b"physical-path-A";
+        let serial = [b'S'.into(), b'N'.into(), b'1'.into(), 0];
+        let id = device_identity(path, &serial, usb, true).unwrap();
+        assert!(id.starts_with("n4-serial-"));
+        assert_eq!(
+            id,
+            device_identity(b"physical-path-B", &serial[..3], usb, true).unwrap()
+        );
         assert_ne!(
             id,
-            device_identity(b"port1", &serial, (0x400, 0x3001), true).unwrap()
+            device_identity(path, &serial, (usb.0, usb.1 + 1), true).unwrap()
         );
+        use sha2::{Digest, Sha256};
         assert_eq!(
-            device_identity(b"port1", &[0], usb, false).unwrap(),
-            format!("n4-{:x}", Sha256::digest(b"port1"))
+            device_identity(path, &[], usb, false).unwrap(),
+            format!("n4-{:x}", Sha256::digest(path))
         );
-        for invalid in [vec![0], vec![32, 0], vec![0xd800, 0], vec![48, 48, 0]] {
+        for invalid in [&[][..], &[0xD800], &[0x30, 0x30, 0], &[0x53, 0, 0x31]] {
             assert_eq!(
-                device_identity(b"port1", &invalid, usb, true)
-                    .unwrap_err()
-                    .code,
+                device_identity(path, invalid, usb, true).unwrap_err().code,
                 "ERR_USB_SERIAL_REQUIRED"
             );
         }
     }
 
     #[test]
-    fn discovery_only_admits_unique_identities_from_the_current_scan() {
-        let identify = |path: &'static str, serial: &str| {
-            let units: Vec<_> = serial.encode_utf16().collect();
-            device_identity(path.as_bytes(), &units, (0x5548, 0x1021), true).map(|id| (id, path))
-        };
-        let healthy = identify("old-port", "healthy").unwrap().0;
-        let duplicate = identify("first", "duplicate").unwrap().0;
-        let scan = || {
+    fn discovery_excludes_every_copy_of_an_ambiguous_serial() {
+        let found = unique_devices(
             vec![
-                identify("first", "duplicate"),
-                identify("blank", ""),
-                identify("new-port", "healthy"),
-                identify("second", "duplicate"),
-                identify("third", "duplicate"),
-            ]
-        };
-        for candidates in [scan(), scan().into_iter().rev().collect()] {
-            let devices = unique_devices(candidates, true).unwrap();
-            assert_eq!(devices.len(), 1);
-            assert_eq!(devices[&healthy], "new-port");
-            assert!(!devices.contains_key(&duplicate));
-        }
-        assert_eq!(
-            unique_devices(vec![identify("blank", "")], true)
+                Ok(("duplicate".into(), 1)),
+                Ok(("duplicate".into(), 2)),
+                Ok(("duplicate".into(), 3)),
+                Ok(("unique".into(), 4)),
+                Err(crate::AdapterError::new(
+                    "ERR_USB_SERIAL_REQUIRED",
+                    "missing serial",
+                )),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(found, [("unique".into(), 4)].into());
+        for (by_serial, code) in [(false, "ERR_DISCOVERY"), (true, "ERR_AMBIGUOUS_USB_SERIAL")] {
+            assert_eq!(
+                unique_devices(
+                    vec![Ok(("duplicate".into(), 1)), Ok(("duplicate".into(), 2))],
+                    by_serial
+                )
                 .unwrap_err()
                 .code,
-            "ERR_USB_SERIAL_REQUIRED"
-        );
-        let duplicates = || {
-            vec![
-                identify("first", "duplicate"),
-                identify("second", "duplicate"),
-            ]
-        };
-        assert_eq!(
-            unique_devices(duplicates(), true).unwrap_err().code,
-            "ERR_AMBIGUOUS_USB_SERIAL"
-        );
-        assert_eq!(
-            unique_devices(duplicates(), false).unwrap_err().code,
-            "ERR_DISCOVERY"
-        );
+                code
+            );
+        }
     }
 
     #[test]
-    fn knob_level_follows_display_until_overridden_and_restores_after_sleep() {
+    fn sleeping_overrides_the_display_and_independent_knob_levels() {
         let mut lights = LightState {
-            display: 52,
+            display: 64,
             ..LightState::default()
         };
-        assert_eq!(lights.led_level(), 52);
-        lights.knob = Some(70);
-        lights.display = 20;
-        assert_eq!(lights.led_level(), 70);
+        assert_eq!(lights.led_level(), 64);
+        lights.knob = Some(27);
+        lights.display = 15;
+        assert_eq!(lights.led_level(), 27);
         lights.sleeping = true;
         assert_eq!(lights.led_level(), 0);
-        lights.knob = Some(35);
-        assert_eq!(lights.led_level(), 0);
+        lights.knob = Some(10);
         lights.sleeping = false;
-        assert_eq!(lights.led_level(), 35);
-        lights.knob = Some(0);
-        assert_eq!(lights.led_level(), 0);
+        assert_eq!(lights.led_level(), 10);
+        assert_eq!(
+            LightState {
+                display: 52,
+                ..LightState::default()
+            }
+            .led_level(),
+            52
+        );
     }
 
     #[test]
-    fn read_failed_requires_positive_writable_status_and_is_not_a_timeout() {
-        assert_eq!(
-            classify_read(READ_FAILED, None),
-            ReadDisposition::CheckWritable
-        );
-        assert_eq!(
-            classify_read(READ_FAILED, Some(true)),
-            ReadDisposition::Empty
-        );
-        assert_eq!(
-            classify_read(READ_FAILED, Some(false)),
-            ReadDisposition::Disconnected
-        );
-        assert_eq!(classify_read(READ_TIMEOUT, None), ReadDisposition::Empty);
-        assert_eq!(classify_read(0, None), ReadDisposition::Data);
+    fn vendor_usage_is_required_in_addition_to_usb_ids() {
+        let usb = (0x5548, 0x1021);
+        assert!(matches_sdk_interface(usb, usb, 1026, 1));
+        assert!(!matches_sdk_interface(usb, usb, 1025, 1));
+        assert!(!matches_sdk_interface(usb, usb, 1026, 2));
+        assert!(!matches_sdk_interface(usb, (usb.0, usb.1 + 1), 1026, 1));
     }
 
     #[test]
-    fn unrelated_errors_remain_fatal_even_if_writable() {
-        for code in [0x0200_0204, 0x0400_0201, 0x0500_0303, 0xffff_ffff] {
-            assert_eq!(classify_read(code, Some(true)), ReadDisposition::Fatal);
+    fn legacy_failed_read_requires_a_writability_probe_before_classifying_it() {
+        for (status, writable, expected) in [
+            (0, None, ReadDisposition::Data),
+            (0x0500_0302, None, ReadDisposition::Empty),
+            (0x0400_0202, None, ReadDisposition::CheckWritable),
+            (0x0400_0202, Some(true), ReadDisposition::Empty),
+            (0x0400_0202, Some(false), ReadDisposition::Disconnected),
+            (0xffff_ffff, Some(true), ReadDisposition::Fatal),
+        ] {
+            assert_eq!(classify_read(status, writable), expected);
         }
     }
 }

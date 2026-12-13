@@ -136,48 +136,53 @@ mod windows_wait {
         use std::sync::mpsc;
 
         #[test]
-        fn command_queue_survives_coalesced_wakes_and_prioritizes_queued_work() {
-            let command_wake = CommandWake::new().unwrap();
-            let hid = CommandWake::new().unwrap();
-            let (sender, receiver) = mpsc::sync_channel(2);
+        fn queued_command_wins_over_ready_input_and_disconnect_is_observable() {
+            let wake = CommandWake::new().unwrap();
+            let input = CommandWake::new().unwrap();
+            let (sender, receiver) = mpsc::channel();
+            let timeout = Some(Duration::from_secs(1));
+            input.signal().unwrap();
             for id in 1..=2 {
                 assert!(sender
                     .send(Ok(Request {
                         id: json!(id),
-                        method: "describe".to_owned(),
+                        method: "describe".into(),
                         params: json!(null),
                     }))
                     .is_ok());
-                command_wake.signal().unwrap();
+                wake.signal().unwrap();
             }
-            hid.signal().unwrap();
-            let timeout = Some(Duration::from_secs(1));
             for id in 1..=2 {
-                assert!(matches!(
-                    command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
-                    Ok(Work::Command(Ok(request))) if request.id == json!(id)
-                ));
+                assert!(
+                    matches!(wake.wait(&receiver, input.0.as_raw_handle(), timeout),
+                    Ok(Work::Command(Ok(request))) if request.id == id)
+                );
             }
             assert!(matches!(
-                command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
-                Ok(Work::Poll)
+                wake.wait(&receiver, input.0.as_raw_handle(), timeout)
+                    .unwrap(),
+                Work::Poll
             ));
-
             drop(sender);
-            command_wake.signal().unwrap();
+            wake.signal().unwrap();
             assert!(matches!(
-                command_wake.wait(&receiver, hid.0.as_raw_handle(), timeout),
-                Ok(Work::Disconnected)
+                wake.wait(&receiver, input.0.as_raw_handle(), timeout)
+                    .unwrap(),
+                Work::Disconnected
             ));
         }
 
         #[test]
-        fn finite_wait_uses_ceil_milliseconds_and_stays_finite() {
-            assert_eq!(wait_milliseconds(None), INFINITE);
-            assert_eq!(wait_milliseconds(Some(Duration::ZERO)), 0);
-            assert_eq!(wait_milliseconds(Some(Duration::from_micros(1))), 1);
-            assert_eq!(wait_milliseconds(Some(Duration::from_micros(1001))), 2);
-            assert_eq!(wait_milliseconds(Some(Duration::MAX)), INFINITE - 1);
+        fn finite_wait_rounds_up_and_cannot_become_infinite() {
+            for (timeout, milliseconds) in [
+                (None, INFINITE),
+                (Some(Duration::ZERO), 0),
+                (Some(Duration::from_micros(1)), 1),
+                (Some(Duration::from_micros(1001)), 2),
+                (Some(Duration::MAX), INFINITE - 1),
+            ] {
+                assert_eq!(wait_milliseconds(timeout), milliseconds);
+            }
         }
     }
 }

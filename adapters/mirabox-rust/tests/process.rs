@@ -2,190 +2,252 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{codecs::jpeg::JpegEncoder, RgbImage};
 use serde_json::{json, Value};
 use std::{
-    io::Write,
-    process::{Command, Stdio},
+    io::{self, BufRead, BufReader, Write},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
+    time::{Duration, Instant},
 };
 
-#[test]
-fn fake_process_accepts_full_frames_and_keeps_stdout_as_jsonl() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-        .arg("--fake")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, 85)
-        .encode_image(&RgbImage::new(800, 480))
-        .unwrap();
-    let requests = [
-        json!({"id":1,"method":"discover"}),
-        json!({"id":2,"method":"open","params":{"deviceId":"fake-n4-pro","generation":9,"sessionId":"process-test"}}),
-        json!({"id":3,"method":"frame","params":{"jpeg":STANDARD.encode(&jpeg),"width":800,"height":480}}),
-        json!({"id":4,"method":"close"}),
-    ];
-    let mut input = child.stdin.take().unwrap();
-    for request in requests {
-        writeln!(input, "{request}").unwrap();
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Worker {
+    process: Child,
+    input: Option<Sender<String>>,
+    output: Receiver<io::Result<String>>,
+}
+
+impl Worker {
+    fn start(args: &[&str]) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (input, requests) = mpsc::channel::<String>();
+        let (replies, output) = mpsc::channel();
+        let (mut stdin, stdout) = (
+            process.stdin.take().unwrap(),
+            process.stdout.take().unwrap(),
+        );
+        thread::spawn(move || {
+            for line in requests {
+                if writeln!(stdin, "{line}").is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if replies.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            process,
+            input: Some(input),
+            output,
+        }
     }
-    drop(input);
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let messages: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(messages.len(), 5);
-    assert_eq!(messages[0]["event"], "ready");
-    assert_eq!(messages[0]["simulation"], true);
-    let keys = messages[0]["layout"]["keys"].as_array().unwrap();
-    let displays = &messages[1]["result"]["devices"][0]["capabilities"]["displays"];
-    assert_eq!(keys.len(), 10);
-    for (index, key) in keys.iter().enumerate() {
-        let left = 3 + (index % 5) * 169;
-        let top = if index < 5 { 3 } else { 175 };
-        assert_eq!(key["rect"], json!([left, top, 120, 120]));
-        assert_eq!(key["sourceWidth"], 120);
-        assert_eq!(key["sourceHeight"], 120);
-        assert_eq!(displays[index]["id"], key["id"]);
-        assert_eq!(displays[index]["width"], 120);
-        assert_eq!(displays[index]["height"], 120);
+
+    fn next(&self) -> Value {
+        let line = self
+            .output
+            .recv_timeout(TIMEOUT)
+            .expect("worker reply")
+            .unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"))
     }
-    assert_eq!(messages[2]["result"]["generation"], 9);
-    assert_eq!(messages[3]["result"]["status"], "applied");
-    assert_eq!(messages[3]["result"]["verification"], "simulation");
-    assert_eq!(messages[4]["result"]["status"], "closed");
+
+    fn request(&self, method: &str, params: Value) -> Value {
+        self.input
+            .as_ref()
+            .unwrap()
+            .send(json!({"id":method,"method":method,"params":params}).to_string())
+            .unwrap();
+        let reply = self.next();
+        assert_eq!(reply["id"], method);
+        reply
+    }
+
+    fn exits_successfully(mut self) -> bool {
+        drop(self.input.take());
+        assert!(
+            matches!(
+                self.output.recv_timeout(TIMEOUT),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ),
+            "expected stdout EOF"
+        );
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                return status.success();
+            }
+            assert!(Instant::now() < deadline, "worker did not exit");
+            thread::park_timeout(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if self.process.try_wait().ok().flatten().is_none() {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
 }
 
 #[test]
-fn describe_runs_without_a_vendor_runtime() {
-    let output = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-        .arg("--describe")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let descriptor: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(descriptor["capabilities"]["fullFrameOnly"], true);
-    assert_eq!(descriptor["layout"]["stripRect"], json!([0, 353, 800, 112]));
+fn physical_worker_can_describe_without_a_vendor_runtime() {
+    let worker = Worker::start(&["--describe"]);
+    let descriptor = worker.next();
     assert_eq!(
         descriptor["layout"]["strip"],
-        json!({"x":0,"y":353,"width":800,"height":112,"logicalWidth":800,"logicalHeight":100,"contentFit":"contain"})
-    );
-}
-
-#[test]
-fn cn_submits_complete_frames() {
-    let (width, height) = (800, 480);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-        .args(["--compat-model", "n4-cn", "--fake"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, 85)
-        .encode_image(&RgbImage::new(width, height))
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    for request in [
-        json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}}),
-        json!({"id":2,"method":"frame","params":{"width":width,"height":height,"jpeg":STANDARD.encode(&jpeg)}}),
-        json!({"id":3,"method":"close"}),
-    ] {
-        writeln!(input, "{request}").unwrap();
-    }
-    drop(input);
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
-    let messages: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(messages[0]["hardwareVerified"], false);
-    assert!(messages[0]["layout"]["strip"].get("contentFit").is_none());
-    let first_key = &messages[0]["layout"]["keys"][0];
-    assert_eq!(first_key["rect"], json!([7, 5, 112, 112]));
-    assert_eq!(messages[0]["capabilities"]["hardwareFullFrame"], true);
-    assert_eq!(
-        messages[1]["result"]["capabilities"]["features"]["vibration"]["status"],
-        "unsupported"
-    );
-    assert_eq!(messages[2]["result"]["status"], "applied");
-    assert_eq!(messages[3]["result"]["status"], "closed");
-}
-
-#[test]
-fn a_declared_grid_uses_its_own_canvas_and_control_count() {
-    let keys: Vec<_> = (0..18)
-        .map(|index| {
-            json!({"id":format!("key:{index}"),
-        "sourceWidth":120,"sourceHeight":120,"rect":[index%6*150,index/6*120,120,120]})
+        json!({
+            "x":0,"y":353,"width":800,"height":112,"logicalWidth":800,"logicalHeight":100,"contentFit":"contain"
         })
-        .collect();
-    let layout = json!({"display":{"width":900,"height":360,"keys":keys,"encoderCount":3},
-        "keyInputs":(1..=18).collect::<Vec<_>>(), "dialInputs":[[160,161,55],[80,81,53],[144,145,51]]});
-    let mut profile = json!({"id":"grid-test","name":"Grid Test","vendorId":65535,"productId":65535,"layout":layout});
-    let describe = |value: &Value| {
-        Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-            .args(["--n4-profile", &value.to_string(), "--describe"])
-            .output()
-            .unwrap()
-    };
-    let output = describe(&profile);
-    assert!(output.status.success());
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["adapterId"], "grid-test");
-    assert_eq!(
-        result["layout"]["keys"][17]["rect"],
-        json!([750, 240, 120, 120])
     );
-    assert_eq!(result["capabilities"]["dials"], 3);
-    profile["layout"]["display"]["strip"] =
-        json!({"x":0,"y":360,"width":900,"height":120,"logicalWidth":800,"logicalHeight":100});
-    profile["layout"]["display"]["height"] = json!(480);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_HellgatoMiraboxRustWorker"))
-        .args(["--n4-profile", &profile.to_string(), "--fake"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, 85)
-        .encode_image(&RgbImage::new(900, 480))
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    writeln!(
-        input,
-        "{}",
-        json!({"id":1,"method":"open","params":{"deviceId":"fake-n4-pro"}})
-    )
-    .unwrap();
-    writeln!(input, "{}", json!({"id":2,"method":"frame","params":{"width":900,"height":480,"jpeg":STANDARD.encode(jpeg)}})).unwrap();
-    writeln!(input, "{}", json!({"id":3,"method":"discover"})).unwrap();
-    drop(input);
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
-    let messages: Vec<Value> = String::from_utf8(output.stdout)
+    assert_eq!(descriptor["layout"]["rotation"], 180);
+    assert_eq!(descriptor["capabilities"]["fullFrameOnly"], true);
+    assert!(worker.exits_successfully());
+
+    let worker = Worker::start(&["--dll", "nonexistent-test-runtime.dll"]);
+    let ready = worker.next();
+    assert_eq!(ready["event"], "ready");
+    assert_eq!(ready["simulation"], false);
+    assert_eq!(worker.request("describe", json!({}))["result"], descriptor);
+    let code = if cfg!(windows) {
+        "ERR_RUNTIME"
+    } else {
+        "ERR_PLATFORM"
+    };
+    assert_eq!(worker.request("discover", json!({}))["error"]["code"], code);
+    assert!(worker.exits_successfully());
+}
+
+#[test]
+fn fake_worker_closes_reopens_and_exits_after_stdin_eof() {
+    let worker = Worker::start(&["--fake"]);
+    let ready = worker.next();
+    assert_eq!(ready["event"], "ready");
+    assert_eq!(ready["simulation"], true);
+    let device = &worker.request("discover", json!({}))["result"]["devices"][0];
+    let keys = ready["layout"]["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 10);
+    for (index, key) in keys.iter().enumerate() {
+        let top = if index < 5 { 3 } else { 175 };
+        assert_eq!(key["rect"], json!([3 + (index % 5) * 169, top, 120, 120]));
+        assert_eq!(
+            device["capabilities"]["displays"][index],
+            json!({
+                "id":key["id"],"width":120,"height":120,"format":"jpeg","partial":false
+            })
+        );
+    }
+    let open =
+        |session| worker.request("open", json!({"deviceId":device["id"],"sessionId":session}));
+    assert_eq!(open("prior")["result"]["generation"], 1);
+    assert_eq!(open("other")["error"]["code"], "ERR_STATE");
+    assert_eq!(
+        worker.request("close", json!({}))["result"]["status"],
+        "closed"
+    );
+    let reopened = open("current");
+    assert_eq!(reopened["result"]["generation"], 2);
+    assert_eq!(reopened["result"]["sessionId"], "current");
+    assert!(worker.exits_successfully());
+}
+
+#[test]
+fn malformed_input_emits_a_terminal_jsonl_error() {
+    let worker = Worker::start(&["--fake"]);
+    assert_eq!(worker.next()["event"], "ready");
+    worker
+        .input
+        .as_ref()
         .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(messages[2]["result"]["status"], "applied");
-    assert_eq!(messages[0]["capabilities"]["touch"], false);
-    let capabilities = &messages[3]["result"]["devices"][0]["capabilities"];
-    assert!(capabilities.get("touch").is_none());
-    assert!(capabilities["displays"]
-        .as_array()
-        .unwrap()
-        .contains(&json!({"id":"touch","width":800,"height":100,"format":"jpeg","partial":true})));
-    profile["layout"]["dialInputs"][0][0] = json!(1);
-    assert!(!describe(&profile).status.success());
+        .send("{ incomplete".into())
+        .unwrap();
+    let reply = worker.next();
+    assert_eq!(reply["id"], Value::Null);
+    assert_eq!(reply["error"]["code"], "ERR_PROTOCOL");
+    assert!(!worker.exits_successfully());
+}
+
+#[test]
+fn compatibility_workers_submit_frames_for_the_selected_canvas() {
+    let profile = json!({
+        "id":"test-layout","name":"Test layout","vendorId":26114,"productId":4097,
+        "layout":{"display":{"width":200,"height":120,"encoderCount":1,
+            "keys":[{"id":"key:0","rect":[20,10,80,80],"sourceWidth":40,"sourceHeight":40}],
+            "strip":{"x":0,"y":100,"width":200,"height":20,"logicalWidth":160,"logicalHeight":30}},
+            "keyInputs":[7],"dialInputs":[[31,32,33]]}
+    });
+    for (args, id, width, height) in [
+        (
+            ["--compat-model", "n4-cn", "--fake"],
+            "mirabox-n4-cn",
+            800,
+            480,
+        ),
+        (
+            ["--n4-profile", &profile.to_string(), "--fake"],
+            "test-layout",
+            200,
+            120,
+        ),
+    ] {
+        let worker = Worker::start(&args);
+        let ready = worker.next();
+        assert_eq!(ready["adapterId"], id);
+        assert_eq!(ready["hardwareVerified"], false);
+        assert_eq!(ready["capabilities"]["hardwareFullFrame"], true);
+        assert!(ready["layout"]["strip"].get("contentFit").is_none());
+        let device = &worker.request("discover", json!({}))["result"]["devices"][0];
+        assert_eq!(device["adapterId"], id);
+        let displays = device["capabilities"]["displays"].as_array().unwrap();
+        assert_eq!(
+            displays.last().unwrap(),
+            &json!({
+                "id":"lcd","width":width,"height":height,"format":"jpeg","partial":false
+            })
+        );
+        if id == "mirabox-n4-cn" {
+            assert_eq!(device["modelId"], "n4");
+            assert_eq!(ready["layout"]["keys"][0]["rect"], json!([7, 5, 112, 112]));
+        } else {
+            assert_eq!(
+                ready["layout"]["keys"][0],
+                profile["layout"]["display"]["keys"][0]
+            );
+            assert_eq!(ready["capabilities"]["dials"], 1);
+            assert!(device["capabilities"].get("touch").is_none());
+            assert_eq!(
+                displays[1],
+                json!({"id":"touch","width":160,"height":30,"format":"jpeg","partial":true})
+            );
+        }
+        let open = worker.request("open", json!({"deviceId":device["id"]}));
+        assert_eq!(
+            open["result"]["capabilities"]["features"]["vibration"]["status"],
+            "unsupported"
+        );
+
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg)
+            .encode_image(&RgbImage::new(width, height))
+            .unwrap();
+        let reply = worker.request(
+            "frame",
+            json!({"width":width,"height":height,"jpeg":STANDARD.encode(jpeg)}),
+        );
+        assert_eq!(reply["result"]["status"], "applied");
+        assert_eq!(reply["result"]["verification"], "simulation");
+        assert!(worker.exits_successfully());
+    }
 }
