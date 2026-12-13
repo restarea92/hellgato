@@ -295,7 +295,6 @@ test('SDK IPC refuses device access before a compatible, identified hello', { ti
 
 test('SDK IPC reaps a failed peer before starting a replacement', { timeout: 8000 }, async t => {
   const cwd = await mkdtemp(join(tmpdir(), 'peer-ownership-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
   const adapter = sidecar(t, `
     assert.equal(method, 'getState');
     process.stdout.write('{}\\n');
@@ -306,13 +305,16 @@ test('SDK IPC reaps a failed peer before starting a replacement', { timeout: 800
       if (existsSync('owner')) {
         const previous = Number(readFileSync('owner', 'utf8'));
         assert.throws(() => process.kill(previous, 0), { code: 'ESRCH' });
+      } else {
+        writeFileSync('owner', String(process.pid));
+        process.on('SIGTERM', () => {});
+        setInterval(() => {}, 1000);
       }
-      writeFileSync('owner', String(process.pid));
-      process.on('SIGTERM', () => {});
-      setInterval(() => {}, 1000);
     `,
     stopTimeoutMs: 100,
   });
+  // Windows holds the working directory until the sidecar's earlier cleanup hook stops the child.
+  t.after(() => rm(cwd, { recursive: true, force: true }));
   await adapter.start();
   const oldPid = adapter.pid;
   await assert.rejects(adapter.getState(), { code: 'ERR_IPC_PROTOCOL' });
