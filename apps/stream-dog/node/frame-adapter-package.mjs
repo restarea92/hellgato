@@ -77,14 +77,13 @@ export function inspectAdapterPackage(path) {
   if (profile) return { id: profile.id, name: profile.name, version: profile.version, driver: profile.driver,
     source: 'user', safety: 'data-only', packageHash, dlls, nativeCode, supportsPlatform: process.platform === 'win32' && process.arch === 'x64',
     ...(profile.target && { geometry: profile.target.geometry }),
-    warning: profile.hostTargetRef ? '설치된 미라박스 10키 호스트 모델을 사용합니다. 이 기기에는 별도의 가상 시리얼이 부여됩니다.'
-      : profile.driver === 'virtual-usb' ? 'Hellgato가 가상 USB 장치를 생성합니다. 이 모델을 Stream Deck 앱에 표시하려면 호스트의 모델 지원이 필요합니다.' : '기기 프로필 · 외부 실행 코드 없음. Hellgato에 포함된 Mirabox 드라이버를 사용합니다.' };
+    ...(profile.hostTargetRef && { hostTargetRef: profile.hostTargetRef }) };
   const entry = manifest.entry;
   requireValue(typeof entry?.command === 'string', 'Adapter entry command is required');
   return { id: manifest.id, name: manifest.name, version: manifest.version, packageHash, dlls, nativeCode, source: 'user',
     entry: { command: entry.command, args: entry.args ?? [], ...(entry.fakeArgs ? { fakeArgs: entry.fakeArgs } : {}) },
     supportsPlatform: manifest.platforms?.includes(process.platform) && manifest.architectures?.includes(process.arch),
-    safety: 'unverified', warning: dlls.length ? '외부 어댑터에 DLL이 포함되어 있습니다. 난독화·패킹된 DLL은 분석이 제한되며 파일·해시 검사만으로 안전을 보장할 수 없습니다. 미라박스 호환 기기는 Hellgato 번들 통신 DLL을 사용하는 프로필을 권장합니다. 출처를 신뢰할 때만 설치하세요.' : '외부 어댑터는 실행 가능한 코드입니다. 출처를 신뢰할 때만 설치하세요.' };
+    safety: 'unverified' };
 }
 
 export function installAdapterPackage(path, destination, expectedHash) {

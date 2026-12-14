@@ -48,11 +48,15 @@ separate prerequisite.
 
 ## Silent installation
 
+Use `/LANG=english` to select the setup language. Other values are `korean`,
+`japanese`, `chinesesimplified`, `chinesetraditional`, `german`, `spanish` and
+`french`. Setup only sets the original user’s app language on first use.
+
 Silent Hellgato Setup returns exit code `20` when it installs the program files
-but cannot complete profile migration, startup configuration, or a requested
+but cannot complete profile migration, user configuration, or a requested
 Stream Deck restart. Use `/LOG="path"` for the failed steps and their causes. The
 original user's details are also in `%LOCALAPPDATA%\Hellgato\setup.log`. Rerun
-Setup to retry migration or startup configuration. Start Stream Deck manually
+Setup to retry migration or user configuration. Start Stream Deck manually
 if its restart failed.
 
 ## Recovery

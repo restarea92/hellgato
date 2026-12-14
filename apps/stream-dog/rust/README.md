@@ -49,6 +49,12 @@ verifies the bundle and writes the installer and its SHA-256 sidecar to `dist/`.
 ./scripts/stream-dog/build-installer.ps1 -Bundle work/stream-dog-bundle -Iscc $iscc
 ```
 
+## Translations
+
+Use [en.json](../locales/en.json) as the reference. To add a desktop language, save a UTF-8 JSON file such as `it.json` in the same directory. Translate the values, set `language_name` to the language's own name and keep every named placeholder such as `{serial}`. The build checks the keys and placeholders and adds complete desktop catalogs to Settings.
+
+Omit `setup_*` and `editor_*` for desktop-only contributions. To include a setup translation, register its Inno Setup language file in [generate-messages.mjs](../../../installer/generate-messages.mjs) and preserve all installer tokens such as `%1` and `%n`. The extra Stream Deck controls use the host's active translation and fall back to English per missing `editor_*` entry.
+
 ## Verification
 
 With **Use virtual device** enabled, `--virtual-device` opens the selected controller in the running instance

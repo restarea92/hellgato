@@ -15,7 +15,7 @@ const ownerRecord = (id, serial, pid) => JSON.stringify({ format: 'hellgato-mana
 const run = promisify(execFile);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
 const missing = error => error.code === 'ENOENT';
-const changedSource = '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.';
+const changedSource = 'BACKUP_SOURCE_CHANGED';
 function logCleanupFailure(error) {
   if (!missing(error)) process.stderr.write(`Backup workspace cleanup failed: ${error.message}\n`);
 }
@@ -276,10 +276,10 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
   const entries = await index(folder), id = randomUUID(), createdAt = new Date().toISOString();
   const parent = destination ? resolve(destination) : folder;
   requireValue(!destination || isAbsolute(destination), 'Use an absolute external backup directory');
-  requireValue((await plain(parent)).isDirectory(), 'Choose an existing backup directory');
+  requireValue((await plain(parent)).isDirectory(), 'BACKUP_CHOOSE_DIRECTORY');
   const source = resolve(streamDeckRoot);
   const inside = relative(source, parent);
-  requireValue(inside.startsWith('..') || isAbsolute(inside), 'Do not save backups inside Stream Deck data');
+  requireValue(inside.startsWith('..') || isAbsolute(inside), 'BACKUP_OUTSIDE_STREAM_DECK');
   const target = join(parent, destination ? `Hellgato-${device.serial}-${createdAt.replace(/[:.]/g, '-')}-${id.slice(0, 8)}` : id);
   const temporary = destination ? target + '.partial' : join(folder, `.hellgato-${id}-${process.pid}.partial`);
   await mkdir(temporary);
@@ -308,7 +308,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
         await copyTree(path, join(staging, 'StreamDeck/ProfilesV3', name), backup); profiles++;
       }
     }
-    requireValue(profiles > 0, 'No Stream Deck profiles belong to the selected device');
+    requireValue(profiles > 0, 'BACKUP_NO_PROFILES');
     const plugins = await pluginInventory(source, backup);
     const shared = [];
     const excluded = new Set(['ProfilesV3', 'BackupV3', 'logs', 'Dumps', 'Sentry', 'NodeJS']);
@@ -333,7 +333,7 @@ export async function createDeviceBackup({ root, device, streamDeckRoot, setting
       try { await stat(path); } catch (error) { if (missing(error)) continue; throw error; }
       throw new Error(changedSource);
     }
-    const createdLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt));
+    const createdLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt));
     const entry = { id, name: createdLabel, createdAt, createdLabel, device, includePluginFiles,
       profiles, shared, skippedLinks, fileCount: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) };
     await writeJson(join(staging, 'backup.json'), { format: 'hellgato-device-backup', schemaVersion: 1, ...entry, plugins, files });
@@ -359,7 +359,7 @@ export async function manageDeviceBackup({ root, serial, id, action, name, offse
   const target = join(folder, id);
   await ownedBackupManifest(target, id, serial);
   if (action === 'rename') {
-    requireValue(typeof name === 'string' && name.trim().length > 0 && name.length <= 100 && !/[\x00-\x1f]/.test(name), 'Use a backup name between 1 and 100 characters');
+    requireValue(typeof name === 'string' && name.trim().length > 0 && name.length <= 100 && !/[\x00-\x1f]/.test(name), 'BACKUP_INVALID_NAME');
     entries[at].name = name.trim();
   } else if (action === 'move') {
     requireValue(offset === 1 || offset === -1, 'Invalid backup move');

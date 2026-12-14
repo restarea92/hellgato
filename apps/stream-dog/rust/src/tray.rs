@@ -102,9 +102,9 @@ mod native {
                     WM_LBUTTONUP | WM_LBUTTONDBLCLK => action = Some(Event::Show),
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
                         let menu = CreatePopupMenu();
-                        AppendMenuW(menu, MF_STRING, 1, wide("열기").as_ptr());
+                        AppendMenuW(menu, MF_STRING, 1, wide(tr!(open)).as_ptr());
                         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-                        AppendMenuW(menu, MF_STRING, 2, wide("종료").as_ptr());
+                        AppendMenuW(menu, MF_STRING, 2, wide(tr!(quit)).as_ptr());
                         let mut point = POINT::default();
                         GetCursorPos(&mut point);
                         SetForegroundWindow(window);

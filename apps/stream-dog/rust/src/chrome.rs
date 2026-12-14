@@ -166,6 +166,10 @@ pub fn configure(context: &egui::Context) {
         .insert(egui::TextStyle::Heading, FontId::proportional(20.0));
     context.set_style_of(egui::Theme::Dark, style);
 
+    configure_fonts(context);
+}
+
+pub(crate) fn configure_fonts(context: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let proportional = fonts
         .families
@@ -173,7 +177,16 @@ pub fn configure(context: &egui::Context) {
         .or_default();
     if let Some(windows) = std::env::var_os("WINDIR") {
         let directory = std::path::PathBuf::from(windows).join("Fonts");
-        for file in ["malgun.ttf", "segoeui.ttf"] {
+        // Yu Gothic lacks the simplified Chinese language name, so keep a Chinese fallback.
+        let language = crate::i18n::current().code;
+        let chinese = if language == "zh-Hant" {
+            ["msjh.ttc", "msyh.ttc"]
+        } else {
+            ["msyh.ttc", "msjh.ttc"]
+        };
+        let fallback = chinese.into_iter().find(|file| directory.join(file).is_file());
+        let japanese = (language == "ja" || fallback.is_none()).then_some("YuGothM.ttc");
+        for file in ["malgun.ttf"].into_iter().chain(fallback).chain(japanese).chain(["segoeui.ttf"]) {
             if let Ok(data) = std::fs::read(directory.join(file)) {
                 fonts
                     .font_data
@@ -253,10 +266,10 @@ pub fn caption(ui: &mut egui::Ui, layout: Layout, maximized: bool, close: &mut b
         );
         let response = ui.interact(rect, ui.id().with(("caption", index)), Sense::click());
         let response = response.on_hover_text(match index {
-            0 => "최소화",
-            1 if maximized => "복원",
-            1 => "최대화",
-            _ => "닫기",
+            0 => tr!(caption_minimize),
+            1 if maximized => tr!(caption_restore),
+            1 => tr!(caption_maximize),
+            _ => tr!(close),
         });
         if response.hovered() {
             ui.painter().rect_filled(

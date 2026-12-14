@@ -1,6 +1,37 @@
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    #[cfg(windows)]
+    WindowsPathMissing,
+    #[cfg(windows)]
+    ShortcutConflict,
+    #[cfg(windows)]
+    OperationFailed,
+    #[cfg(windows)]
+    Io(String),
+    #[cfg(not(windows))]
+    WindowsOnly,
+}
+
+impl Error {
+    pub fn message(&self) -> &str {
+        match self {
+            #[cfg(windows)]
+            Self::WindowsPathMissing => tr!(autostart_windows_path_missing),
+            #[cfg(windows)]
+            Self::ShortcutConflict => tr!(autostart_shortcut_conflict),
+            #[cfg(windows)]
+            Self::OperationFailed => tr!(autostart_change_failed),
+            #[cfg(windows)]
+            Self::Io(detail) => detail,
+            #[cfg(not(windows))]
+            Self::WindowsOnly => tr!(autostart_windows_only),
+        }
+    }
+}
+
 #[cfg(windows)]
-pub fn configure(enabled: Option<bool>) -> Result<bool, String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+pub fn configure(enabled: Option<bool>) -> Result<bool, Error> {
+    let executable = std::env::current_exe().map_err(|error| Error::Io(error.to_string()))?;
     shortcut(&executable, enabled, None)
 }
 
@@ -9,12 +40,11 @@ fn shortcut(
     executable: &std::path::Path,
     enabled: Option<bool>,
     directory: Option<&std::path::Path>,
-) -> Result<bool, String> {
+) -> Result<bool, Error> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
 
-    let system_root =
-        std::env::var_os("SystemRoot").ok_or("Windows 경로를 확인하지 못했습니다.")?;
+    let system_root = std::env::var_os("SystemRoot").ok_or(Error::WindowsPathMissing)?;
     let mut command = std::process::Command::new(
         PathBuf::from(system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"),
     );
@@ -39,21 +69,21 @@ fn shortcut(
     if let Some(directory) = directory {
         command.env("HELLGATO_SHORTCUT_DIRECTORY", directory);
     }
-    let output = command.output().map_err(|error| error.to_string())?;
+    let output = command.output().map_err(|error| Error::Io(error.to_string()))?;
     match (
         output.status.success(),
         String::from_utf8_lossy(&output.stdout).trim(),
     ) {
         (true, "enabled") => Ok(true),
         (true, "disabled") => Ok(false),
-        (true, "conflict") => Err("다른 설치의 시작 바로가기가 이미 있습니다.".into()),
-        _ => Err("Windows 자동 실행 설정을 처리하지 못했습니다.".into()),
+        (true, "conflict") => Err(Error::ShortcutConflict),
+        _ => Err(Error::OperationFailed),
     }
 }
 
 #[cfg(not(windows))]
-pub fn configure(_: Option<bool>) -> Result<bool, String> {
-    Err("Windows에서 사용할 수 있습니다.".into())
+pub fn configure(_: Option<bool>) -> Result<bool, Error> {
+    Err(Error::WindowsOnly)
 }
 
 #[cfg(all(test, windows))]
@@ -73,7 +103,10 @@ mod tests {
         let path = directory.join("Hellgato Stream Dog.lnk");
         let original = std::fs::read(&path).unwrap();
         for enabled in [Some(true), Some(false)] {
-            assert!(shortcut(&other, enabled, Some(directory)).is_err());
+            assert_eq!(
+                shortcut(&other, enabled, Some(directory)),
+                Err(Error::ShortcutConflict)
+            );
             assert_eq!(std::fs::read(&path).unwrap(), original);
         }
         assert_eq!(preference(None), Ok(true));

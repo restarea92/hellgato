@@ -23,7 +23,7 @@ function Invoke-SetupFixture([string]$Setup, [string]$Log, [string]$Language, [s
     return $process.ExitCode
 }
 
-function Test-PostInstallOutcomes([string]$Iscc, [string]$Source, [string]$Bundle, [string]$Stub, [string]$Fixture) {
+function Test-PostInstallOutcomes([string]$Iscc, [string]$Source, [string]$Bundle, [string]$Stub, [string]$Fixture, [string]$SetupMessages) {
     $staging = Join-Path $Fixture 'post-install-source'
     $testInstaller = Join-Path $staging 'installer'
     $icons = Join-Path $staging 'app/assets/icons'
@@ -56,38 +56,61 @@ function Invoke-RustUserSetup {
         Write-UpgradeContext $ContextFile $ExpectedStartupShortcut $true
     } elseif ($InstallDir.EndsWith('-' + $taskMode)) {
         throw "Fixture $taskMode rejected the operation."
+    } elseif ($taskMode -eq 'Configure') {
+        Initialize-UserLanguage $InstallDir $InitialLanguage
     }
 }
 '@
     $copy = $helper.Substring(0, $entry.Extent.StartOffset) + $fixtureEntry + $helper.Substring($entry.Extent.EndOffset)
     Set-Content -LiteralPath (Join-Path $testInstaller 'setup-rust-user.ps1') -Value $copy -Encoding UTF8
-    & $Iscc /Q "/O$Fixture" /FPostInstallSetup "/DBundleDir=$Bundle" "/DStreamDeckExe=$Stub" "/DUsbIpInstaller=$Stub" $testScript
+    & $Iscc /Q "/O$Fixture" /FPostInstallSetup "/DBundleDir=$Bundle" "/DStreamDeckExe=$Stub" "/DUsbIpInstaller=$Stub" "/DSetupMessages=$SetupMessages" $testScript
     Assert-True ($LASTEXITCODE -eq 0) 'The post-install outcome fixture must compile.'
 
-    $messages = @{ MigrateProfiles = 'ProfileMigrationFailed'; Configure = 'StartupConfigurationFailed'; Restart = 'HostRestartFailed' }
-    function Get-MessageText([string]$Language, [string]$Name) {
-        $key = "$Language.$Name="
-        $line = ($script -split '\r?\n' | Where-Object { $_.StartsWith($key) })
-        return ($line.Substring($key.Length) -split '%n')[0]
+    $messages = @{
+        MigrateProfiles = 'setup_profile_migration_failed'
+        Configure = 'setup_user_configuration_failed'
+        Restart = 'setup_host_restart_failed'
+    }
+    function Get-MessageText([string]$Locale, [string]$Name) {
+        $catalog = Get-Content -LiteralPath (Join-Path $Source "apps/stream-dog/locales/$Locale.json") -Encoding UTF8 -Raw | ConvertFrom-Json
+        return ($catalog.$Name -split '%n')[0]
     }
     $cases = @(
-        @{ Language = 'english'; Failure = 'MigrateProfiles' },
-        @{ Language = 'korean'; Failure = 'MigrateProfiles' },
-        @{ Language = 'english'; Failure = 'Configure' },
-        @{ Language = 'english'; Failure = 'Restart' },
-        @{ Language = 'english'; Failure = 'Complete' }
+        @{ Language = 'english'; Locale = 'en' },
+        @{ Language = 'korean'; Locale = 'ko' },
+        @{ Language = 'japanese'; Locale = 'ja' },
+        @{ Language = 'chinesesimplified'; Locale = 'zh-Hans' },
+        @{ Language = 'chinesetraditional'; Locale = 'zh-Hant' },
+        @{ Language = 'german'; Locale = 'de' },
+        @{ Language = 'spanish'; Locale = 'es' },
+        @{ Language = 'french'; Locale = 'fr' },
+        @{ Language = 'english'; Locale = 'en'; Failure = 'Configure' },
+        @{ Language = 'english'; Locale = 'en'; Failure = 'Restart' },
+        @{ Language = 'korean'; Locale = 'ko'; Failure = 'Complete'; ExistingLanguage = 'en' }
     )
     foreach ($case in $cases) {
+        if (-not $case.Failure) { $case.Failure = 'MigrateProfiles' }
         $name = "post-$($case.Language)-$($case.Failure)"
         $log = Join-Path $Fixture "$name.log"
         $installed = Join-Path $Fixture $name
+        $languagePath = Join-Path $installed 'AppData\Local\Hellgato\stream-dog-rust\language'
+        if ($case.ExistingLanguage) {
+            [IO.Directory]::CreateDirectory((Split-Path $languagePath -Parent)) | Out-Null
+            [IO.File]::WriteAllText($languagePath, $case.ExistingLanguage)
+        }
         $result = Invoke-SetupFixture (Join-Path $Fixture 'PostInstallSetup.exe') $log $case.Language @(('/DIR="' + $installed + '"'))
         $expectedCode = if ($case.Failure -eq 'Complete') { 0 } else { 20 }
         $logText = Get-Content -LiteralPath $log -Raw -Encoding UTF8
         Assert-True ($result -eq $expectedCode) "Unexpected exit code $result for $name. $logText"
         Assert-True (Test-Path -LiteralPath (Join-Path $installed 'HellgatoStreamDog.exe') -PathType Leaf) 'Program files must remain installed.'
+        if ($case.Failure -ne 'Configure') {
+            $expectedLanguage = if ($case.ExistingLanguage) { $case.ExistingLanguage } else { $case.Locale }
+            $expected = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($expectedLanguage))
+            $actual = [BitConverter]::ToString([IO.File]::ReadAllBytes($languagePath))
+            Assert-True ($actual -eq $expected) "Unexpected language preference bytes for $name."
+        }
         foreach ($step in $messages.Keys) {
-            $message = Get-MessageText $case.Language $messages[$step]
+            $message = Get-MessageText $case.Locale $messages[$step]
             if ($step -eq $case.Failure) {
                 Assert-True ($logText.Contains("Post-install step $step failed: Fixture $step rejected the operation.")) 'Setup must log the failed step and reported cause.'
                 Assert-True ($logText.Contains($message)) "Setup must report the outstanding step in $($case.Language)."
@@ -96,10 +119,10 @@ function Invoke-RustUserSetup {
                 Assert-True (-not $logText.Contains($message)) 'A completed step must not be listed as outstanding.'
             }
         }
-        $summary = Get-MessageText $case.Language 'PostInstallIncomplete'
+        $summary = Get-MessageText $case.Locale 'setup_post_install_incomplete'
         Assert-True ($logText.Contains($summary) -eq ($expectedCode -eq 20)) "Unexpected summary for $name."
-        $otherLanguage = if ($case.Language -eq 'korean') { 'english' } else { 'korean' }
-        Assert-True (-not $logText.Contains((Get-MessageText $otherLanguage 'PostInstallIncomplete'))) 'Setup must report partial completion only in the selected language.'
+        $otherLanguage = if ($case.Locale -eq 'en') { 'ko' } else { 'en' }
+        Assert-True (-not $logText.Contains((Get-MessageText $otherLanguage 'setup_post_install_incomplete'))) 'Setup must report partial completion only in the selected language.'
         Write-Output "Setup outcome verified: $name, exit $result."
     }
 }
@@ -126,8 +149,11 @@ public class SetupFixture {
         Copy-Item $stub (Join-Path $bundle.FullName 'HellgatoStreamDog.exe')
         [IO.Directory]::CreateDirectory((Join-Path $bundle.FullName 'native')) | Out-Null
         Copy-Item -LiteralPath $stub -Destination (Join-Path $bundle.FullName 'native/HellgatoHostWorker.exe')
+        $setupMessages = Join-Path $fixture 'setup-messages.iss'
+        node (Join-Path $repositoryRoot 'installer/generate-messages.mjs') $setupMessages
+        Assert-True ($LASTEXITCODE -eq 0) 'The installer messages must be generated.'
         $scriptPath = Join-Path $repositoryRoot 'installer\stream-dog-rust.iss'
-        & $Iscc /Q "/O$fixture" /FSetup "/DBundleDir=$($bundle.FullName)" "/DStreamDeckExe=$stub" "/DUsbIpInstaller=$stub" $scriptPath
+        & $Iscc /Q "/O$fixture" /FSetup "/DBundleDir=$($bundle.FullName)" "/DStreamDeckExe=$stub" "/DUsbIpInstaller=$stub" "/DSetupMessages=$setupMessages" $scriptPath
         Assert-True ($LASTEXITCODE -eq 0) 'The production installer script must compile.'
         $cases = @(
             @{ Name = 'rejected-path'; Extra = @(('/DIR="' + $fixture + '\not-canonical"')); Reason = 'Only the canonical Hellgato installation directory can be upgraded.' },
@@ -140,7 +166,7 @@ public class SetupFixture {
             Assert-True ($exitCode -eq 7 -and $result.Contains($case.Reason)) "Unexpected setup result for $($case.Name): $result"
             Assert-True (-not (Test-Path $marker)) "Setup reached the stop or driver operation for $($case.Name)."
         }
-        Test-PostInstallOutcomes $Iscc $repositoryRoot $bundle.FullName $stub $fixture
+        Test-PostInstallOutcomes $Iscc $repositoryRoot $bundle.FullName $stub $fixture $setupMessages
     }
     $script:PersistentLog = Join-Path $fixture 'setup.log'
     [IO.File]::WriteAllText($script:PersistentLog, ('x' * (3 * 1024 * 1024)))

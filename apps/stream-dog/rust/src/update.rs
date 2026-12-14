@@ -30,6 +30,35 @@ enum ResultMessage {
     InstallerClosed,
 }
 
+#[derive(Clone, Copy)]
+enum UpdateError {
+    CheckFailed,
+    DownloadFailed,
+    Interrupted,
+    #[cfg(windows)]
+    InstallerStartFailed,
+    #[cfg(windows)]
+    InstallationIncomplete,
+    #[cfg(not(windows))]
+    InstallationUnsupported,
+}
+
+impl UpdateError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::CheckFailed => tr!(update_check_failed),
+            Self::DownloadFailed => tr!(update_download_failed),
+            Self::Interrupted => tr!(update_interrupted),
+            #[cfg(windows)]
+            Self::InstallerStartFailed => tr!(update_installer_start_failed),
+            #[cfg(windows)]
+            Self::InstallationIncomplete => tr!(update_installation_incomplete),
+            #[cfg(not(windows))]
+            Self::InstallationUnsupported => tr!(update_installation_windows),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckSource {
     Startup,
@@ -43,7 +72,7 @@ enum State {
     Found(Release, CheckSource),
     Available(Release),
     Installing,
-    Failed(&'static str),
+    Failed(UpdateError),
 }
 
 enum DialogAction {
@@ -56,7 +85,7 @@ pub(crate) struct Updater {
     bundle: PathBuf,
     downloads: PathBuf,
     state: State,
-    result: Option<Receiver<Result<ResultMessage, &'static str>>>,
+    result: Option<Receiver<Result<ResultMessage, UpdateError>>>,
 }
 
 impl Updater {
@@ -93,7 +122,7 @@ impl Updater {
                 .arg(&release.sha256)
                 .arg(release.size.to_string())
                 .arg(&downloads))
-            .ok_or("설치 파일을 다운로드하거나 검증하지 못했습니다.")?;
+            .ok_or(UpdateError::DownloadFailed)?;
             let closed = run_installer(&download.installer);
             let _ = fs::remove_file(&download.installer);
             if let Some(directory) = download
@@ -111,7 +140,7 @@ impl Updater {
     fn start(
         &mut self,
         context: &egui::Context,
-        operation: impl FnOnce(&mut Command) -> Result<ResultMessage, &'static str> + Send + 'static,
+        operation: impl FnOnce(&mut Command) -> Result<ResultMessage, UpdateError> + Send + 'static,
     ) {
         let bundle = self.bundle.clone();
         let context = context.clone();
@@ -140,7 +169,7 @@ impl Updater {
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("업데이트 작업이 중단됐습니다."),
+            Err(TryRecvError::Disconnected) => Err(UpdateError::Interrupted),
         };
         self.result = None;
         self.state = match result {
@@ -151,7 +180,7 @@ impl Updater {
             },
             Ok(ResultMessage::InstallerClosed) => State::Idle,
             Err(_) if matches!(self.state, State::Checking(CheckSource::Startup)) => State::Idle,
-            Err(message) => State::Failed(message),
+            Err(error) => State::Failed(error),
         };
     }
 
@@ -177,25 +206,25 @@ impl Updater {
             return;
         }
         let dialog = egui::Modal::new(egui::Id::new("stream-dog-update")).show(context, |ui| {
-            ui.heading("업데이트 확인");
+            ui.heading(tr!(update_title));
             match &self.state {
                 State::Checking(_) => {
                     ui.spinner();
-                    ui.label("최신 버전을 확인하는 중입니다…");
+                    ui.label(tr!(update_checking));
                     DialogAction::None
                 }
                 State::Latest => {
-                    ui.label("이미 최신 버전입니다.");
+                    ui.label(tr!(update_latest));
                     dismiss_button(ui)
                 }
                 State::Available(release) => {
-                    ui.label("새 업데이트가 있습니다. 설치할까요?");
-                    ui.label(format!("새 버전: {}", release.version));
-                    ui.label("설치 중 Stream Dog와 Stream Deck이 잠시 종료됩니다.");
+                    ui.label(tr!(update_available));
+                    ui.label(tr!(update_new_version, version = release.version));
+                    ui.label(tr!(update_apps_close));
                     ui.horizontal(|ui| {
-                        if ui.button("업데이트 설치").clicked() {
+                        if ui.button(tr!(update_install)).clicked() {
                             DialogAction::Install
-                        } else if ui.button("나중에").clicked() {
+                        } else if ui.button(tr!(update_later)).clicked() {
                             DialogAction::Dismiss
                         } else {
                             DialogAction::None
@@ -205,11 +234,11 @@ impl Updater {
                 }
                 State::Installing => {
                     ui.spinner();
-                    ui.label("설치 파일을 준비하고 있습니다. 설치 창이 열리면 안내에 따라 진행해 주세요.");
+                    ui.label(tr!(update_preparing_installer));
                     DialogAction::None
                 }
-                State::Failed(message) => {
-                    ui.colored_label(crate::chrome::ERROR, *message);
+                State::Failed(error) => {
+                    ui.colored_label(crate::chrome::ERROR, error.message());
                     dismiss_button(ui)
                 }
                 State::Idle | State::Found(..) => DialogAction::None,
@@ -243,16 +272,16 @@ fn record_prompt(downloads: &Path, version: &str) -> bool {
 }
 
 fn dismiss_button(ui: &mut egui::Ui) -> DialogAction {
-    if ui.button("확인").clicked() {
+    if ui.button(tr!(ok)).clicked() {
         DialogAction::Dismiss
     } else {
         DialogAction::None
     }
 }
 
-fn check_release(worker: &mut Command) -> Result<ResultMessage, &'static str> {
+fn check_release(worker: &mut Command) -> Result<ResultMessage, UpdateError> {
     let check: CheckResult = run(worker.arg("check").arg(env!("CARGO_PKG_VERSION")))
-        .ok_or("업데이트를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.")?;
+        .ok_or(UpdateError::CheckFailed)?;
     Ok(ResultMessage::Checked(check.update))
 }
 
@@ -265,7 +294,7 @@ fn run<T: for<'de> Deserialize<'de>>(command: &mut Command) -> Option<T> {
 }
 
 #[cfg(windows)]
-fn run_installer(path: &Path) -> Result<(), &'static str> {
+fn run_installer(path: &Path) -> Result<(), UpdateError> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, WAIT_OBJECT_0},
@@ -291,22 +320,22 @@ fn run_installer(path: &Path) -> Result<(), &'static str> {
     };
     unsafe {
         if ShellExecuteExW(&mut request) == 0 || request.hProcess.is_null() {
-            return Err("설치 프로그램을 시작하지 못했습니다.");
+            return Err(UpdateError::InstallerStartFailed);
         }
         let wait = WaitForSingleObject(request.hProcess, INFINITE);
         let mut code = 1;
         let read = GetExitCodeProcess(request.hProcess, &mut code);
         CloseHandle(request.hProcess);
         if wait != WAIT_OBJECT_0 || read == 0 || code != 0 {
-            return Err("설치가 취소됐거나 완료되지 않았습니다.");
+            return Err(UpdateError::InstallationIncomplete);
         }
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn run_installer(_: &Path) -> Result<(), &'static str> {
-    Err("업데이트 설치는 Windows에서 사용할 수 있습니다.")
+fn run_installer(_: &Path) -> Result<(), UpdateError> {
+    Err(UpdateError::InstallationUnsupported)
 }
 
 #[cfg(test)]
@@ -317,7 +346,7 @@ mod tests {
     fn pending(
         directory: &Path,
         source: CheckSource,
-    ) -> (Updater, mpsc::Sender<Result<ResultMessage, &'static str>>) {
+    ) -> (Updater, mpsc::Sender<Result<ResultMessage, UpdateError>>) {
         let mut updater = Updater::new(PathBuf::new(), directory.to_owned());
         let (sender, receiver) = mpsc::channel();
         updater.state = State::Checking(source);
@@ -334,7 +363,7 @@ mod tests {
     #[test]
     fn manual_checks_report_completion_and_take_over_the_pending_startup_worker() {
         for manual in [false, true] {
-            for error in [None, Some("offline")] {
+            for error in [None, Some(UpdateError::CheckFailed)] {
                 let (mut updater, worker) = pending(Path::new(""), Startup);
                 assert!(!modal_visible(&mut updater, true));
                 if manual {
@@ -344,7 +373,7 @@ mod tests {
                 worker
                     .send(match error {
                         None => Ok(ResultMessage::Checked(None)),
-                        Some(message) => Err(message),
+                        Some(error) => Err(error),
                     })
                     .unwrap();
                 updater.poll();
@@ -352,7 +381,11 @@ mod tests {
                     (manual, error, &updater.state),
                     (false, _, State::Idle)
                         | (true, None, State::Latest)
-                        | (true, Some("offline"), State::Failed("offline"))
+                        | (
+                            true,
+                            Some(UpdateError::CheckFailed),
+                            State::Failed(UpdateError::CheckFailed)
+                        )
                 ));
                 assert_eq!(modal_visible(&mut updater, true), manual);
             }

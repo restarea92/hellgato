@@ -818,7 +818,7 @@ impl VirtualDevice {
             painter.text(
                 transform.project(pos2(width / 2.0, height / 2.0), 0.0),
                 egui::Align2::CENTER_CENTER,
-                "Stream Deck 화면 대기 중",
+                tr!(virtual_device_waiting_for_frame),
                 egui::FontId::proportional(13.0),
                 Color32::GRAY,
             );

@@ -68,6 +68,21 @@ impl StreamWatch {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Notice {
+    HostAlreadyPrepared,
+    HostPrepared,
+}
+
+impl Notice {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::HostAlreadyPrepared => tr!(backend_host_already_prepared),
+            Self::HostPrepared => tr!(backend_host_prepared),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Status {
     pub value: Value,
@@ -75,12 +90,12 @@ pub struct Status {
     pub error: String,
     pub starting: bool,
     pub stopped: bool,
-    pub notice: String,
+    pub notice: Option<Notice>,
     pub review: Value,
     pub endpoint: String,
     pub token: String,
-    pub autostart: Option<Result<bool, String>>,
-    pub autostart_error: Option<String>,
+    pub autostart: Option<Result<bool, crate::autostart::Error>>,
+    pub autostart_error: Option<crate::autostart::Error>,
 }
 pub struct Backend {
     pub commands: SyncSender<Command>,
@@ -116,7 +131,7 @@ impl Backend {
     pub fn send(&self, command: Command) {
         if self.commands.try_send(command).is_err() {
             if let Ok(mut state) = self.state.lock() {
-                state.error = "명령 처리 중입니다. 잠시 후 다시 시도하세요.".into();
+                state.error = tr!(backend_busy).into();
             }
         }
     }
@@ -189,7 +204,7 @@ fn run(
                             if action == "virtual-device" {
                                 let device = &reply["result"]["device"];
                                 let (Some(adapter), Some(id)) = (device["adapterId"].as_str(), device["id"].as_str()) else {
-                                    return Err("가상 기기 응답에 기기 식별자가 없습니다.".into());
+                                    return Err(tr!(backend_virtual_device_id_missing).into());
                                 };
                                 let _ = opened_virtual.send((adapter.into(), id.into()));
                             }
@@ -236,16 +251,15 @@ fn run(
                     if let Ok(mut value) = state.lock() {
                         match result {
                             Ok(reply) => {
-                                value.notice = if reply["result"]["changed"] == false {
-                                    "Stream Deck가 이미 준비돼 있습니다."
+                                value.notice = Some(if reply["result"]["changed"] == false {
+                                    Notice::HostAlreadyPrepared
                                 } else {
-                                    "Stream Deck 준비가 완료됐습니다."
-                                }
-                                .into();
+                                    Notice::HostPrepared
+                                });
                                 value.error.clear();
                             }
                             Err(error) => {
-                                value.notice.clear();
+                                value.notice = None;
                                 value.error = error;
                             }
                         }
@@ -290,7 +304,7 @@ fn run(
         if let Ok(mut value) = state.lock() {
             value.starting = true;
             value.stream_watch.sampled_poll = None;
-            value.error = "코어 연결을 복구하고 있습니다.".into();
+            value.error = tr!(backend_reconnecting).into();
         }
         context.request_repaint();
     }

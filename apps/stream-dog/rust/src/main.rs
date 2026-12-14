@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use hellgato_stream_dog::{bundle, chrome, process, smoke, tray, ui, ui_qa};
+use hellgato_stream_dog::{bundle, chrome, i18n, process, smoke, tray, ui, ui_qa};
 use std::path::PathBuf;
 
 fn main() {
@@ -45,6 +45,7 @@ fn main() {
     {
         return;
     }
+    i18n::initialize(&state);
     if let Some(directory) = value("--ui-qa") {
         ui_qa::run(directory, &args).expect("native UI rendering QA");
         return;
@@ -56,7 +57,7 @@ fn main() {
         }
         rfd::MessageDialog::new()
             .set_title("Hellgato Stream Dog")
-            .set_description(error)
+            .set_description(format!("{}\n\n{error}", i18n::bundle_error()))
             .set_level(rfd::MessageLevel::Error)
             .show();
         return;

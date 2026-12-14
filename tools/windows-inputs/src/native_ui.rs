@@ -78,6 +78,29 @@ fn activated_environment(
     Ok(environment)
 }
 
+#[path = "../../../apps/stream-dog/locales/catalog.rs"]
+mod catalog;
+
+fn embed_editor_catalogs(root: &Path, output: &Path) -> Result<()> {
+    let mut catalogs = catalog::read(&root.join("apps/stream-dog/locales"), |key| {
+        key.starts_with("editor_")
+    })?;
+    let english = catalogs["en"].clone();
+    for messages in catalogs.values_mut() {
+        for (key, text) in &english {
+            messages.entry(key.clone()).or_insert_with(|| text.clone());
+        }
+    }
+    let bytes = serde_json::to_vec(&catalogs)?;
+    let literals = bytes
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    std::fs::write(output.join("editor_catalogs.inc"), literals)?;
+    Ok(())
+}
+
 pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
     let mut qt = root.join("work/toolchain/qt-6.5.3/6.5.3/msvc2019_64");
     let mut output = root.join("work/build-native-ui");
@@ -99,6 +122,7 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
     let qt = absolute(qt)?;
     let output = absolute(output)?;
     std::fs::create_dir_all(&output)?;
+    embed_editor_catalogs(root, &output)?;
     let environment = build_environment()?;
     let compiler = msvc_tool(&environment, OsStr::new("cl.exe"))?;
     let directory = absolute(root.join("host-integrations/streamdeck/windows/native/ui"))?;
@@ -126,8 +150,8 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
             .status()
             .context("Generate the Qt test host sources")?;
         ensure!(completed.success(), "Qt moc failed: {completed}");
-        command.arg(path_arg("/I", &output));
     }
+    command.arg(path_arg("/I", &output));
     command.args([
         "/MD",
         "/O2",
