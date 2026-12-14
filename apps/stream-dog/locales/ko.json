@@ -134,7 +134,7 @@
   "save_and_apply": "저장 및 적용",
   "select_device_heading": "기기를 선택하세요",
   "select_device_prompt": "기기를 선택하세요.",
-  "select_virtual_device": "목록에서 가상 기기로 열 기기를 선택하세요.",
+  "select_virtual_device": "목록에서 사용할 기기를 선택하세요.",
   "send_changed_frames": "화면이 바뀔 때만 전송합니다.",
   "settings": "설정",
   "settings_menu": "설정…",

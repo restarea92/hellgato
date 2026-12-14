@@ -173,7 +173,7 @@
   "stream_fps": "{fps:.1} fps  /  max. {limit} fps",
   "switch_official_adapter": "Zum offiziellen Adapter wechseln",
   "toggle_virtual_device": "Virtuelles Gerät ein- oder ausblenden",
-  "trust_and_install": "Quelle vertrauen und installieren",
+  "trust_and_install": "Der Quelle vertrauen und installieren",
   "update_apps_close": "Stream Dog und Stream Deck werden während der Installation kurz geschlossen.",
   "update_available": "Ein Update ist verfügbar. Jetzt installieren?",
   "update_check_failed": "Die Suche nach Updates ist fehlgeschlagen. Versuchen Sie es gleich noch einmal.",
