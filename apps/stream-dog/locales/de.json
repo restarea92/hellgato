@@ -158,7 +158,7 @@
   "setup_usbip_missing": "Installieren oder reparieren Sie den offiziellen usbip-win2-Client im Standardordner und führen Sie das Hellgato-Setup erneut aus.",
   "setup_usbip_restart": "Speichern Sie Ihre Arbeit und starten Sie Windows neu, um die USBip-Installation abzuschließen. Führen Sie anschließend das Hellgato-Setup erneut aus.",
   "setup_usbip_restart_later": "USBip ist einsatzbereit und hat einen Windows-Neustart angefordert. Speichern Sie nach Abschluss des Hellgato-Setups Ihre Arbeit und starten Sie Windows neu.",
-  "setup_user_configuration_failed": "Die Anzeigesprache oder der Autostart bei der Windows-Anmeldung konnte nicht eingerichtet werden. Ändern Sie diese Einstellungen in Hellgato oder führen Sie das Setup erneut aus.",
+  "setup_user_configuration_failed": "Die Einrichtung der Anzeigesprache oder des Autostarts bei der Windows-Anmeldung konnte nicht abgeschlossen werden. Ändern Sie diese Einstellungen in Hellgato oder führen Sie das Setup erneut aus.",
   "setup_user_context_unavailable": "Das Setup konnte für den aktuellen Windows-Benutzer nicht vorbereitet werden. Details finden Sie im Setup-Protokoll.",
   "show_virtual_device": "Virtuelles Gerät anzeigen",
   "simulated_worker_arguments": "Simulationsargumente",
