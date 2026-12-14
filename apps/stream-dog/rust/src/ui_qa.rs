@@ -374,6 +374,11 @@ mod tests {
         }
         app.state.autostart = Some(Ok(false));
         app.view.open_settings();
+        assert!(app.click("language:ko").is_empty());
+        assert!(matches!(
+            app.click("language:en").as_slice(),
+            [Action::SetLanguage(language)] if language.code == "en"
+        ));
         for (control, interval) in
             [("fast-input-maximum", 0.125), ("fast-input-high", 4.0), ("fast-input-off", 50.0)]
         {
@@ -389,14 +394,14 @@ mod tests {
             app.state.autostart = Some(Ok(enabled));
         }
         assert_eq!(app.click("prepare"), [Action::PrepareHost]);
-        for label in ["Windows 가상 USB", "가상 기기", "크기"] {
+        for label in [tr!(virtual_usb_connection), tr!(virtual_device), tr!(virtual_device_scale)] {
             assert!(app.labels.iter().any(|text| text.contains(label)), "{label}");
         }
         app.state.value["settings"]["keepConnected"] = json!(false);
         app.state.value["deviceConnected"] = json!(false);
         app.state.value["hostConnected"] = json!(false);
         app.state.value["runtime"]["state"] = json!("waiting");
-        assert_eq!(crate::ui::status(&app.state.value).0, "연결 안 됨");
+        assert_eq!(crate::ui::status(&app.state.value).0, tr!(disconnected));
     }
 
     #[test]

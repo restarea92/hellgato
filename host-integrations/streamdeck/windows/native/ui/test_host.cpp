@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QEventLoop>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -318,7 +319,7 @@ void editBrightness(Preferences &page, MockBackend &backend) {
     auto brighter = backend.take("knobBrightness");
     expectBrightness(brighter, firstSerial, 78, true);
     respond(brighter.socket, 200, {{"ok", false}});
-    await([&] { return slider->value() == 73 && !slider->parentWidget()->toolTip().isEmpty(); },
+    await([&] { return slider->value() == 73 && slider->parentWidget()->toolTip() == "Could not apply knob brightness. Check Hellgato."; },
           "failed sun-button save restores the confirmed brightness and explains the error");
 }
 
@@ -395,7 +396,7 @@ void changeSelectedDevice(Preferences &page, MockBackend &backend, NativeUi *ext
     auto rejected = backend.take("vibration");
     respond(rejected.socket, 200, {{"ok", false}});
     await([&] { return off->isChecked() && on->isEnabled() &&
-        page.control<QWidget>("hellgatoVibrationRow")->toolTip().contains("Could not save"); }, "show vibration failure with last confirmed selection");
+        page.control<QWidget>("hellgatoVibrationRow")->toolTip() == "Could not save the vibration setting."; }, "show vibration failure with last confirmed selection");
 }
 
 void testPreferences() {
@@ -416,6 +417,12 @@ void testPreferences() {
         page.rows.indexOf(vibration) == page.rows.indexOf(row) + 1, "insert device controls beside native brightness");
     require(page.control<QLabel>("hellgatoVibrationState")->isVisible() && !on->isChecked() &&
         !page.control<QPushButton>("hellgatoVibrationOff")->isChecked(), "show unknown vibration without choosing a value");
+    require(row->findChild<QLabel *>()->text() == "Knob brightness:" &&
+        vibration->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly)->text() == "Vibration:" &&
+        on->text() == "On" && page.control<QPushButton>("hellgatoVibrationOff")->text() == "Off" &&
+        page.control<QLabel>("hellgatoVibrationState")->text() == "Current state unavailable" &&
+        vibration->toolTip() == "The vibration setting is saved on the device.",
+        "use English device controls when the editor has no translation and the default locale is Korean");
     for (int width : {740, 890}) {
         page.resize(width, page.height());
         QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
@@ -515,7 +522,7 @@ void testLegacyPreferences() {
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
-    QLocale::setDefault(QLocale::English);
+    QLocale::setDefault(QLocale::Korean);
     if (app.arguments().contains("--reconnect-contract")) return reconnectContract(app);
     try {
         testPreferences();

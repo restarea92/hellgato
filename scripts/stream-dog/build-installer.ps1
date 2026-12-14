@@ -6,6 +6,7 @@ $bundlePath=(Resolve-Path -LiteralPath $Bundle).Path
 $numeric = node (Join-Path $projectRoot 'scripts/release-policy.mjs') --windows-numeric-version $Version
 if ($LASTEXITCODE) { throw 'Installer version validation failed' }
 $usbIpInstaller = Join-Path ([IO.Path]::GetTempPath()) "Hellgato-USBip-$([guid]::NewGuid()).exe"
+$setupMessages = Join-Path ([IO.Path]::GetTempPath()) "Hellgato-messages-$([guid]::NewGuid()).iss"
 Push-Location $projectRoot
 try {
     cargo run --quiet --locked --manifest-path tools/windows-inputs/Cargo.toml -- --verify-bundle $bundlePath
@@ -13,7 +14,9 @@ try {
     $runtime = Get-Content -Raw -LiteralPath (Join-Path $bundlePath 'runtime.json') | ConvertFrom-Json
     $streamDeck = [IO.Path]::GetFullPath($runtime.service.host.executable)
     & (Join-Path $PSScriptRoot 'get-usbip-installer.ps1') -Destination $usbIpInstaller
-    & $Iscc /Qp "/DBundleDir=$bundlePath" "/DStreamDeckExe=$streamDeck" "/DUsbIpInstaller=$usbIpInstaller" "/DReleaseVersion=$Version" "/DReleaseVersionNumeric=$numeric" installer/stream-dog-rust.iss
+    node installer/generate-messages.mjs $setupMessages
+    if($LASTEXITCODE){throw 'Installer message generation failed'}
+    & $Iscc /Qp "/DBundleDir=$bundlePath" "/DStreamDeckExe=$streamDeck" "/DUsbIpInstaller=$usbIpInstaller" "/DSetupMessages=$setupMessages" "/DReleaseVersion=$Version" "/DReleaseVersionNumeric=$numeric" installer/stream-dog-rust.iss
     if($LASTEXITCODE){throw 'Installer compilation failed'}
     $path=Join-Path $projectRoot "dist/Hellgato-$Version-Setup.exe"
     $hash = cargo run --quiet --locked --manifest-path tools/windows-inputs/Cargo.toml -- --sha256 $path
@@ -22,5 +25,6 @@ try {
     Write-Output $path
 } finally {
     Remove-Item -LiteralPath $usbIpInstaller -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $setupMessages -Force -ErrorAction SilentlyContinue
     Pop-Location
 }

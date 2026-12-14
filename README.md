@@ -6,8 +6,10 @@ Hellgato Stream Dog connects compatible controllers to the official Elgato Strea
 
 1. Install Stream Deck **7.6.0.23012** or **7.6.1.23033** in its default location. [Elgato downloads](https://www.elgato.com/downloads)
 2. Download and run the unsigned Hellgato installer. If setup offers the signed `usbip-win2` driver, finish any USB transfers or recordings first. The driver restarts USB hubs. Follow any restart prompt. [Windows installer and SHA-256 checksum](https://github.com/restarea92/hellgato/releases/latest)
-3. Stream Dog currently displays Korean labels. Plug in the controller and close any other app using it. In Stream Dog's adapter manager, choose **Discover devices** on the MiraBox adapter, select the device and choose **Connect**. In Stream Deck, select **Stream Dog N4 Pro**.
+3. Plug in the controller and close any other app using it. In Stream Dog's adapter manager, choose **Discover devices** on the MiraBox adapter, select the device and choose **Connect**. In Stream Deck, select **Stream Dog N4 Pro**.
 4. To try it without hardware, enable **Use virtual device** in Settings and open the virtual device from the adapter card.
+
+Stream Dog v0.7.0 uses Korean. In builds with language selection, choose English or Korean during setup or under **Settings → Language**. Upgrades keep your saved choice. The additional brightness and vibration controls in Stream Deck use English.
 
 Closing the window leaves Stream Dog running in the tray. Reopen it from the tray icon. Choose **File → Quit** to release the device. By default, unplugging USB keeps the paired device in Stream Deck.
 

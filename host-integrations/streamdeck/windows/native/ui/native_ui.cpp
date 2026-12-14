@@ -12,7 +12,6 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLocale>
 #include <QMetaMethod>
 #include <QMetaProperty>
 #include <QNetworkAccessManager>
@@ -126,12 +125,24 @@ int parseFastInputIntervalUs(const QJsonValue &value) {
     return -1;
 }
 
+QJsonObject editorText() {
+    static constexpr unsigned char bytes[] = {
+#include "editor_catalogs.inc"
+    };
+    static const auto catalogs = QJsonDocument::fromJson(
+        QByteArray::fromRawData(reinterpret_cast<const char *>(bytes), sizeof(bytes))).object();
+    // Stream Deck's active Qt catalog supplies this code. Its English catalog omits the key.
+    const auto language = QCoreApplication::translate("EGQTApplicationInformation", "LOCALIZED_LANGUAGE_CODE");
+    return catalogs.value(QString(language).replace('_', '-')).toObject(catalogs.value("en").toObject());
+}
+
 struct DeviceControls : QObject {
     QPointer<QWidget> page;
     QPointer<QWidget> brightness;
     QPointer<QSlider> slider;
     QPointer<QLabel> label;
     QPointer<QWidget> vibration;
+    QPointer<QLabel> vibrationLabel;
     QPointer<QPushButton> vibrationOn;
     QPointer<QPushButton> vibrationOff;
     QPointer<QLabel> vibrationState;
@@ -193,10 +204,6 @@ private:
             entry->editing = false;
             entry->vibrationError = false;
         }
-    }
-
-    QString labelText() const {
-        return QLocale().language() == QLocale::Korean ? QString::fromUtf8("노브 밝기:") : QStringLiteral("Knob brightness:");
     }
 
     QString selectedSerial(QWidget *page) const {
@@ -351,9 +358,7 @@ private:
                 const bool success = reply->error() == QNetworkReply::NoError && result["ok"].toBool();
                 brightnessPending_ = false;
                 if (entry && entry->brightness) {
-                    entry->brightness->setToolTip(success ? QString() :
-                        (QLocale().language() == QLocale::Korean ? QString::fromUtf8("노브 밝기 적용 실패 · Hellgato 상태를 확인하세요")
-                                                              : QStringLiteral("Knob brightness could not be applied; check Hellgato")));
+                    entry->brightness->setToolTip(success ? QString() : editorText()["editor_knob_brightness_error"].toString());
                 }
                 if (entry && entry->slider && !entry->slider->isSliderDown() && entry->pendingValue < 0 &&
                     (!success || (persist && entry->slider->value() == value))) entry->editing = false;
@@ -421,7 +426,6 @@ private:
                     label->setAlignment(sourceLabel->alignment());
                     label->setMargin(sourceLabel->margin());
                     label->setIndent(sourceLabel->indent());
-                    label->setText(labelText());
                     entry->label = label;
                     widget = label;
                 } else if (source == sourceSlider) {
@@ -488,8 +492,7 @@ private:
         vibrationLayout->setContentsMargins(columnLayout->contentsMargins());
         vibrationLayout->setDirection(columnLayout->direction());
         vibrationLayout->setSpacing(columnLayout->spacing());
-        const bool korean = QLocale().language() == QLocale::Korean;
-        auto *vibrationLabel = new QLabel(korean ? QString::fromUtf8("진동:") : QStringLiteral("Vibration:"), vibration);
+        auto *vibrationLabel = new QLabel(vibration);
         copyAppearance(vibrationLabel, columnLabel);
         vibrationLabel->setAlignment(columnLabel->alignment());
         vibrationLabel->setMargin(columnLabel->margin());
@@ -505,10 +508,9 @@ private:
         auto *vibrationControls = new QWidget(vibration);
         auto *buttonLayout = new QHBoxLayout(vibrationControls);
         buttonLayout->setContentsMargins(0, 0, 0, 0);
-        auto *vibrationOn = new QPushButton(korean ? QString::fromUtf8("켜기") : QStringLiteral("On"), vibrationControls);
-        auto *vibrationOff = new QPushButton(korean ? QString::fromUtf8("끄기") : QStringLiteral("Off"), vibrationControls);
-        auto *vibrationState = new QLabel(korean ? QString::fromUtf8("현재 상태 확인 불가")
-            : QStringLiteral("Current state unavailable"), vibrationControls);
+        auto *vibrationOn = new QPushButton(vibrationControls);
+        auto *vibrationOff = new QPushButton(vibrationControls);
+        auto *vibrationState = new QLabel(vibrationControls);
         vibrationOn->setObjectName("hellgatoVibrationOn");
         vibrationOff->setObjectName("hellgatoVibrationOff");
         vibrationState->setObjectName("hellgatoVibrationState");
@@ -528,6 +530,7 @@ private:
         connect(vibrationOn, &QPushButton::clicked, entry, [this, entry] { setVibration(entry, true); });
         connect(vibrationOff, &QPushButton::clicked, entry, [this, entry] { setVibration(entry, false); });
         entry->vibration = vibration;
+        entry->vibrationLabel = vibrationLabel;
         entry->vibrationOn = vibrationOn;
         entry->vibrationOff = vibrationOff;
         entry->vibrationState = vibrationState;
@@ -547,6 +550,7 @@ private:
     }
 
     void syncControls() {
+        const auto text = editorText();
         syncing_ = true;
         for (const auto &controls : controls_) {
             auto *entry = controls.get();
@@ -554,12 +558,14 @@ private:
             const bool matching = selected(entry->page);
             entry->brightness->setVisible(matching && knobSupported());
             entry->brightness->setEnabled(matching && knobSupported() && ready());
-            entry->label->setText(labelText());
+            entry->label->setText(text["editor_knob_brightness"].toString());
+            if (!entry->brightness->toolTip().isEmpty())
+                entry->brightness->setToolTip(text["editor_knob_brightness_error"].toString());
             if (state_["serial"] == config_["serial"] && !entry->editing && entry->pendingValue < 0 && !entry->slider->isSliderDown()) {
                 QSignalBlocker block(entry->slider);
                 entry->slider->setValue(state_["knobBrightness"].toInt(100));
             }
-            if (entry->vibration && entry->vibrationOn && entry->vibrationOff && entry->vibrationState) {
+            if (entry->vibration && entry->vibrationLabel && entry->vibrationOn && entry->vibrationOff && entry->vibrationState) {
                 const bool capable = matching && vibrationReady();
                 const auto enabled = state_["vibrationEnabled"];
                 entry->vibration->setVisible(capable);
@@ -568,10 +574,11 @@ private:
                 entry->vibrationOff->setChecked(capable && enabled.isBool() && !enabled.toBool());
                 entry->vibrationState->setVisible(capable && !enabled.isBool());
                 if (!capable) entry->vibrationError = false;
-                const bool korean = QLocale().language() == QLocale::Korean;
-                entry->vibration->setToolTip(entry->vibrationError
-                    ? (korean ? QString::fromUtf8("진동 설정을 저장하지 못했습니다.") : QStringLiteral("Could not save the vibration setting."))
-                    : (korean ? QString::fromUtf8("진동 설정은 기기에 저장됩니다.") : QStringLiteral("The vibration setting is saved on the device.")));
+                entry->vibrationLabel->setText(text["editor_vibration"].toString());
+                entry->vibrationOn->setText(text["editor_vibration_on"].toString());
+                entry->vibrationOff->setText(text["editor_vibration_off"].toString());
+                entry->vibrationState->setText(text["editor_vibration_state_unavailable"].toString());
+                entry->vibration->setToolTip(text[entry->vibrationError ? "editor_vibration_save_error" : "editor_vibration_saved_on_device"].toString());
             }
             if (entry->firmwareButton && matching) {
                 if (!entry->firmwareCollapsed) {

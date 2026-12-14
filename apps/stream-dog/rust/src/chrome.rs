@@ -253,10 +253,10 @@ pub fn caption(ui: &mut egui::Ui, layout: Layout, maximized: bool, close: &mut b
         );
         let response = ui.interact(rect, ui.id().with(("caption", index)), Sense::click());
         let response = response.on_hover_text(match index {
-            0 => "최소화",
-            1 if maximized => "복원",
-            1 => "최대화",
-            _ => "닫기",
+            0 => tr!(caption_minimize),
+            1 if maximized => tr!(caption_restore),
+            1 => tr!(caption_maximize),
+            _ => tr!(close),
         });
         if response.hovered() {
             ui.painter().rect_filled(

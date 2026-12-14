@@ -1,3 +1,6 @@
+#[macro_use]
+pub mod i18n;
+
 pub mod bundle;
 mod autostart;
 pub mod http;

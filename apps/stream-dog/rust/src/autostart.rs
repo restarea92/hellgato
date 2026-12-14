@@ -14,7 +14,7 @@ fn shortcut(
     use std::path::PathBuf;
 
     let system_root =
-        std::env::var_os("SystemRoot").ok_or("Windows 경로를 확인하지 못했습니다.")?;
+        std::env::var_os("SystemRoot").ok_or_else(|| tr!(autostart_windows_path_missing))?;
     let mut command = std::process::Command::new(
         PathBuf::from(system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"),
     );
@@ -46,14 +46,14 @@ fn shortcut(
     ) {
         (true, "enabled") => Ok(true),
         (true, "disabled") => Ok(false),
-        (true, "conflict") => Err("다른 설치의 시작 바로가기가 이미 있습니다.".into()),
-        _ => Err("Windows 자동 실행 설정을 처리하지 못했습니다.".into()),
+        (true, "conflict") => Err(tr!(autostart_shortcut_conflict).into()),
+        _ => Err(tr!(autostart_change_failed).into()),
     }
 }
 
 #[cfg(not(windows))]
 pub fn configure(_: Option<bool>) -> Result<bool, String> {
-    Err("Windows에서 사용할 수 있습니다.".into())
+    Err(tr!(autostart_windows_only).into())
 }
 
 #[cfg(all(test, windows))]

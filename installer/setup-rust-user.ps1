@@ -1,4 +1,11 @@
-param([ValidateSet('ReadAutostart','Preflight','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,[string]$InstallDir,[string]$ContextFile,[ValidateSet('0','1')][string]$Autostart='0',[string]$ExpectedStartupShortcut)
+param(
+    [ValidateSet('ReadAutostart','Preflight','Prepare','Configure','Launch','Restart','RemoveHost','MigrateProfiles','PruneBundle')][string]$Mode,
+    [string]$InstallDir,
+    [string]$ContextFile,
+    [ValidateSet('0','1')][string]$Autostart = '0',
+    [string]$ExpectedStartupShortcut,
+    [ValidateSet('en','ko', IgnoreCase=$false)][string]$InitialLanguage
+)
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
 . (Join-Path $PSScriptRoot 'setup-user.ps1') -ContextFile $ContextFile
@@ -66,6 +73,22 @@ function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
                 break
             }
         }
+    }
+}
+
+function Initialize-UserLanguage([string]$LocalData, [string]$Language) {
+    $state = Join-Path $LocalData 'Hellgato\stream-dog-rust'
+    $languagePath = Join-Path $state 'language'
+    if (Test-Path -LiteralPath $languagePath) { return }
+
+    [IO.Directory]::CreateDirectory($state) | Out-Null
+    $temporaryPath = Join-Path $state ("language.$([Guid]::NewGuid()).tmp")
+    try {
+        [IO.File]::WriteAllText($temporaryPath, $Language, [Text.UTF8Encoding]::new($false))
+        try { [IO.File]::Move($temporaryPath, $languagePath) }
+        catch [IO.IOException] { if (-not (Test-Path -LiteralPath $languagePath)) { throw } }
+    } finally {
+        [IO.File]::Delete($temporaryPath)
     }
 }
 
@@ -156,6 +179,7 @@ function Invoke-RustUserSetup {
         $run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
         if($run){try{foreach($name in @(Get-OwnedStartupRunNames $run $targets)){$run.DeleteValue($name,$false)}}finally{$run.Dispose()}}
         if($Autostart -eq '1'){$link=$shell.CreateShortcut((Join-Path $startup 'Hellgato Stream Dog.lnk'));$link.TargetPath=$exe;$link.Arguments='--background';$link.WorkingDirectory=$destination;$link.IconLocation=Join-Path $destination 'assets\hellgato-app.ico';$link.Save()}
+        if ($InitialLanguage) { Initialize-UserLanguage $localData $InitialLanguage }
     }
 }
 if($MyInvocation.InvocationName -ne '.') {

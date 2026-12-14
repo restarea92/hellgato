@@ -15,7 +15,7 @@ const ownerRecord = (id, serial, pid) => JSON.stringify({ format: 'hellgato-mana
 const run = promisify(execFile);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
 const missing = error => error.code === 'ENOENT';
-const changedSource = '백업 중 원본 파일이 변경됐습니다. 편집을 마친 뒤 다시 시도하세요.';
+const changedSource = 'BACKUP_SOURCE_CHANGED';
 function logCleanupFailure(error) {
   if (!missing(error)) process.stderr.write(`Backup workspace cleanup failed: ${error.message}\n`);
 }

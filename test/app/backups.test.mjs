@@ -309,7 +309,7 @@ test('editing a previously copied source file aborts the backup and leaves the p
   });
   syncBuiltinESMExports();
   try {
-    await assert.rejects(createDeviceBackup(options), { message: /원본 파일이 변경/ });
+    await assert.rejects(createDeviceBackup(options), { message: 'BACKUP_SOURCE_CHANGED' });
   } finally {
     stub.mock.restore();
     syncBuiltinESMExports();

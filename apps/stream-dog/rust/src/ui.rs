@@ -1,6 +1,7 @@
 use crate::{
     backend::{Backend, Command, Status},
     chrome::{self, *},
+    i18n::{self, Language},
     update::{CheckSource, Updater},
     virtual_device::VirtualInputQueue,
 };
@@ -18,6 +19,7 @@ pub enum Action {
     Register,
     PrepareHost,
     SetAutostart(bool),
+    SetLanguage(Language),
     CheckUpdates,
     BackupElsewhere(Value),
     Close,
@@ -40,6 +42,7 @@ pub struct View {
     max_fps: u32,
     initialized: bool,
     about: bool,
+    language_save_failed: bool,
     app_icon: egui::TextureHandle,
     dog_icon: egui::TextureHandle,
     samples: BTreeMap<String, (Instant, u64, f64)>,
@@ -53,6 +56,7 @@ pub struct View {
     pub layout: Option<chrome::Layout>,
 }
 pub struct StreamDog {
+    state_dir: PathBuf,
     backend: Backend,
     virtual_inputs: VirtualInputQueue,
     view: View,
@@ -87,15 +91,15 @@ fn owner<'a>(value: &'a Value, adapter_id: &Value, device_id: &Value) -> Option<
 pub(crate) fn status(value: &Value) -> (&'static str, Color32) {
     if value["deviceConnected"] == true && (value["hostConnected"] == true || value["fake"] == true)
     {
-        ("연결됨", SUCCESS)
+        (tr!(connected), SUCCESS)
     } else if value["hostConnected"] == true {
-        ("가상 연결", SUCCESS)
+        (tr!(virtually_connected), SUCCESS)
     } else if value["settings"]["keepConnected"] == false && value["runtime"]["state"] == "waiting" {
-        ("연결 안 됨", MUTED)
+        (tr!(disconnected), MUTED)
     } else if value["runtime"]["desired"] == true {
-        ("연결 대기", WARNING)
+        (tr!(waiting_for_connection), WARNING)
     } else {
-        ("연결 안 됨", MUTED)
+        (tr!(disconnected), MUTED)
     }
 }
 fn shows_virtual_controller(state: &Value) -> bool {
@@ -104,21 +108,21 @@ fn shows_virtual_controller(state: &Value) -> bool {
 
 fn local_error(message: &str) -> &str {
     if message.contains("USB_DRIVER_UNAVAILABLE") {
-        "USB 연결에 필요한 usbip-win2 Windows 클라이언트를 확인해 주세요."
+        tr!(usb_driver_unavailable)
     } else if message.contains("Disconnect before") {
-        "이 기기는 이미 연결되어 있습니다. 연결을 유지한 상태로 목록을 표시합니다."
+        tr!(already_connected)
     } else if message.contains("Select a device before opening its virtual controller") {
-        "목록에서 가상 기기로 열 장치를 선택하세요."
+        tr!(select_virtual_device)
     } else {
         message
     }
 }
 fn compatibility_warning(code: &str) -> Option<&'static str> {
     match code {
-        "HOST_BUILD_UNTESTED" => Some("호환성을 확인하지 않은 Stream Deck 버전입니다. 일부 기능에 문제가 있을 수 있습니다."),
-        "HOST_LAYOUT_UNPREPARED" => Some("Stream Deck 화면 확장이 준비되지 않았습니다. 키 배치가 다르게 표시될 수 있습니다."),
-        "HOST_NATIVE_UI_UNAVAILABLE" => Some("Stream Deck 추가 설정을 연결하지 못했습니다. 노브 밝기 등 일부 기능을 사용할 수 없습니다."),
-        "DEVICE_FIRMWARE_UNTESTED" => Some("호환성을 확인하지 않은 기기 펌웨어입니다. 일부 기능에 문제가 있을 수 있습니다."),
+        "HOST_BUILD_UNTESTED" => Some(tr!(host_build_untested)),
+        "HOST_LAYOUT_UNPREPARED" => Some(tr!(host_layout_unprepared)),
+        "HOST_NATIVE_UI_UNAVAILABLE" => Some(tr!(host_native_ui_unavailable)),
+        "DEVICE_FIRMWARE_UNTESTED" => Some(tr!(device_firmware_untested)),
         _ => None,
     }
 }
@@ -142,8 +146,9 @@ impl StreamDog {
         if !fake {
             updater.check(&cc.egui_ctx, CheckSource::Startup);
         }
-        let backend = Backend::start(bundle, state, fake, cc.egui_ctx.clone());
+        let backend = Backend::start(bundle, state.clone(), fake, cc.egui_ctx.clone());
         Self {
+            state_dir: state,
             updater,
             virtual_inputs: VirtualInputQueue::new(backend.commands.clone()),
             backend,
@@ -176,7 +181,7 @@ impl StreamDog {
 impl View {
     fn virtual_device_setting(&mut self, ui: &mut egui::Ui, value: &Value, available: bool, actions: &mut Vec<Action>) {
         let mut enabled = value["settings"]["virtualDeviceEnabled"].as_bool().unwrap_or(false);
-        let response = ui.add_enabled(available, egui::Checkbox::new(&mut enabled, "가상 기기 사용"));
+        let response = ui.add_enabled(available, egui::Checkbox::new(&mut enabled, tr!(enable_virtual_device)));
         self.hitboxes.insert("virtual-enabled".into(), response.rect);
         if response.changed() {
             actions.push(Action::Api("settings", json!({"virtualDeviceEnabled":enabled})));
@@ -190,6 +195,7 @@ impl View {
             max_fps: 60,
             initialized: false,
             about: false,
+            language_save_failed: false,
             app_icon: chrome::texture(context, "hellgato", APP_ICON),
             dog_icon: chrome::texture(context, "stream-dog", DOG_ICON),
             samples: BTreeMap::new(),
@@ -339,55 +345,55 @@ impl View {
                     ui.add(egui::Image::new((self.app_icon.id(), vec2(16.0, 16.0))));
                     ui.add_space(8.0);
                     let response = ui
-                        .menu_button("파일", |ui| {
+                        .menu_button(tr!(file_menu), |ui| {
                             menu_style(ui);
-                            if menu_item(ui, "어댑터 추가…", "", available).clicked() {
+                            if menu_item(ui, tr!(add_adapter_menu), "", available).clicked() {
                                 actions.push(Action::Register);
                                 ui.close();
                             }
-                            if menu_item(ui, "기기 백업…", "", available && !session.is_null()).clicked() {
+                            if menu_item(ui, tr!(device_backups_menu), "", available && !session.is_null()).clicked() {
                                 self.page = Page::Backups;
                                 ui.close();
                             }
                             menu_separator(ui);
-                            if menu_item(ui, "설정…", "", true).clicked() {
+                            if menu_item(ui, tr!(settings_menu), "", true).clicked() {
                                 self.page = Page::Settings;
                                 ui.close();
                             }
-                            let update = menu_item(ui, "업데이트 확인…", "", !closing);
+                            let update = menu_item(ui, tr!(check_for_updates), "", !closing);
                             self.hitboxes.insert("menu:check-updates".into(), update.rect);
                             if update.clicked() {
                                 actions.push(Action::CheckUpdates);
                                 ui.close();
                             }
-                            if menu_item(ui, "프로그램 종료", "", true).clicked() {
+                            if menu_item(ui, tr!(quit), "", true).clicked() {
                                 actions.push(Action::Quit);
                                 ui.close();
                             }
                         })
                         .response;
                     self.hitboxes.insert("menu:file".into(), response.rect);
-                    let view = ui.menu_button("보기", |ui| {
+                    let view = ui.menu_button(tr!(view_menu), |ui| {
                         menu_style(ui);
-                        if menu_item(ui, "기기 관리", "", true).clicked() {
+                        if menu_item(ui, tr!(manage_devices), "", true).clicked() {
                             self.page = Page::Device;
                             ui.close();
                         }
-                        if menu_item(ui, "어댑터 관리", "", true).clicked() {
+                        if menu_item(ui, tr!(manage_adapters), "", true).clicked() {
                             self.page = Page::Adapters;
                             ui.close();
                         }
                     });
                     self.hitboxes.insert("menu:view".into(), view.response.rect);
-                    let help = ui.menu_button("도움말", |ui| {
+                    let help = ui.menu_button(tr!(help_menu), |ui| {
                         menu_style(ui);
-                        let support = menu_item(ui, "MiraBox 지원 기기", "", true);
+                        let support = menu_item(ui, tr!(mirabox_support), "", true);
                         self.hitboxes.insert("menu:mirabox-support".into(), support.rect);
                         if support.clicked() {
                             self.page = Page::Adapters;
                             ui.close();
                         }
-                        if menu_item(ui, "Stream Dog 정보", "", true).clicked() {
+                        if menu_item(ui, tr!(about_stream_dog), "", true).clicked() {
                             self.about = true;
                             ui.close();
                         }
@@ -407,11 +413,11 @@ impl View {
                     separator(ui);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(format!(
-                                "기기  ›  {}",
-                                selected
+                            RichText::new(tr!(
+                                device_breadcrumb,
+                                device = selected
                                     .map(|device| string(device, "displayName"))
-                                    .unwrap_or("선택 없음")
+                                    .unwrap_or(tr!(no_selection))
                             ))
                             .size(11.0),
                         )
@@ -425,7 +431,7 @@ impl View {
             "sidebar",
             layout.sidebar.shrink2(vec2(12.0, 14.0)),
             |ui| {
-                ui.label(RichText::new("기기").size(11.0).color(MUTED));
+                ui.label(RichText::new(tr!(devices)).size(11.0).color(MUTED));
                 ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -488,7 +494,7 @@ impl View {
                             .as_array()
                             .is_none_or(|items| items.is_empty())
                         {
-                            ui.weak("발견된 기기 없음");
+                            ui.weak(tr!(no_devices_found));
                         }
                     });
             },
@@ -497,10 +503,10 @@ impl View {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.horizontal_centered(|ui| {
                 for (label, page, id) in [
-                    ("기기 관리", Page::Device, "tab:device"),
-                    ("설정", Page::Settings, "settings"),
-                    ("어댑터 관리", Page::Adapters, "adapters"),
-                    ("백업", Page::Backups, "backups"),
+                    (tr!(manage_devices), Page::Device, "tab:device"),
+                    (tr!(settings), Page::Settings, "settings"),
+                    (tr!(manage_adapters), Page::Adapters, "adapters"),
+                    (tr!(backups), Page::Backups, "backups"),
                 ] {
                     let width = ui
                         .painter()
@@ -549,10 +555,10 @@ impl View {
                 egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
                 match self.page {
                     Page::Backups=>{
-                        ui.heading("기기 백업");ui.add_space(8.0);
-                        ui.label(selected.map(|device|string(device,"displayName")).unwrap_or("기기를 선택하세요."));
-                        ui.weak("기본 백업에는 프로필, 아이콘, 설정과 플러그인 목록이 포함됩니다.");
-                        ui.weak("Stream Deck가 실행 중이어도 백업할 수 있습니다.");
+                        ui.heading(tr!(device_backups));ui.add_space(8.0);
+                        ui.label(selected.map(|device|string(device,"displayName")).unwrap_or(tr!(select_device_prompt)));
+                        ui.weak(tr!(standard_backup_contents));
+                        ui.weak(tr!(backup_while_running));
                         let serial=string(&session["settings"]["identity"],"childSerial");
                         let params = device_params(device, json!({}));
                         let backups=&value["backups"];let busy=backups["busy"]==true;
@@ -562,70 +568,83 @@ impl View {
                             actions.push(Action::Api("backup-list",params.clone()));
                         }
                         ui.add_space(12.0);
-                        let full = ui.add_enabled(enabled, egui::Checkbox::new(&mut self.include_plugin_files, "전체 백업 (플러그인 파일 포함)"));
+                        let full = ui.add_enabled(enabled, egui::Checkbox::new(&mut self.include_plugin_files, tr!(include_plugin_files)));
                         self.hitboxes.insert("backup-full".into(), full.rect);
                         let mut create_params = params.clone();
                         if self.include_plugin_files {
                             create_params["includePluginFiles"] = json!(true);
                         }
                         ui.horizontal_wrapped(|ui|{
-                            if self.button(ui,"backup-create","기본 위치에 백업",enabled){actions.push(Action::Api("backup-create",create_params.clone()));}
-                            if self.button(ui,"backup-external","다른 위치에 백업…",enabled){actions.push(Action::BackupElsewhere(create_params.clone()));}
-                            if self.button(ui,"backup-refresh","새로고침",enabled){actions.push(Action::Api("backup-list",params.clone()));}
+                            if self.button(ui,"backup-create",tr!(back_up_default),enabled){actions.push(Action::Api("backup-create",create_params.clone()));}
+                            if self.button(ui,"backup-external",tr!(back_up_elsewhere),enabled){actions.push(Action::BackupElsewhere(create_params.clone()));}
+                            if self.button(ui,"backup-refresh",tr!(refresh),enabled){actions.push(Action::Api("backup-list",params.clone()));}
                         });
-                        if busy{ui.horizontal(|ui|{ui.spinner();ui.label("백업 처리 중…");});}
-                        if let Some(error)=backups["error"].as_str(){ui.colored_label(ERROR,format!("백업 처리 실패: {error}"));}
-                        if let Some(path)=backups["lastPath"].as_str(){ui.colored_label(SUCCESS,"백업을 저장했습니다.");ui.weak(path);}
+                        if busy{ui.horizontal(|ui|{ui.spinner();ui.label(tr!(backup_in_progress));});}
+                        if let Some(error) = backups["error"].as_str() {
+                            let detail = if error == "BACKUP_SOURCE_CHANGED" { tr!(backup_source_changed) } else { error };
+                            ui.colored_label(ERROR, tr!(backup_failed, error = detail));
+                        }
+                        if let Some(path)=backups["lastPath"].as_str(){ui.colored_label(SUCCESS,tr!(backup_saved));ui.weak(path);}
                         if let Some(links)=backups["skippedLinks"].as_array().filter(|links| !links.is_empty()){
-                            ui.weak(format!("대상이 없는 링크 {}개를 건너뛰었습니다.",links.len()));
+                            ui.weak(tr!(backup_skipped_links, count = links.len()));
                         }
                         if string(backups,"serial")==serial {
-                            if let Some(path)=backups["directory"].as_str(){ui.add_space(8.0);ui.weak(format!("기본 위치  {path}"));}
+                            if let Some(path)=backups["directory"].as_str(){ui.add_space(8.0);ui.weak(tr!(backup_directory, path = path));}
                             for (index,entry) in backups["entries"].as_array().into_iter().flatten().enumerate(){ui.add_space(10.0);card(ui,string(entry,"name"),|ui|{
-                                ui.weak(if entry["includePluginFiles"] == false { "기본 백업" } else { "전체 백업" });
-                                ui.weak(format!("{} · 프로필 {}개 · 파일 {}개 · {:.1} MB",string(entry,"createdLabel"),entry["profiles"].as_u64().unwrap_or(0),entry["fileCount"].as_u64().unwrap_or(0),entry["bytes"].as_f64().unwrap_or(0.0)/1048576.0));
+                                ui.weak(if entry["includePluginFiles"] == false { tr!(standard_backup) } else { tr!(full_backup) });
+                                ui.weak(tr!(
+                                    backup_summary,
+                                    created = string(entry, "createdLabel"),
+                                    profiles = entry["profiles"].as_u64().unwrap_or(0),
+                                    files = entry["fileCount"].as_u64().unwrap_or(0),
+                                    size = entry["bytes"].as_f64().unwrap_or(0.0) / 1048576.0
+                                ));
                                 let id=string(entry,"id");let mut command=params.clone();command["id"]=json!(id);
                                 ui.horizontal_wrapped(|ui|{
                                     if self.button(ui,&format!("backup-up:{id}"),"↑",enabled && index>0){let mut p=command.clone();p["offset"]=json!(-1);actions.push(Action::Api("backup-move",p));}
                                     if self.button(ui,&format!("backup-down:{id}"),"↓",enabled && index+1<backups["entries"].as_array().map_or(0,Vec::len)){let mut p=command.clone();p["offset"]=json!(1);actions.push(Action::Api("backup-move",p));}
-                                    if self.button(ui,&format!("backup-rename:{id}"),"이름 변경",enabled){self.rename_backup=Some((id.into(),string(entry,"name").into()));}
-                                    if self.button(ui,&format!("backup-delete:{id}"),"삭제",enabled){self.delete_backup=Some((id.into(),string(entry,"name").into()));}
+                                    if self.button(ui,&format!("backup-rename:{id}"),tr!(rename),enabled){self.rename_backup=Some((id.into(),string(entry,"name").into()));}
+                                    if self.button(ui,&format!("backup-delete:{id}"),tr!(delete),enabled){self.delete_backup=Some((id.into(),string(entry,"name").into()));}
                                 });
                             });}
-                            if !busy && backups["entries"].as_array().is_some_and(Vec::is_empty){ui.add_space(16.0);ui.weak("이 기기에 저장된 백업이 없습니다.");}
+                            if !busy && backups["entries"].as_array().is_some_and(Vec::is_empty){ui.add_space(16.0);ui.weak(tr!(no_device_backups));}
                         }
                     }
                     Page::Adapters=>{
-                        ui.heading("어댑터 관리");ui.add_space(16.0);ui.horizontal(|ui|{if self.button(ui,"check-adapters","설치 상태 검사",available){actions.push(Action::Api("check-adapters",json!({})));}
-if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Register);}});ui.add_space(12.0);
-                        card(ui, "MiraBox 지원 기기", |ui| {
-                            ui.label("N4 Pro E (5548:1021)는 기본 어댑터로 실기 화면 출력을 확인했습니다.");
-                            ui.label("SDK에 등록된 다른 N4 Pro 모델과 XL·M3는 기기에 맞는 .hga가 있으면 화면 출력이 예상됩니다. 실기 검증 전입니다.");
-                            ui.weak("전체 화면 JPEG를 전송할 수 없는 모델은 현재 실기 화면 출력을 지원하지 않습니다.");
+                        ui.heading(tr!(manage_adapters));ui.add_space(16.0);ui.horizontal(|ui|{if self.button(ui,"check-adapters",tr!(check_installation),available){actions.push(Action::Api("check-adapters",json!({})));}
+if self.button(ui,"register",tr!(add_adapter_file),available){actions.push(Action::Register);}});ui.add_space(12.0);
+                        card(ui, tr!(mirabox_support), |ui| {
+                            ui.label(tr!(mirabox_verified_model));
+                            ui.label(tr!(mirabox_untested_models));
+                            ui.weak(tr!(mirabox_jpeg_required));
                         });
                         ui.add_space(12.0);
                         for adapter in value["adapters"].as_array().into_iter().flatten().filter(|adapter|value["fake"]==true || string(adapter,"id")!="hellgato-simulator"){card(ui,string(adapter,"name"),|ui|{
-                            ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {"설치 정상"}else{"파일 확인 필요"});});
+                            ui.horizontal_wrapped(|ui|{ui.label(format!("v{}",string(adapter,"version")));adapter_provenance(ui, adapter);ui.colored_label(if adapter["available"]==true {SUCCESS}else{ERROR},if adapter["available"]==true {tr!(adapter_installed)}else{tr!(check_adapter_files)});});
                             if let Some(model) = value["lineups"].as_array().into_iter().flatten().find(|model| model["adapterIds"].as_array().is_some_and(|ids| ids.contains(&adapter["id"]))) {
-                                ui.weak(format!("가상 USB 모델 {} · {:04X}:{:04X}", string(model, "modelId"),
-                                    model["vendorId"].as_u64().unwrap_or_default(), model["productId"].as_u64().unwrap_or_default()));
+                                ui.weak(tr!(
+                                    virtual_usb_model,
+                                    model = string(model, "modelId"),
+                                    vendor = model["vendorId"].as_u64().unwrap_or_default(),
+                                    product = model["productId"].as_u64().unwrap_or_default()
+                                ));
                             }
                             if let Some(error)=adapter["error"].as_str(){ui.colored_label(ERROR,error);}
-                            if self.button(ui,&format!("discover:{}",string(adapter,"id")),"기기 검색",available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
+                            if self.button(ui,&format!("discover:{}",string(adapter,"id")),tr!(find_devices),available && adapter["available"]==true){actions.push(Action::Api("discover",json!({"adapterId":adapter["id"]})));}
                             if adapter["source"] == "user" {
                                 let id = string(adapter, "id");
                                 if self.remove_adapter.as_deref() == Some(id) {
-                                    ui.label("이 어댑터를 사용하는 기기의 연결을 해제하고 설치된 어댑터를 제거합니다.");
-                                    if self.button(ui, &format!("confirm-remove:{id}"), "제거 확인", available) {
+                                    ui.label(tr!(remove_adapter_warning));
+                                    if self.button(ui, &format!("confirm-remove:{id}"), tr!(confirm_removal), available) {
                                         actions.push(Action::Api("unregister", json!({"adapterId": id})));
                                         self.remove_adapter = None;
                                     }
-                                    if ui.button("취소").clicked() { self.remove_adapter = None; }
-                                } else if self.button(ui, &format!("remove:{id}"), "어댑터 제거", available) {
+                                    if ui.button(tr!(cancel)).clicked() { self.remove_adapter = None; }
+                                } else if self.button(ui, &format!("remove:{id}"), tr!(remove_adapter), available) {
                                     self.remove_adapter = Some(id.to_owned());
                                 }
                             }
-                            if show_virtual && self.button(ui,&format!("virtual:{}",string(adapter,"id")),"가상 기기 보기",available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
+                            if show_virtual && self.button(ui,&format!("virtual:{}",string(adapter,"id")),tr!(show_virtual_device),available && adapter["available"]==true && value["settings"]["virtualDeviceEnabled"]==true){
                                 let params = selected.filter(|device| device["adapterId"] == adapter["id"])
                                     .map(|device| device_params(device, json!({})))
                                     .unwrap_or_else(|| json!({"adapterId":adapter["id"]}));
@@ -634,14 +653,31 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         });ui.add_space(10.0);}
                     }
                     Page::Settings=>{
-                        ui.heading("설정");ui.add_space(16.0);
+                        ui.heading(tr!(settings));
+                        ui.add_space(12.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let label = ui.label(tr!(language));
+                            for &language in i18n::LANGUAGES {
+                                let selected = language == i18n::current();
+                                let option = ui.add_enabled(!closing, egui::RadioButton::new(selected, language.name))
+                                    .labelled_by(label.id);
+                                self.hitboxes.insert(format!("language:{}", language.code), option.rect);
+                                if option.clicked() && !selected {
+                                    actions.push(Action::SetLanguage(language));
+                                }
+                            }
+                        });
+                        if self.language_save_failed {
+                            ui.colored_label(ERROR, tr!(language_save_failed));
+                        }
+                        ui.add_space(12.0);
                         if !session.is_null() {
                             for official in value["adapters"].as_array().into_iter().flatten().filter(|item|
                                 item["available"] == true && item["source"] == "official" &&
                                 item["replacesAdapters"].as_array().is_some_and(|ids| ids.contains(&device["adapterId"]))) {
-                                card(ui, "공식 어댑터", |ui| {
-                                    ui.label("이 기기의 어댑터를 Hellgato에서 공식 제공합니다.");
-                                    if self.button(ui, &format!("switch-official:{}", string(official, "id")), "공식 어댑터로 전환", available) {
+                                card(ui, tr!(official_adapter), |ui| {
+                                    ui.label(tr!(official_adapter_available));
+                                    if self.button(ui, &format!("switch-official:{}", string(official, "id")), tr!(switch_official_adapter), available) {
                                         actions.push(Action::Api("switch-official", device_params(device, json!({"officialAdapterId": official["id"]}))));
                                     }
                                 });
@@ -650,7 +686,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                         if let Some(autostart) = &state.autostart {
                             card(ui, "Windows", |ui| {
                                 let mut enabled = autostart.as_ref().copied().unwrap_or(false);
-                                let response = ui.add_enabled(!closing && autostart.is_ok(), egui::Checkbox::new(&mut enabled, "Windows 로그인 시 트레이로 실행"));
+                                let response = ui.add_enabled(!closing && autostart.is_ok(), egui::Checkbox::new(&mut enabled, tr!(start_in_tray)));
                                 self.hitboxes.insert("autostart".into(), response.rect);
                                 if response.changed() {
                                     actions.push(Action::SetAutostart(enabled));
@@ -661,12 +697,12 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                             });
                             ui.add_space(14.0);
                         }
-                        card(ui,"연결",|ui|{
+                        card(ui,tr!(connection),|ui|{
                             if value["hostTransport"] == "usb" {
-                                ui.weak("Windows 가상 USB로 연결합니다. 앱을 종료하면 연결이 해제됩니다.");
+                                ui.weak(tr!(virtual_usb_connection));
                             }
                             let mut keep=if session.is_null(){value["settings"]["keepConnected"].as_bool().unwrap_or(true)}else{session["settings"]["keepConnected"].as_bool().unwrap_or(true)};
-                            let response=ui.add_enabled(available,egui::Checkbox::new(&mut keep,"기기 연결이 해제되어도 Stream Deck 연결 유지"));self.hitboxes.insert("keep-connected".into(),response.rect);
+                            let response=ui.add_enabled(available,egui::Checkbox::new(&mut keep,tr!(keep_connected)));self.hitboxes.insert("keep-connected".into(),response.rect);
                             if response.changed() {
                                 let settings = json!({"keepConnected": keep});
                                 actions.push(if session.is_null() {
@@ -675,30 +711,30 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                     Action::Api("device-settings", device_params(device, settings))
                                 });
                             }
-                            ui.weak("기본값: 켜짐. 끄면 USB 분리 시 연결을 해제하고, 다시 연결하면 자동으로 연결합니다.");
+                            ui.weak(tr!(keep_connected_hint));
                         });
                         if show_virtual {
                             ui.add_space(14.0);
-                            card(ui,"가상 기기",|ui|{
+                            card(ui,tr!(virtual_device),|ui|{
                                 self.virtual_device_setting(ui,value,available,&mut actions);
-                                ui.weak("미사용 시 가상 창의 프레임 수신·디코딩을 중지합니다. 실제 기기의 출력과 연결은 유지합니다.");
+                                ui.weak(tr!(virtual_device_hint));
                                 let Some(previous) = value["settings"]["virtualDeviceScale"].as_f64() else { return };
                                 let mut scale = previous;
-                                ui.horizontal(|ui|{ui.label("크기");egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
-                                ui.weak("기본값: 50% · DPI에 맞춰 선명하게 표시합니다.");
+                                ui.horizontal(|ui|{ui.label(tr!(virtual_device_scale));egui::ComboBox::from_id_salt("virtual-device-scale").selected_text(format!("{}%",(scale*100.0) as u32)).show_ui(ui,|ui|{for percent in [25,50,75,100,125,150]{ui.selectable_value(&mut scale,percent as f64/100.0,format!("{percent}%"));}});});
+                                ui.weak(tr!(virtual_device_scale_hint));
                                 if scale!=previous{actions.push(Action::Api("settings",json!({"virtualDeviceScale":scale})));}
                             });
                         }
                         ui.add_space(14.0);
-                        card(ui, "성능", |ui| {
+                        card(ui, tr!(performance), |ui| {
                                 let saved_interval = value["settings"]["fastInputIntervalMs"]
                                     .as_f64().unwrap_or(4.0);
-                                let label = ui.label("Stream Deck 성능 모드");
+                                let label = ui.label(tr!(performance_mode));
                                 ui.horizontal_wrapped(|ui| {
                                     for (id, mode, interval) in [
-                                        ("fast-input-maximum", "최고 성능 (0.125 ms)", 0.125),
-                                        ("fast-input-high", "고성능 (4 ms)", 4.0),
-                                        ("fast-input-off", "사용하지 않음 (Elgato 기본값)", 50.0),
+                                        ("fast-input-maximum", tr!(performance_maximum), 0.125),
+                                        ("fast-input-high", tr!(performance_high), 4.0),
+                                        ("fast-input-off", tr!(performance_off), 50.0),
                                     ] {
                                         let response = ui.add_enabled(
                                             available,
@@ -710,55 +746,55 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                         }
                                     }
                                 });
-                                ui.weak("N4 Pro E USB 입력 상한은 8,000 Hz입니다.");
+                                ui.weak(tr!(usb_input_limit));
                                 let status = match string(&value["fastInput"], "status") {
-                                    "unsupported" => Some(("이 Stream Deck 버전에서는 사용할 수 없습니다.", WARNING)),
-                                    "error" => Some(("Stream Deck 입력 간격을 변경하지 못했습니다.", ERROR)),
-                                    "unavailable" if value["hostConnected"] == true => Some(("Stream Deck 적용 확인 중", MUTED)),
-                                    "unavailable" => Some(("Stream Deck 연결 대기 중", MUTED)),
+                                    "unsupported" => Some((tr!(performance_unsupported), WARNING)),
+                                    "error" => Some((tr!(input_interval_failed), ERROR)),
+                                    "unavailable" if value["hostConnected"] == true => Some((tr!(checking_input_interval), MUTED)),
+                                    "unavailable" => Some((tr!(waiting_for_stream_deck), MUTED)),
                                     _ => None,
                                 };
                                 if let Some((message, color)) = status {
                                     ui.colored_label(color, message);
                                 }
                                 ui.add_space(8.0);
-                            ui.label(selected.map(|device| string(device, "displayName")).unwrap_or("기기를 선택하세요."));
+                            ui.label(selected.map(|device| string(device, "displayName")).unwrap_or(tr!(select_device_prompt)));
                             ui.horizontal(|ui| {
-                                ui.label("스트림 최대 FPS");
+                                ui.label(tr!(max_stream_fps));
                                 let response = ui.add(egui::Slider::new(&mut self.max_fps, 1..=60).suffix(" fps"));
                                 self.hitboxes.insert("fps".into(), response.rect);
                             });
-                            ui.weak("화면이 바뀔 때만 전송합니다.");
-                            if self.button(ui, "save", "저장·적용", available && !session.is_null()) {
+                            ui.weak(tr!(send_changed_frames));
+                            if self.button(ui, "save", tr!(save_and_apply), available && !session.is_null()) {
                                 actions.push(Action::Api("device-settings", device_params(device, json!({"maxFps": self.max_fps}))));
                             }
-                        });ui.add_space(14.0);card(ui,"Stream Deck",|ui|{ui.label("밝기·버튼 동작은 Stream Deck에서 설정합니다.");if self.button(ui,"prepare","Stream Deck 준비",available && value["fake"]!=true){actions.push(Action::PrepareHost);}});
+                        });ui.add_space(14.0);card(ui,"Stream Deck",|ui|{ui.label(tr!(stream_deck_settings_hint));if self.button(ui,"prepare",tr!(prepare_stream_deck),available && value["fake"]!=true){actions.push(Action::PrepareHost);}});
                     }
                     Page::Device=>{
                         if let Some(device)=selected {
-                            ui.heading(string(device,"displayName"));ui.add_space(6.0);ui.label(RichText::new(format!("모델  {}",string(device,"modelId"))).size(11.0).color(MUTED));
+                            ui.heading(string(device,"displayName"));ui.add_space(6.0);ui.label(RichText::new(tr!(device_model, model = string(device, "modelId"))).size(11.0).color(MUTED));
                             if let Some(adapter) = value["adapters"].as_array().and_then(|items| items.iter().find(|item| item["id"] == device["adapterId"])) {
                                 ui.horizontal(|ui| {
                                     ui.label(string(adapter, "name"));
                                     adapter_provenance(ui, adapter);
                                 });
                             }
-                            let serial=string(&session["settings"]["identity"],"childSerial");ui.label(RichText::new(format!("가상 일련번호  {}",if serial.is_empty(){"연결 시 부여"}else{serial})).size(11.0).color(MUTED));ui.add_space(18.0);
-                            card(ui,"연결",|ui|{let (label,color)=status(session);ui.colored_label(color,if closing {"연결 종료 중"}else{label});
+                            let serial=string(&session["settings"]["identity"],"childSerial");ui.label(RichText::new(tr!(virtual_serial_number, serial = if serial.is_empty() { tr!(assigned_on_connection) } else { serial })).size(11.0).color(MUTED));ui.add_space(18.0);
+                            card(ui,tr!(connection),|ui|{let (label,color)=status(session);ui.colored_label(color,if closing {tr!(disconnecting)}else{label});
                                 if value["hostTransport"] == "usb" {
-                                    ui.label("Windows 가상 USB");
+                                    ui.label(tr!(windows_virtual_usb));
                                 }
-                                if let Some(address)=session["networkAddress"].as_str(){ui.label(format!("네트워크 주소  {address}"));}
+                                if let Some(address)=session["networkAddress"].as_str(){ui.label(tr!(network_address, address = address));}
                                 let (button, label, command) = if session["runtime"]["desired"] == true {
-                                    ("disconnect", "연결 해제", "disconnect-device")
+                                    ("disconnect", tr!(disconnect), "disconnect-device")
                                 } else {
-                                    ("connect", "연결", "connect-device")
+                                    ("connect", tr!(connect), "connect-device")
                                 };
                                 if self.button(ui, button, label, available) {
                                     actions.push(Action::Api(command, device_params(device, json!({}))));
                                 }
                                 if session["legacyUsbPairing"] == true {
-                                    ui.label("기기를 검색하고 실물 기기를 선택한 뒤 기존 설정으로 연결하세요.");
+                                    ui.label(tr!(legacy_pairing_hint));
                                 }
                                 if session.is_null() && string(device, "id").starts_with("n4-serial-") {
                                     for previous in std::iter::once(value).chain(value["sessions"].as_array().into_iter().flatten())
@@ -766,7 +802,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                             previous["settings"]["selectedAdapterId"] == device["adapterId"]) {
                                         let settings = &previous["settings"];
                                         let serial = string(&settings["identity"], "childSerial");
-                                        let label = format!("기존 기기 {serial}의 설정으로 연결");
+                                        let label = tr!(reuse_device_settings, serial = serial);
                                         if self.button(ui, &format!("reuse-{serial}"), &label, available) {
                                             actions.push(Action::Api("connect-device", device_params(device,
                                                 json!({"previousSerial":serial}))));
@@ -774,36 +810,39 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                                     }
                                 }
                                 if let Some(error)=session["runtime"]["error"].as_str(){ui.colored_label(ERROR,local_error(error));}
-                                if let Some(firmware)=session["firmware"].as_str(){ui.weak(format!("펌웨어  {firmware}"));}
+                                if let Some(firmware)=session["firmware"].as_str(){ui.weak(tr!(device_firmware, firmware = firmware));}
                                 if show_virtual {
                                     self.virtual_device_setting(ui,value,available,&mut actions);
-                                    if self.button(ui,"virtual-device","가상 기기 보기 / 숨기기",available && value["settings"]["virtualDeviceEnabled"]==true){
+                                    if self.button(ui,"virtual-device",tr!(toggle_virtual_device),available && value["settings"]["virtualDeviceEnabled"]==true){
                                         actions.push(Action::VirtualDevice(device_params(device, json!({"displayName": device["displayName"]}))));
                                     }
                                 }
-                                if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak("USB 기기 대기 중 · 가상 기기 연결 유지");}
-                                if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak("USB 재연결 시 자동으로 연결합니다.");}
+                                if session["hostConnected"]==true && session["deviceConnected"]!=true{ui.weak(tr!(waiting_for_usb_device));}
+                                if session["settings"]["keepConnected"]==false && session["runtime"]["desired"]==true && session["deviceConnected"]!=true{ui.weak(tr!(reconnect_usb_hint));}
                                 for warning in session["warnings"].as_array().into_iter().flatten(){if let Some(message)=compatibility_warning(string(warning,"code")){ui.colored_label(WARNING,message);}}
                             });ui.add_space(14.0);
-                            let stream = egui::CollapsingHeader::new("스트림").id_salt(("stream", &self.selected)).show(ui, |ui| {
-                                let resolution=match(session["display"]["width"].as_u64(),session["display"]["height"].as_u64()){(Some(w),Some(h))=>format!("{w} × {h}"),_=>"연결 대기".into()};
-                                metric(ui,"화면",&resolution);metric(ui,"전송",&format!("{fps:.1} fps  /  최대 {} fps",session["settings"]["maxFps"].as_u64().unwrap_or(60)));
+                            let stream = egui::CollapsingHeader::new(tr!(stream)).id_salt(("stream", &self.selected)).show(ui, |ui| {
+                                let resolution=match(session["display"]["width"].as_u64(),session["display"]["height"].as_u64()){(Some(w),Some(h))=>format!("{w} × {h}"),_=>tr!(waiting_for_connection).into()};
+                                metric(ui,tr!(display),&resolution);metric(ui,tr!(frame_rate),&tr!(stream_fps, fps = fps, limit = session["settings"]["maxFps"].as_u64().unwrap_or(60)));
                                 let latency = state.stream_watch.latency_for(device, session)
                                     .map(|ms| format!("{ms:.1} ms")).unwrap_or_else(|| "—".into());
-                                metric(ui, "처리 시간", &latency);
-                                ui.label(RichText::new("화면 수신부터 USB 제출 완료까지 · 최근 1초 평균").size(10.0).color(MUTED));
+                                metric(ui, tr!(processing_time), &latency);
+                                ui.label(RichText::new(tr!(processing_time_hint)).size(10.0).color(MUTED));
                             });
                             self.hitboxes.insert("stream".into(), stream.header_response.rect);
                             if !closing && session.is_object() && stream.fully_open()
                                 && stream.body_response.is_some_and(|body| ui.is_rect_visible(body.rect)) {
                                 self.visible_stream = Some(device_params(device, json!({})));
                             }
-                        }else{ui.heading("기기를 선택하세요");if self.button(ui,"open-adapters","어댑터 관리",true){self.page=Page::Adapters;}}
+                        }else{ui.heading(tr!(select_device_heading));if self.button(ui,"open-adapters",tr!(manage_adapters),true){self.page=Page::Adapters;}}
                     }
                 }
-                if !state.notice.is_empty(){ui.add_space(12.0);ui.label(&state.notice);}
+                if let Some(notice) = state.notice {
+                    ui.add_space(12.0);
+                    ui.label(notice.text());
+                }
                 if state.error.is_empty(){self.error_seen=None;}else if self.error_seen.as_ref().is_none_or(|(message,_)|message!=&state.error){self.error_seen=Some((state.error.clone(),Instant::now()));}
-                if self.error_seen.as_ref().is_some_and(|(_,at)|at.elapsed()<Duration::from_secs(8)){ui.add_space(12.0);ui.horizontal_wrapped(|ui|{ui.colored_label(ERROR,local_error(&state.error));if ui.small_button("닫기").clicked(){actions.push(Action::DismissError);}});}
+                if self.error_seen.as_ref().is_some_and(|(_,at)|at.elapsed()<Duration::from_secs(8)){ui.add_space(12.0);ui.horizontal_wrapped(|ui|{ui.colored_label(ERROR,local_error(&state.error));if ui.small_button(tr!(close)).clicked(){actions.push(Action::DismissError);}});}
             });
             },
         );
@@ -812,7 +851,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                 let (label, color) = status(session);
                 ui.label(
                     RichText::new(if state.starting {
-                        "코어 시작 중"
+                        tr!(starting_core)
                     } else {
                         label
                     })
@@ -829,9 +868,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     separator(ui);
                     ui.label(
                         RichText::new(if session["hostConnected"] == true {
-                            "Stream Deck 연결됨"
+                            tr!(stream_deck_connected)
                         } else {
-                            "Stream Deck 대기"
+                            tr!(stream_deck_waiting)
                         })
                         .size(10.0),
                     );
@@ -839,7 +878,7 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
             });
         });
         if self.about {
-            egui::Window::new("Stream Dog 정보")
+            egui::Window::new(tr!(about_stream_dog))
                 .open(&mut self.about)
                 .collapsible(false)
                 .resizable(false)
@@ -851,9 +890,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
         }
         if let Some((id, mut name)) = self.rename_backup.clone() {
             let mut done = false;
-            egui::Modal::new(egui::Id::new("rename-backup")).show(ui.ctx(),|ui|{ui.heading("백업 이름 변경");ui.text_edit_singleline(&mut name);ui.horizontal(|ui|{
-                if ui.button("취소").clicked(){done=true;}
-                if ui.add_enabled(!name.trim().is_empty() && name.chars().count()<=100,egui::Button::new("저장")).clicked(){
+            egui::Modal::new(egui::Id::new("rename-backup")).show(ui.ctx(),|ui|{ui.heading(tr!(rename_backup));ui.text_edit_singleline(&mut name);ui.horizontal(|ui|{
+                if ui.button(tr!(cancel)).clicked(){done=true;}
+                if ui.add_enabled(!name.trim().is_empty() && name.chars().count()<=100,egui::Button::new(tr!(save))).clicked(){
                     actions.push(Action::Api("backup-rename", device_params(device, json!({"id": id, "name": name}))));
                     done = true;
                 }
@@ -861,9 +900,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
             self.rename_backup = if done { None } else { Some((id, name)) };
         }
         if let Some((id, name)) = self.delete_backup.clone() {
-            egui::Modal::new(egui::Id::new("delete-backup")).show(ui.ctx(),|ui|{ui.heading("백업 삭제");ui.label(format!("‘{name}’ 백업을 삭제하시겠습니까?"));ui.weak("현재 프로필과 플러그인은 유지됩니다.");ui.horizontal(|ui|{
-                if ui.button("취소").clicked(){self.delete_backup=None;}
-                if ui.button("삭제").clicked(){
+            egui::Modal::new(egui::Id::new("delete-backup")).show(ui.ctx(),|ui|{ui.heading(tr!(delete_backup));ui.label(tr!(delete_backup_prompt, name = name));ui.weak(tr!(delete_backup_hint));ui.horizontal(|ui|{
+                if ui.button(tr!(cancel)).clicked(){self.delete_backup=None;}
+                if ui.button(tr!(delete)).clicked(){
                     actions.push(Action::Api("backup-delete", device_params(device, json!({"id": id}))));
                     self.delete_backup = None;
                 }
@@ -873,20 +912,33 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
             egui::Modal::new(egui::Id::new("external-adapter-review")).show(ui.ctx(), |ui| {
                 ui.set_max_width(470.0);
                 let profile = state.review["safety"] == "data-only";
-                ui.heading(if profile { "기기 프로필 추가" } else { "외부 어댑터 설치" });
+                ui.heading(if profile { tr!(add_device_profile) } else { tr!(install_external_adapter) });
                 ui.label(format!("{} · v{}", string(&state.review, "name"), string(&state.review, "version")));
                 ui.add_space(10.0);
                 let connect_profile = state.review["driver"] == "virtual-usb" || state.review["driver"] == "mirabox";
                 if let Some(geometry) = state.review["geometry"].as_object() {
-                    ui.label(format!("{} × {} 키 · 노브 {}개", geometry["rows"], geometry["columns"], geometry["encoderCount"]));
+                    ui.label(tr!(device_geometry, rows = geometry["rows"], columns = geometry["columns"], knobs = geometry["encoderCount"]));
                 }
                 if profile { ui.label(string(&state.review, "driver")); }
-                ui.colored_label(if profile { SUCCESS } else { ERROR }, string(&state.review, "warning"));
+                let warning = if profile {
+                    if state.review["hostTargetRef"].is_string() {
+                        tr!(profile_shared_model)
+                    } else if state.review["driver"] == "virtual-usb" {
+                        tr!(profile_virtual)
+                    } else {
+                        tr!(profile_mirabox)
+                    }
+                } else if state.review["dlls"].as_array().is_some_and(|dlls| !dlls.is_empty()) {
+                    tr!(external_dll)
+                } else {
+                    tr!(external_code)
+                };
+                ui.colored_label(if profile { SUCCESS } else { ERROR }, warning);
                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
                     if let Some(entry) = state.review.get("entry") {
-                        ui.label("실행할 워커");
+                        ui.label(tr!(worker_command));
                         ui.monospace(string(entry, "command"));
-                        for (key, label) in [("args", "실행 인자"), ("fakeArgs", "모의 실행 인자")] {
+                        for (key, label) in [("args", tr!(worker_arguments)), ("fakeArgs", tr!(simulated_worker_arguments))] {
                             if let Some(args) = entry[key].as_array().filter(|args| !args.is_empty()) {
                                 ui.label(label);
                                 for arg in args {
@@ -900,12 +952,12 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
                     }
                 });
                 ui.add_space(10.0);
-                ui.label("해시 검사는 무결성 확인용이며 악성코드 검사나 안전성 인증이 아닙니다.");
+                ui.label(tr!(package_hash_hint));
                 ui.horizontal(|ui| {
-                    if self.button(ui, "cancel-package", "취소", true) {
+                    if self.button(ui, "cancel-package", tr!(cancel), true) {
                         actions.push(Action::DismissPackage);
                     }
-                    if self.button(ui, "trust-package", if connect_profile { "추가하고 연결" } else if profile { "프로필 추가" } else { "출처를 신뢰하며 설치" }, state.review["supportsPlatform"] == true) {
+                    if self.button(ui, "trust-package", if connect_profile { tr!(add_and_connect) } else if profile { tr!(add_profile) } else { tr!(trust_and_install) }, state.review["supportsPlatform"] == true) {
                         actions.push(Action::Api("install-package", json!({
                             "path": state.review["path"], "packageHash": state.review["packageHash"],
                             "acknowledgeExternalCode": !profile, "connect": connect_profile
@@ -920,9 +972,9 @@ if self.button(ui,"register",".hga 추가…",available){actions.push(Action::Re
 }
 fn adapter_provenance(ui: &mut egui::Ui, adapter: &Value) {
     if adapter["source"] == "official" && adapter["available"] == true {
-        ui.colored_label(SUCCESS, "✓ 인증됨").on_hover_text("Hellgato가 배포한 어댑터입니다.");
+        ui.colored_label(SUCCESS, tr!(adapter_verified)).on_hover_text(tr!(adapter_verified_hint));
     } else if adapter["source"] != "official" {
-        ui.weak("사용자 추가");
+        ui.weak(tr!(user_added));
     }
 }
 fn menu_style(ui: &mut egui::Ui) {
@@ -1139,11 +1191,18 @@ impl eframe::App for StreamDog {
                     }
                 }
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
+                Action::SetLanguage(language) => {
+                    self.view.language_save_failed = i18n::select(&self.state_dir, language).is_err();
+                    let viewports = ui.ctx().input(|input| input.raw.viewports.keys().copied().collect::<Vec<_>>());
+                    for viewport in viewports {
+                        ui.ctx().request_repaint_of(viewport);
+                    }
+                }
                 Action::SetAutostart(enabled) => self.backend.send(Command::SetAutostart(enabled)),
                 Action::CheckUpdates => self.updater.check(ui.ctx(), CheckSource::Manual),
                 Action::Register => {
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Hellgato Adapter", &["hga"])
+                        .add_filter(tr!(adapter_file_type), &["hga"])
                         .pick_file()
                     {
                         self.backend.send(Command::InspectPackage(path));
@@ -1151,7 +1210,7 @@ impl eframe::App for StreamDog {
                 }
                 Action::BackupElsewhere(mut params) => {
                     if let Some(path) = rfd::FileDialog::new()
-                        .set_title("백업을 저장할 폴더 선택")
+                        .set_title(tr!(choose_backup_folder))
                         .pick_folder()
                     {
                         params["destination"] = json!(path);
