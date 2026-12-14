@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.8.0
+
+### Minor Changes
+
+- cfbb2e1: Choose English, Korean, Japanese, Simplified Chinese, Traditional Chinese, German, Spanish or French during setup. Switch languages in Stream Dog settings without restarting. Upgrades keep your selection. Dial brightness and vibration controls follow Stream Deck’s language.
+
 ## 0.7.0
 
 ### Minor Changes
