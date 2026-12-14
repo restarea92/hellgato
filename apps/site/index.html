@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Use a MiraBox N4 Pro with the official Elgato Stream Deck app on Windows. Download Hellgato Stream Dog, check compatibility and see what changed in 0.7.0.">
+<meta name="description" content="Connect compatible controllers to the official Elgato Stream Deck app on Windows with Hellgato Stream Dog. Use your existing profiles and plugins.">
 <meta name="theme-color" content="#f8f9fb">
 <title>Hellgato — Unofficial hardware. Official software.</title>
 <link rel="icon" href="assets/hellgato.png"><link rel="stylesheet" href="style.css">
@@ -18,8 +18,8 @@
 <section class="hero">
 <p class="eyebrow">Windows x64<span data-release-version></span></p>
 <h1>Unofficial hardware.<br>Official software.</h1>
-<p class="lede">Use your MiraBox N4 Pro with the official Elgato Stream Deck app.<br>Set up ten keys and four dials with your existing profiles and plugins.</p>
-<p class="hero-note">Connect over USB. No StreamDock app or separate runtime required.</p>
+<p class="lede">Use <a href="#devices">compatible controllers</a> with the official Elgato Stream Deck app.<br>Keep your existing profiles and plugins.</p>
+<p class="hero-note">Each adapter tells Stream Deck which controls to show and where.</p>
 </section>
 <section id="download" class="client-download">
 <img class="client-mascot" src="assets/stream-dog.png" alt="Stream Dog mascot holding a controller" width="112" height="112">
@@ -42,14 +42,16 @@
 <ol>
 <li>Install a <a href="#devices">supported build</a> of the <a href="https://www.elgato.com/downloads">Stream Deck app for Windows</a> in its default location. Run Hellgato setup.</li>
 <li>If setup offers the <code>usbip-win2</code> driver, finish USB transfers and recordings first. Installing the driver restarts USB hubs and may require a Windows restart.</li>
-<li>Plug in your N4 Pro and close other apps using it. In Stream Dog, choose <strong>Discover devices</strong> on the included MiraBox adapter. Select the controller. Choose <strong>Connect</strong> for a new pairing or <a href="#pairing">reuse an older pairing</a>.</li>
-<li>In Stream Deck, select <strong>Stream Dog N4 Pro</strong> to set up your keys and dials.</li>
+<li>Plug in your controller and close other apps using it. In Stream Dog, select the adapter for your model and choose <strong>Discover devices</strong>. Select your controller and choose <strong>Connect</strong> for a new pairing or <a href="#pairing">reuse an older pairing</a>.</li>
+<li>In Stream Deck, select the device shown by your adapter and assign actions to its controls.</li>
 </ol>
 <p id="pairing"><strong>Keeping an older USB pairing?</strong> Choose the saved settings with the matching virtual serial to keep your Stream Deck profiles. <strong>Connect</strong> creates a separate pairing and leaves the old one available. <a href="{{REPO_URL}}#updates">Upgrade guide</a></p>
 <p>Closing the window leaves Stream Dog running in the tray. Choose <strong>File → Quit</strong> to disconnect. Stream Deck stays open even if Stream Dog restarted it during device setup.</p>
 </section>
-<section id="devices"><h2>MiraBox device compatibility</h2>
-<p>Supported Stream Deck builds for Windows are <code>7.6.0.23012</code> and <code>7.6.1.23033</code>. The included N4 Pro adapter supports both models below.</p>
+<section id="devices"><h2>Device compatibility</h2>
+<p>Supported Stream Deck builds for Windows are <code>7.6.0.23012</code> and <code>7.6.1.23033</code>. Each controller needs a matching adapter. You can <a href="#manage">install additional adapters</a> as <code>.hga</code> packages.</p>
+<h3>Included adapter · MiraBox N4 Pro</h3>
+<p>Both models below connect over USB without the StreamDock app or a separate runtime. In Stream Deck, select <strong>Stream Dog N4 Pro</strong> to configure ten keys and four dials.</p>
 <div class="table-scroll" role="region" aria-label="Hardware-verified MiraBox devices" tabindex="0"><table>
 <thead><tr><th>Model</th><th>Verified firmware</th></tr></thead>
 <tbody>
@@ -61,7 +63,7 @@
 <p>Other N4 Pro USB IDs, XL and M3 still need hardware checks. The <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">standard N4 CN test</a> produced a black screen. See the <a href="{{REPO_URL}}#compatibility">compatibility table</a> for USB IDs and limits.</p>
 </section>
 <section id="how-it-works"><h2>One composed stream per device</h2>
-<p>Stream Dog registers a virtual USB model in Stream Deck. Stream Deck runs your actions and plugins. Hellgato combines key images, the touch strip and screensavers in memory and sends the complete picture to the N4 Pro over USB.</p>
+<p>Stream Dog registers a virtual USB device with the layout defined by its adapter. Stream Deck runs your actions and plugins. Hellgato combines the display updates into a single frame, then passes it to the adapter for delivery to your controller.</p>
 <p>Idle screens send no frames. When the display changes, output is capped at 60 fps and only the newest pending frame is kept.</p>
 </section>
 <section id="manage"><h2>Manage your devices</h2>
