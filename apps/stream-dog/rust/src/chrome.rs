@@ -177,14 +177,16 @@ pub(crate) fn configure_fonts(context: &egui::Context) {
         .or_default();
     if let Some(windows) = std::env::var_os("WINDIR") {
         let directory = std::path::PathBuf::from(windows).join("Fonts");
-        // Prefer local Han glyph forms and keep a fallback for the language names.
-        let candidates = match crate::i18n::current().code {
-            "ja" => ["YuGothM.ttc", "msyh.ttc", "msjh.ttc"],
-            "zh-Hant" => ["msjh.ttc", "msyh.ttc", "YuGothM.ttc"],
-            _ => ["msyh.ttc", "msjh.ttc", "YuGothM.ttc"],
+        // Yu Gothic lacks the simplified Chinese language name, so keep a Chinese fallback.
+        let language = crate::i18n::current().code;
+        let chinese = if language == "zh-Hant" {
+            ["msjh.ttc", "msyh.ttc"]
+        } else {
+            ["msyh.ttc", "msjh.ttc"]
         };
-        let cjk = candidates.into_iter().find(|file| directory.join(file).is_file());
-        for file in ["malgun.ttf"].into_iter().chain(cjk).chain(["segoeui.ttf"]) {
+        let fallback = chinese.into_iter().find(|file| directory.join(file).is_file());
+        let japanese = (language == "ja" || fallback.is_none()).then_some("YuGothM.ttc");
+        for file in ["malgun.ttf"].into_iter().chain(fallback).chain(japanese).chain(["segoeui.ttf"]) {
             if let Ok(data) = std::fs::read(directory.join(file)) {
                 fonts
                     .font_data
