@@ -24,6 +24,12 @@ Other installed sharp dependencies
   runtime/node_modules/detect-libc/LICENSE
   runtime/node_modules/semver/LICENSE
 
+Inno Setup Chinese language files by Zhenghan Yang and GoneTone
+https://github.com/jrsoftware/issrc/tree/dc47b555e51186bc4652ca88bbba6dfc04435b43/Files/Languages
+Copyright (C) 1997-2026 Jordan Russell. All rights reserved.
+Portions Copyright (C) 2000-2026 Martijn Laan. All rights reserved.
+https://jrsoftware.org/
+
 Wanted Sans, copyright 2024 The Wanted Sans Project Authors
 License: WantedSans-OFL.txt (SIL Open Font License 1.1)
 

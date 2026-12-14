@@ -43,10 +43,6 @@ RestartApplications=no
 UsePreviousAppDir=no
 DisableDirPage=yes
 
-[Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
-
 #include SetupMessages
 
 [Files]
@@ -123,12 +119,7 @@ begin
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\setup-rust-user.ps1') +
     '" -Mode ' + Mode + ' -InstallDir "' + ExpandConstant('{app}') + '" -ContextFile "' + UserContext + '" -Autostart ' + IntToStr(Ord(WizardIsTaskSelected('autostart')));
   if Mode = 'Prepare' then Params := Params + ' -ExpectedStartupShortcut "' + StartupShortcut + '"';
-  if Mode = 'Configure' then begin
-    if ActiveLanguage = 'korean' then
-      Params := Params + ' -InitialLanguage ko'
-    else
-      Params := Params + ' -InitialLanguage en';
-  end;
+  if Mode = 'Configure' then Params := Params + ' -InitialLanguage ' + CustomMessage('LanguageCode');
   ErrorKey := Mode + 'Error';
   if Mode = 'Prepare' then ErrorKey := 'PreflightError';
   Result := False;

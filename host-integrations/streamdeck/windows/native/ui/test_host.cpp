@@ -9,6 +9,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QTranslator>
 
 #include <deque>
 #include <functional>
@@ -319,7 +320,7 @@ void editBrightness(Preferences &page, MockBackend &backend) {
     auto brighter = backend.take("knobBrightness");
     expectBrightness(brighter, firstSerial, 78, true);
     respond(brighter.socket, 200, {{"ok", false}});
-    await([&] { return slider->value() == 73 && slider->parentWidget()->toolTip() == "Could not apply knob brightness. Check Hellgato."; },
+    await([&] { return slider->value() == 73 && slider->parentWidget()->toolTip() == editorText()["editor_knob_brightness_error"].toString(); },
           "failed sun-button save restores the confirmed brightness and explains the error");
 }
 
@@ -396,7 +397,48 @@ void changeSelectedDevice(Preferences &page, MockBackend &backend, NativeUi *ext
     auto rejected = backend.take("vibration");
     respond(rejected.socket, 200, {{"ok", false}});
     await([&] { return off->isChecked() && on->isEnabled() &&
-        page.control<QWidget>("hellgatoVibrationRow")->toolTip() == "Could not save the vibration setting."; }, "show vibration failure with last confirmed selection");
+        page.control<QWidget>("hellgatoVibrationRow")->toolTip() == editorText()["editor_vibration_save_error"].toString(); }, "show vibration failure with last confirmed selection");
+}
+
+class EditorTranslator : public QTranslator {
+public:
+    explicit EditorTranslator(const char *code) : language_(QString::fromLatin1(code)) {}
+    bool isEmpty() const override { return false; }
+    QString translate(const char *context, const char *source, const char *, int) const override {
+        return qstrcmp(context, "EGQTApplicationInformation") == 0 && qstrcmp(source, "LOCALIZED_LANGUAGE_CODE") == 0
+            ? language_ : QString();
+    }
+
+private:
+    QString language_;
+};
+
+void testEditorLanguages(Preferences &page) {
+    auto *row = page.control<QWidget>("hellgatoKnobBrightnessRow");
+    auto *vibration = page.control<QWidget>("hellgatoVibrationRow");
+    auto expectLanguage = [&](const char *catalog) {
+        const auto expected = editorCatalogs().value(catalog).toObject();
+        require(!expected.isEmpty() && editorText() == expected, "select the expected editor catalog");
+        await([&] {
+            return row->findChild<QLabel *>()->text() == expected["editor_knob_brightness"].toString() &&
+                vibration->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly)->text() == expected["editor_vibration"].toString() &&
+                page.control<QPushButton>("hellgatoVibrationOn")->text() == expected["editor_vibration_on"].toString() &&
+                page.control<QPushButton>("hellgatoVibrationOff")->text() == expected["editor_vibration_off"].toString() &&
+                page.control<QLabel>("hellgatoVibrationState")->text() == expected["editor_vibration_state_unavailable"].toString() &&
+                vibration->toolTip() == expected["editor_vibration_saved_on_device"].toString();
+        }, "refresh device controls in the editor language");
+    };
+    expectLanguage("en");
+    const struct { const char *code; const char *catalog; } locales[] = {
+        {"de", "de"}, {"es", "es"}, {"fr", "fr"}, {"ja", "ja"}, {"ko", "ko"},
+        {"zh_CN", "zh-Hans"}, {"zh_TW", "zh-Hant"}, {"unknown", "en"},
+    };
+    for (const auto &locale : locales) {
+        EditorTranslator translator(locale.code);
+        require(qApp->installTranslator(&translator), "install the editor translator");
+        expectLanguage(locale.catalog);
+        qApp->removeTranslator(&translator);
+    }
 }
 
 void testPreferences() {
@@ -417,12 +459,7 @@ void testPreferences() {
         page.rows.indexOf(vibration) == page.rows.indexOf(row) + 1, "insert device controls beside native brightness");
     require(page.control<QLabel>("hellgatoVibrationState")->isVisible() && !on->isChecked() &&
         !page.control<QPushButton>("hellgatoVibrationOff")->isChecked(), "show unknown vibration without choosing a value");
-    require(row->findChild<QLabel *>()->text() == "Knob brightness:" &&
-        vibration->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly)->text() == "Vibration:" &&
-        on->text() == "On" && page.control<QPushButton>("hellgatoVibrationOff")->text() == "Off" &&
-        page.control<QLabel>("hellgatoVibrationState")->text() == "Current state unavailable" &&
-        vibration->toolTip() == "The vibration setting is saved on the device.",
-        "use English device controls when the editor has no translation and the default locale is Korean");
+    testEditorLanguages(page);
     for (int width : {740, 890}) {
         page.resize(width, page.height());
         QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);

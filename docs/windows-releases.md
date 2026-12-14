@@ -48,8 +48,9 @@ separate prerequisite.
 
 ## Silent installation
 
-Use `/LANG=english` or `/LANG=korean` to select the setup language. Setup initializes
-the original user's Stream Dog language only if no preference exists.
+Use `/LANG=english` to select the setup language. Other values are `korean`,
+`japanese`, `chinesesimplified`, `chinesetraditional`, `german`, `spanish` and
+`french`. Setup only sets the original user’s app language on first use.
 
 Silent Hellgato Setup returns exit code `20` when it installs the program files
 but cannot complete profile migration, user configuration, or a requested

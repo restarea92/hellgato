@@ -77,7 +77,7 @@ pub fn run(directory: PathBuf, args: &[String]) -> eframe::Result {
             cc.egui_ctx.set_pixels_per_point(scale);
             let mut state = fixture(scenario != "disconnected");
             if scenario == "error" {
-                state.error = "기기 연결이 끊겼습니다. USB 연결을 확인하세요.".into();
+                state.error = tr!(disconnected).into();
             }
             if scenario == "settings" {
                 state.autostart = Some(Ok(true));

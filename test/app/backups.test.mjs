@@ -323,7 +323,7 @@ test('editing a previously copied source file aborts the backup and leaves the p
 test('a device with no owned profiles cannot publish a snapshot or alter its source files', async t => {
   const { options } = await fixture(t);
   const target = { ...options, device: { serial: 'HGMOCK178322' } };
-  await assert.rejects(createDeviceBackup(target), /No Stream Deck profiles belong to the selected device/);
+  await assert.rejects(createDeviceBackup(target), { message: 'BACKUP_NO_PROFILES' });
   assert.deepEqual(await readdir(join(options.root, target.device.serial)), []);
   assert.deepEqual(await readFile(join(options.streamDeckRoot, profileAsset)), icon);
   assert.equal(await readFile(options.settingsPath, 'utf8'), settings);

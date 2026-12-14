@@ -1,16 +1,37 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const output = process.argv[2];
 if (!output) throw new Error('Expected a path for the generated installer messages.');
 
-const lines = ['[CustomMessages]'];
+const languages = [
+  ['en', 'english', 'Default.isl'],
+  ['ko', 'korean', 'Languages\\Korean.isl'],
+  ['ja', 'japanese', 'Languages\\Japanese.isl'],
+  ['zh-Hans', 'chinesesimplified', 'ChineseSimplified.isl'],
+  ['zh-Hant', 'chinesetraditional', 'ChineseTraditional.isl'],
+  ['de', 'german', 'Languages\\German.isl'],
+  ['es', 'spanish', 'Languages\\Spanish.isl'],
+  ['fr', 'french', 'Languages\\French.isl'],
+];
+
+const lines = ['[Languages]'];
+for (const [, language, file] of languages) {
+  // Inno Setup 6.7.3 does not ship the Chinese language files.
+  const path = file.startsWith('Chinese')
+    ? fileURLToPath(new URL('../vendor/inno-setup/' + file, import.meta.url))
+    : 'compiler:' + file;
+  lines.push('Name: "' + language + '"; MessagesFile: "' + path + '"');
+}
+lines.push('', '[CustomMessages]');
 const placeholders = /%LOCALAPPDATA%|%n|%[12](?!\d)/g;
 const englishMessages = new Map();
 
-for (const [locale, language] of [['en', 'english'], ['ko', 'korean']]) {
+for (const [locale, language] of languages) {
+  lines.push(language + '.LanguageCode=' + locale);
   const catalog = JSON.parse(readFileSync(new URL('../apps/stream-dog/locales/' + locale + '.json', import.meta.url), 'utf8'));
   const messages = Object.entries(catalog).filter(([key]) => key.startsWith('setup_'));
-  if (!messages.length || (locale === 'ko' && messages.length !== englishMessages.size)) {
+  if (!messages.length || (locale !== 'en' && messages.length !== englishMessages.size)) {
     throw new Error('The installer locales must define the same setup messages.');
   }
 

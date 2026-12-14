@@ -4,7 +4,7 @@ param(
     [string]$ContextFile,
     [ValidateSet('0','1')][string]$Autostart = '0',
     [string]$ExpectedStartupShortcut,
-    [ValidateSet('en','ko', IgnoreCase=$false)][string]$InitialLanguage
+    [ValidatePattern('^[a-z]{2,3}(-[a-z0-9]{2,8})*$')][string]$InitialLanguage
 )
 $ErrorActionPreference='Stop'
 $taskMode=$Mode
@@ -76,8 +76,9 @@ function Get-OwnedStartupRunNames($Run, [string[]]$Targets) {
     }
 }
 
-function Initialize-UserLanguage([string]$LocalData, [string]$Language) {
-    $state = Join-Path $LocalData 'Hellgato\stream-dog-rust'
+function Initialize-UserLanguage([string]$ProfileRoot, [string]$Language) {
+    # Match process::default_state_dir even if the Local AppData known folder was redirected.
+    $state = Join-Path $ProfileRoot 'AppData\Local\Hellgato\stream-dog-rust'
     $languagePath = Join-Path $state 'language'
     if (Test-Path -LiteralPath $languagePath) { return }
 
@@ -179,7 +180,7 @@ function Invoke-RustUserSetup {
         $run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run',$true)
         if($run){try{foreach($name in @(Get-OwnedStartupRunNames $run $targets)){$run.DeleteValue($name,$false)}}finally{$run.Dispose()}}
         if($Autostart -eq '1'){$link=$shell.CreateShortcut((Join-Path $startup 'Hellgato Stream Dog.lnk'));$link.TargetPath=$exe;$link.Arguments='--background';$link.WorkingDirectory=$destination;$link.IconLocation=Join-Path $destination 'assets\hellgato-app.ico';$link.Save()}
-        if ($InitialLanguage) { Initialize-UserLanguage $localData $InitialLanguage }
+        if ($InitialLanguage) { Initialize-UserLanguage $env:USERPROFILE $InitialLanguage }
     }
 }
 if($MyInvocation.InvocationName -ne '.') {

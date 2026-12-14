@@ -94,8 +94,8 @@ pub struct Status {
     pub review: Value,
     pub endpoint: String,
     pub token: String,
-    pub autostart: Option<Result<bool, String>>,
-    pub autostart_error: Option<String>,
+    pub autostart: Option<Result<bool, crate::autostart::Error>>,
+    pub autostart_error: Option<crate::autostart::Error>,
 }
 pub struct Backend {
     pub commands: SyncSender<Command>,

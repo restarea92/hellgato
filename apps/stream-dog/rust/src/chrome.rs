@@ -166,6 +166,10 @@ pub fn configure(context: &egui::Context) {
         .insert(egui::TextStyle::Heading, FontId::proportional(20.0));
     context.set_style_of(egui::Theme::Dark, style);
 
+    configure_fonts(context);
+}
+
+pub(crate) fn configure_fonts(context: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let proportional = fonts
         .families
@@ -173,7 +177,14 @@ pub fn configure(context: &egui::Context) {
         .or_default();
     if let Some(windows) = std::env::var_os("WINDIR") {
         let directory = std::path::PathBuf::from(windows).join("Fonts");
-        for file in ["malgun.ttf", "segoeui.ttf"] {
+        // Prefer local Han glyph forms and keep a fallback for the language names.
+        let candidates = match crate::i18n::current().code {
+            "ja" => ["YuGothM.ttc", "msyh.ttc", "msjh.ttc"],
+            "zh-Hant" => ["msjh.ttc", "msyh.ttc", "YuGothM.ttc"],
+            _ => ["msyh.ttc", "msjh.ttc", "YuGothM.ttc"],
+        };
+        let cjk = candidates.into_iter().find(|file| directory.join(file).is_file());
+        for file in ["malgun.ttf"].into_iter().chain(cjk).chain(["segoeui.ttf"]) {
             if let Ok(data) = std::fs::read(directory.join(file)) {
                 fonts
                     .font_data

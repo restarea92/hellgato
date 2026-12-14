@@ -36,8 +36,12 @@ pub fn initialize(state: &Path) {
 pub(crate) fn select(state: &Path, language: Language) -> io::Result<()> {
     fs::create_dir_all(state)?;
     let pending = state.join("language.tmp");
-    fs::write(&pending, language.code)?;
-    fs::rename(&pending, state.join("language"))?;
+    let result = fs::write(&pending, language.code)
+        .and_then(|()| fs::rename(&pending, state.join("language")));
+    if let Err(error) = result {
+        let _ = fs::remove_file(&pending);
+        return Err(error);
+    }
     ACTIVE.store(language.index, Ordering::Relaxed);
     Ok(())
 }

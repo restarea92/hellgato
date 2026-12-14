@@ -347,26 +347,26 @@ impl View {
                     let response = ui
                         .menu_button(tr!(file_menu), |ui| {
                             menu_style(ui);
-                            if menu_item(ui, tr!(add_adapter_menu), "", available).clicked() {
+                            if menu_item(ui, tr!(add_adapter_menu), available).clicked() {
                                 actions.push(Action::Register);
                                 ui.close();
                             }
-                            if menu_item(ui, tr!(device_backups_menu), "", available && !session.is_null()).clicked() {
+                            if menu_item(ui, tr!(device_backups_menu), available && !session.is_null()).clicked() {
                                 self.page = Page::Backups;
                                 ui.close();
                             }
                             menu_separator(ui);
-                            if menu_item(ui, tr!(settings_menu), "", true).clicked() {
+                            if menu_item(ui, tr!(settings_menu), true).clicked() {
                                 self.page = Page::Settings;
                                 ui.close();
                             }
-                            let update = menu_item(ui, tr!(check_for_updates), "", !closing);
+                            let update = menu_item(ui, tr!(check_for_updates), !closing);
                             self.hitboxes.insert("menu:check-updates".into(), update.rect);
                             if update.clicked() {
                                 actions.push(Action::CheckUpdates);
                                 ui.close();
                             }
-                            if menu_item(ui, tr!(quit), "", true).clicked() {
+                            if menu_item(ui, tr!(quit), true).clicked() {
                                 actions.push(Action::Quit);
                                 ui.close();
                             }
@@ -375,11 +375,11 @@ impl View {
                     self.hitboxes.insert("menu:file".into(), response.rect);
                     let view = ui.menu_button(tr!(view_menu), |ui| {
                         menu_style(ui);
-                        if menu_item(ui, tr!(manage_devices), "", true).clicked() {
+                        if menu_item(ui, tr!(manage_devices), true).clicked() {
                             self.page = Page::Device;
                             ui.close();
                         }
-                        if menu_item(ui, tr!(manage_adapters), "", true).clicked() {
+                        if menu_item(ui, tr!(manage_adapters), true).clicked() {
                             self.page = Page::Adapters;
                             ui.close();
                         }
@@ -387,13 +387,13 @@ impl View {
                     self.hitboxes.insert("menu:view".into(), view.response.rect);
                     let help = ui.menu_button(tr!(help_menu), |ui| {
                         menu_style(ui);
-                        let support = menu_item(ui, tr!(mirabox_support), "", true);
+                        let support = menu_item(ui, tr!(mirabox_support), true);
                         self.hitboxes.insert("menu:mirabox-support".into(), support.rect);
                         if support.clicked() {
                             self.page = Page::Adapters;
                             ui.close();
                         }
-                        if menu_item(ui, tr!(about_stream_dog), "", true).clicked() {
+                        if menu_item(ui, tr!(about_stream_dog), true).clicked() {
                             self.about = true;
                             ui.close();
                         }
@@ -581,7 +581,14 @@ impl View {
                         });
                         if busy{ui.horizontal(|ui|{ui.spinner();ui.label(tr!(backup_in_progress));});}
                         if let Some(error) = backups["error"].as_str() {
-                            let detail = if error == "BACKUP_SOURCE_CHANGED" { tr!(backup_source_changed) } else { error };
+                            let detail = match error {
+                                "BACKUP_SOURCE_CHANGED" => tr!(backup_source_changed),
+                                "BACKUP_NO_PROFILES" => tr!(backup_no_profiles),
+                                "BACKUP_OUTSIDE_STREAM_DECK" => tr!(backup_outside_stream_deck),
+                                "BACKUP_INVALID_NAME" => tr!(backup_invalid_name),
+                                "BACKUP_CHOOSE_DIRECTORY" => tr!(backup_choose_directory),
+                                _ => error,
+                            };
                             ui.colored_label(ERROR, tr!(backup_failed, error = detail));
                         }
                         if let Some(path)=backups["lastPath"].as_str(){ui.colored_label(SUCCESS,tr!(backup_saved));ui.weak(path);}
@@ -692,7 +699,7 @@ if self.button(ui,"register",tr!(add_adapter_file),available){actions.push(Actio
                                     actions.push(Action::SetAutostart(enabled));
                                 }
                                 if let Some(error) = state.autostart_error.as_ref().or(autostart.as_ref().err()) {
-                                    ui.colored_label(ERROR, error);
+                                    ui.colored_label(ERROR, error.message());
                                 }
                             });
                             ui.add_space(14.0);
@@ -978,49 +985,31 @@ fn adapter_provenance(ui: &mut egui::Ui, adapter: &Value) {
     }
 }
 fn menu_style(ui: &mut egui::Ui) {
-    ui.set_width(MENU_WIDTH);
+    ui.set_min_width(MENU_WIDTH);
     ui.visuals_mut().override_text_color = Some(TEXT);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     ui.spacing_mut().button_padding = vec2(0.0, 0.0);
     ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_gray(0x37);
 }
 fn menu_separator(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 8.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), egui::Sense::hover());
     ui.painter().hline(rect.x_range().shrink(4.0), rect.center().y, egui::Stroke::new(1.0, DIVIDER));
 }
-fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 22.0), egui::Sense::hover());
+fn menu_item(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let color = if enabled { TEXT } else { Color32::from_gray(0x75) };
+    let text = ui.painter().layout_no_wrap(label.into(), egui::FontId::proportional(12.0), color);
+    let width = ui.available_width().max(28.0 + text.size().x + 14.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
     let response = ui.interact(
         rect,
         ui.id().with(label),
-        if enabled {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        },
+        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
     );
     if enabled && response.hovered() {
         ui.painter().rect_filled(rect, 2, Color32::from_gray(0x37));
     }
-    let color = if enabled {
-        TEXT
-    } else {
-        Color32::from_gray(0x75)
-    };
-    ui.painter().text(
-        rect.left_center() + vec2(28.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(12.0),
-        color,
-    );
-    ui.painter().text(
-        rect.right_center() - vec2(14.0, 0.0),
-        egui::Align2::RIGHT_CENTER,
-        shortcut,
-        egui::FontId::proportional(11.0),
-        color,
-    );
+    let origin = rect.left_center() + vec2(28.0, -text.size().y / 2.0);
+    ui.painter().galley(origin, text, color);
     response
 }
 fn separator(ui: &mut egui::Ui) {
@@ -1193,6 +1182,9 @@ impl eframe::App for StreamDog {
                 Action::PrepareHost => self.backend.send(Command::PrepareHost),
                 Action::SetLanguage(language) => {
                     self.view.language_save_failed = i18n::select(&self.state_dir, language).is_err();
+                    if !self.view.language_save_failed {
+                        chrome::configure_fonts(ui.ctx());
+                    }
                     let viewports = ui.ctx().input(|input| input.raw.viewports.keys().copied().collect::<Vec<_>>());
                     for viewport in viewports {
                         ui.ctx().request_repaint_of(viewport);

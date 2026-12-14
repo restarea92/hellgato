@@ -51,7 +51,7 @@ jobs:
             node --check -- $file
             if ($LASTEXITCODE) { throw "Syntax check failed: $file" }
           }
-          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer apps/stream-dog/locales scripts/stream-dog/build-installer.ps1 test/windows/installer-migration.ps1 .github/workflows/checks.yml
+          $installer = git diff --name-only $env:BASE_SHA $env:HEAD_SHA -- installer vendor/inno-setup apps/stream-dog/locales scripts/stream-dog/build-installer.ps1 test/windows/installer-migration.ps1 .github/workflows/checks.yml
           if ($LASTEXITCODE) { throw 'Installer change lookup failed' }
           if ($installer) { 'installer=true' >> $env:GITHUB_OUTPUT }
       - name: Select pull request regressions

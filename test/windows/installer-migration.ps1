@@ -71,25 +71,29 @@ function Invoke-RustUserSetup {
         Configure = 'setup_user_configuration_failed'
         Restart = 'setup_host_restart_failed'
     }
-    $translations = @{
-        english = Get-Content -LiteralPath (Join-Path $Source 'apps/stream-dog/locales/en.json') -Encoding UTF8 -Raw | ConvertFrom-Json
-        korean = Get-Content -LiteralPath (Join-Path $Source 'apps/stream-dog/locales/ko.json') -Encoding UTF8 -Raw | ConvertFrom-Json
-    }
-    function Get-MessageText([string]$Language, [string]$Name) {
-        return ($translations[$Language].$Name -split '%n')[0]
+    function Get-MessageText([string]$Locale, [string]$Name) {
+        $catalog = Get-Content -LiteralPath (Join-Path $Source "apps/stream-dog/locales/$Locale.json") -Encoding UTF8 -Raw | ConvertFrom-Json
+        return ($catalog.$Name -split '%n')[0]
     }
     $cases = @(
-        @{ Language = 'english'; Failure = 'MigrateProfiles'; ExpectedLanguage = 'en' },
-        @{ Language = 'korean'; Failure = 'MigrateProfiles'; ExpectedLanguage = 'ko' },
-        @{ Language = 'english'; Failure = 'Configure' },
-        @{ Language = 'english'; Failure = 'Restart'; ExpectedLanguage = 'en' },
-        @{ Language = 'korean'; Failure = 'Complete'; ExistingLanguage = 'en'; ExpectedLanguage = 'en' }
+        @{ Language = 'english'; Locale = 'en' },
+        @{ Language = 'korean'; Locale = 'ko' },
+        @{ Language = 'japanese'; Locale = 'ja' },
+        @{ Language = 'chinesesimplified'; Locale = 'zh-Hans' },
+        @{ Language = 'chinesetraditional'; Locale = 'zh-Hant' },
+        @{ Language = 'german'; Locale = 'de' },
+        @{ Language = 'spanish'; Locale = 'es' },
+        @{ Language = 'french'; Locale = 'fr' },
+        @{ Language = 'english'; Locale = 'en'; Failure = 'Configure' },
+        @{ Language = 'english'; Locale = 'en'; Failure = 'Restart' },
+        @{ Language = 'korean'; Locale = 'ko'; Failure = 'Complete'; ExistingLanguage = 'en' }
     )
     foreach ($case in $cases) {
+        if (-not $case.Failure) { $case.Failure = 'MigrateProfiles' }
         $name = "post-$($case.Language)-$($case.Failure)"
         $log = Join-Path $Fixture "$name.log"
         $installed = Join-Path $Fixture $name
-        $languagePath = Join-Path $installed 'Hellgato\stream-dog-rust\language'
+        $languagePath = Join-Path $installed 'AppData\Local\Hellgato\stream-dog-rust\language'
         if ($case.ExistingLanguage) {
             [IO.Directory]::CreateDirectory((Split-Path $languagePath -Parent)) | Out-Null
             [IO.File]::WriteAllText($languagePath, $case.ExistingLanguage)
@@ -99,13 +103,14 @@ function Invoke-RustUserSetup {
         $logText = Get-Content -LiteralPath $log -Raw -Encoding UTF8
         Assert-True ($result -eq $expectedCode) "Unexpected exit code $result for $name. $logText"
         Assert-True (Test-Path -LiteralPath (Join-Path $installed 'HellgatoStreamDog.exe') -PathType Leaf) 'Program files must remain installed.'
-        if ($case.ExpectedLanguage) {
-            $expected = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($case.ExpectedLanguage))
+        if ($case.Failure -ne 'Configure') {
+            $expectedLanguage = if ($case.ExistingLanguage) { $case.ExistingLanguage } else { $case.Locale }
+            $expected = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($expectedLanguage))
             $actual = [BitConverter]::ToString([IO.File]::ReadAllBytes($languagePath))
             Assert-True ($actual -eq $expected) "Unexpected language preference bytes for $name."
         }
         foreach ($step in $messages.Keys) {
-            $message = Get-MessageText $case.Language $messages[$step]
+            $message = Get-MessageText $case.Locale $messages[$step]
             if ($step -eq $case.Failure) {
                 Assert-True ($logText.Contains("Post-install step $step failed: Fixture $step rejected the operation.")) 'Setup must log the failed step and reported cause.'
                 Assert-True ($logText.Contains($message)) "Setup must report the outstanding step in $($case.Language)."
@@ -114,9 +119,9 @@ function Invoke-RustUserSetup {
                 Assert-True (-not $logText.Contains($message)) 'A completed step must not be listed as outstanding.'
             }
         }
-        $summary = Get-MessageText $case.Language 'setup_post_install_incomplete'
+        $summary = Get-MessageText $case.Locale 'setup_post_install_incomplete'
         Assert-True ($logText.Contains($summary) -eq ($expectedCode -eq 20)) "Unexpected summary for $name."
-        $otherLanguage = if ($case.Language -eq 'korean') { 'english' } else { 'korean' }
+        $otherLanguage = if ($case.Locale -eq 'en') { 'ko' } else { 'en' }
         Assert-True (-not $logText.Contains((Get-MessageText $otherLanguage 'setup_post_install_incomplete'))) 'Setup must report partial completion only in the selected language.'
         Write-Output "Setup outcome verified: $name, exit $result."
     }

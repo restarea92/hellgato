@@ -125,15 +125,22 @@ int parseFastInputIntervalUs(const QJsonValue &value) {
     return -1;
 }
 
-QJsonObject editorText() {
+const QJsonObject &editorCatalogs() {
     static constexpr unsigned char bytes[] = {
 #include "editor_catalogs.inc"
     };
     static const auto catalogs = QJsonDocument::fromJson(
         QByteArray::fromRawData(reinterpret_cast<const char *>(bytes), sizeof(bytes))).object();
+    return catalogs;
+}
+
+QJsonObject editorText() {
     // Stream Deck's active Qt catalog supplies this code. Its English catalog omits the key.
-    const auto language = QCoreApplication::translate("EGQTApplicationInformation", "LOCALIZED_LANGUAGE_CODE");
-    return catalogs.value(QString(language).replace('_', '-')).toObject(catalogs.value("en").toObject());
+    auto language = QCoreApplication::translate("EGQTApplicationInformation", "LOCALIZED_LANGUAGE_CODE");
+    if (language == "zh_CN") language = "zh-Hans";
+    else if (language == "zh_TW") language = "zh-Hant";
+    const auto &catalogs = editorCatalogs();
+    return catalogs.value(language.replace('_', '-')).toObject(catalogs.value("en").toObject());
 }
 
 struct DeviceControls : QObject {
