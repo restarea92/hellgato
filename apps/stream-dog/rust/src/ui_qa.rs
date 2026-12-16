@@ -374,9 +374,12 @@ mod tests {
         }
         app.state.autostart = Some(Ok(false));
         app.view.open_settings();
-        assert!(app.click("language:ko").is_empty());
+        assert!(app.click("apply-language").is_empty());
+        assert!(app.click("language").is_empty());
+        assert!(app.click("language:en").is_empty());
+        assert!(app.view.hitboxes.contains_key("apply-language"));
         assert!(matches!(
-            app.click("language:en").as_slice(),
+            app.click("apply-language").as_slice(),
             [Action::SetLanguage(language)] if language.code == "en"
         ));
         for (control, interval) in

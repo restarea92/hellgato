@@ -5,8 +5,8 @@ const output = process.argv[2];
 if (!output) throw new Error('Expected a path for the generated installer messages.');
 
 const languages = [
-  ['en', 'english', 'Default.isl'],
   ['ko', 'korean', 'Languages\\Korean.isl'],
+  ['en', 'english', 'Default.isl'],
   ['ja', 'japanese', 'Languages\\Japanese.isl'],
   ['zh-Hans', 'chinesesimplified', 'ChineseSimplified.isl'],
   ['zh-Hant', 'chinesetraditional', 'ChineseTraditional.isl'],
@@ -27,7 +27,8 @@ lines.push('', '[CustomMessages]');
 const placeholders = /%LOCALAPPDATA%|%n|%[12](?!\d)/g;
 const englishMessages = new Map();
 
-for (const [locale, language] of languages) {
+// Validate translations against English independently of the display order.
+for (const [locale, language] of languages.toSorted(([a], [b]) => Number(b === 'en') - Number(a === 'en'))) {
   lines.push(language + '.LanguageCode=' + locale);
   const catalog = JSON.parse(readFileSync(new URL('../apps/stream-dog/locales/' + locale + '.json', import.meta.url), 'utf8'));
   const messages = Object.entries(catalog).filter(([key]) => key.startsWith('setup_'));
