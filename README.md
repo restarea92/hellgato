@@ -15,7 +15,7 @@ Closing the window leaves Stream Dog running in the tray. Reopen it from the tra
 
 ## Updates
 
-Stream Dog checks for newer stable releases at startup. Open the main window to see the offer. **Install update** downloads the installer, verifies its size and SHA-256, and opens setup. **Later** dismisses the offer. Since v0.4.0, **File → Check for updates** also checks manually. For an earlier version, run the latest installer yourself.
+Stream Dog checks for newer stable releases at startup. When a newer version is available, Stream Dog opens the update dialog and sends a Windows notification on every launch, including sign-in launches configured to start in the tray. **Install update** downloads the installer, verifies its size and SHA-256, and opens setup. **Later** dismisses the offer. Since v0.4.0, **File → Check for updates** also checks manually. For an earlier version, run the latest installer yourself.
 
 Upgrades preserve profiles, settings, device identities and backups. For an older USB pairing, discover the physical device and choose the option to connect using the existing device's settings. Match its virtual serial to keep its Stream Deck profiles. **Connect** creates a separate pairing.
 

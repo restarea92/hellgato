@@ -238,7 +238,12 @@ impl View {
         available.next().is_none().then(|| json!({"adapterId":adapter["id"]}))
     }
     fn button(&mut self, ui: &mut egui::Ui, id: &str, text: &str, enabled: bool) -> bool {
-        let response = ui.add_enabled(enabled, egui::Button::new(text));
+        let button = egui::Button::new(text);
+        let response = if enabled && matches!(id, "save" | "connect" | "register" | "backup-create" | "trust-package") {
+            chrome::primary_button(ui, button)
+        } else {
+            ui.add_enabled(enabled, button)
+        };
         self.hitboxes.insert(id.into(), response.rect);
         response.clicked()
     }
@@ -1067,6 +1072,13 @@ fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
             });
         });
 }
+fn reveal_main_window(context: &egui::Context, hidden: &mut bool) {
+    *hidden = false;
+    context.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    context.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    context.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
 impl eframe::App for StreamDog {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
@@ -1079,14 +1091,7 @@ impl eframe::App for StreamDog {
             .unwrap_or_default()
         {
             match event {
-                crate::tray::Event::Show => {
-                    self.hidden = false;
-                    context
-                        .send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    context
-                        .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    context.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
+                crate::tray::Event::Show => reveal_main_window(context, &mut self.hidden),
                 crate::tray::Event::Quit => self.close(),
                 crate::tray::Event::Virtual => {
                     self.hidden = false;
@@ -1094,6 +1099,14 @@ impl eframe::App for StreamDog {
                     context.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 },
             }
+        }
+        if !self.closing {
+            self.updater.poll(|version| {
+                reveal_main_window(context, &mut self.hidden);
+                if let Some(tray) = &self.tray {
+                    tray.notify_update(&tr!(update_new_version, version = version));
+                }
+            });
         }
         let Ok(state) = self.backend.state.lock() else { return };
         let settings = &state.value["settings"];
@@ -1216,7 +1229,6 @@ impl eframe::App for StreamDog {
             }
         }
         if !self.closing {
-            self.updater.poll();
             self.updater.show(ui.ctx(), !self.hidden && !minimized);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));

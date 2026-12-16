@@ -99,7 +99,9 @@ mod native {
             }
             if message == CALLBACK {
                 match l as u32 {
-                    WM_LBUTTONUP | WM_LBUTTONDBLCLK => action = Some(Event::Show),
+                    WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => {
+                        action = Some(Event::Show)
+                    }
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
                         let menu = CreatePopupMenu();
                         AppendMenuW(menu, MF_STRING, 1, wide(tr!(open)).as_ptr());
@@ -229,6 +231,25 @@ mod native {
                 worker: Some(worker),
                 receiver,
             })
+        }
+        pub fn notify_update(&self, message: &str) {
+            let mut data = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.window as HWND,
+                uID: 1,
+                uFlags: NIF_INFO,
+                dwInfoFlags: NIIF_INFO,
+                ..Default::default()
+            };
+            let title = wide("Hellgato Stream Dog");
+            data.szInfoTitle[..title.len()].copy_from_slice(&title);
+            let body = wide(message);
+            if body.len() <= data.szInfo.len() {
+                data.szInfo[..body.len()].copy_from_slice(&body);
+                if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+                    eprintln!("Could not send the Windows update notification");
+                }
+            }
         }
         pub fn events(&self) -> Vec<Event> {
             self.receiver.try_iter().collect()
