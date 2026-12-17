@@ -1,8 +1,7 @@
 use eframe::egui;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -69,7 +68,6 @@ enum State {
     Idle,
     Checking(CheckSource),
     Latest,
-    Found(Release, CheckSource),
     Available(Release),
     Installing,
     Failed(UpdateError),
@@ -99,7 +97,7 @@ impl Updater {
     }
 
     pub(crate) fn check(&mut self, context: &egui::Context, source: CheckSource) {
-        if let State::Checking(active_source) | State::Found(_, active_source) = &mut self.state {
+        if let State::Checking(active_source) = &mut self.state {
             if source == CheckSource::Manual {
                 *active_source = source;
             }
@@ -164,7 +162,7 @@ impl Updater {
         });
     }
 
-    pub(crate) fn poll(&mut self) {
+    pub(crate) fn poll(&mut self, notify: impl FnOnce(&str)) {
         let Some(receiver) = &self.result else { return };
         let result = match receiver.try_recv() {
             Ok(result) => result,
@@ -174,7 +172,12 @@ impl Updater {
         self.result = None;
         self.state = match result {
             Ok(ResultMessage::Checked(update)) => match (&self.state, update) {
-                (State::Checking(source), Some(release)) => State::Found(release, *source),
+                (State::Checking(source), Some(release)) => {
+                    if *source == CheckSource::Startup {
+                        notify(&release.version);
+                    }
+                    State::Available(release)
+                }
                 (State::Checking(CheckSource::Manual), None) => State::Latest,
                 _ => State::Idle,
             },
@@ -188,62 +191,25 @@ impl Updater {
         if !window_visible {
             return;
         }
-        self.state = match std::mem::replace(&mut self.state, State::Idle) {
-            State::Found(release, source) => {
-                if record_prompt(&self.downloads, &release.version) || source == CheckSource::Manual
-                {
-                    State::Available(release)
-                } else {
-                    State::Idle
-                }
-            }
-            state => state,
-        };
         if matches!(
             self.state,
             State::Idle | State::Checking(CheckSource::Startup)
         ) {
             return;
         }
-        let dialog = egui::Modal::new(egui::Id::new("stream-dog-update")).show(context, |ui| {
-            ui.heading(tr!(update_title));
-            match &self.state {
-                State::Checking(_) => {
-                    ui.spinner();
-                    ui.label(tr!(update_checking));
-                    DialogAction::None
-                }
-                State::Latest => {
-                    ui.label(tr!(update_latest));
-                    dismiss_button(ui)
-                }
-                State::Available(release) => {
-                    ui.label(tr!(update_available));
-                    ui.label(tr!(update_new_version, version = release.version));
-                    ui.label(tr!(update_apps_close));
-                    ui.horizontal(|ui| {
-                        if ui.button(tr!(update_install)).clicked() {
-                            DialogAction::Install
-                        } else if ui.button(tr!(update_later)).clicked() {
-                            DialogAction::Dismiss
-                        } else {
-                            DialogAction::None
-                        }
-                    })
-                    .inner
-                }
-                State::Installing => {
-                    ui.spinner();
-                    ui.label(tr!(update_preparing_installer));
-                    DialogAction::None
-                }
-                State::Failed(error) => {
-                    ui.colored_label(crate::chrome::ERROR, error.message());
-                    dismiss_button(ui)
-                }
-                State::Idle | State::Found(..) => DialogAction::None,
-            }
-        });
+        let frame = egui::Frame::new()
+            .fill(crate::chrome::WORKSPACE)
+            .stroke(egui::Stroke::new(1.0, crate::chrome::SHELL))
+            .corner_radius(14)
+            .inner_margin(28);
+        let dialog = egui::Modal::new(egui::Id::new("stream-dog-update"))
+            .backdrop_color(egui::Color32::from_black_alpha(178))
+            .frame(frame)
+            .show(context, |ui| {
+                ui.set_width((context.content_rect().width() - 88.0).clamp(240.0, 400.0));
+                ui.spacing_mut().item_spacing.y = 12.0;
+                ui.vertical_centered(|ui| self.dialog_contents(ui)).inner
+            });
         if matches!(dialog.inner, DialogAction::Install) {
             if let State::Available(release) = std::mem::replace(&mut self.state, State::Idle) {
                 self.install(context, release);
@@ -254,27 +220,73 @@ impl Updater {
             self.state = State::Idle;
         }
     }
-}
 
-fn record_prompt(downloads: &Path, version: &str) -> bool {
-    let directory = downloads.join("prompted-releases");
-    let key = Sha256::digest(version.as_bytes());
-    let recorded = fs::create_dir_all(&directory).and_then(|()| {
-        match fs::File::create_new(directory.join(format!("{key:x}"))) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            result => result.map(|_| true),
+    fn dialog_contents(&self, ui: &mut egui::Ui) -> DialogAction {
+        use crate::chrome::{ERROR, MUTED, SUCCESS};
+        use egui::{vec2, RichText};
+        let available = matches!(self.state, State::Available(_));
+        let accent = egui::Color32::from_rgb(154, 201, 255);
+        let color = match self.state {
+            State::Latest => SUCCESS,
+            State::Failed(_) => ERROR,
+            _ => accent,
+        };
+        if matches!(self.state, State::Checking(_) | State::Installing) {
+            ui.add(egui::Spinner::new().size(38.0).color(color));
+        } else {
+            let (rect, _) = ui.allocate_exact_size(vec2(52.0, 52.0), egui::Sense::hover());
+            let center = rect.center();
+            let painter = ui.painter();
+            painter.circle_filled(center, 26.0, color.gamma_multiply(0.14));
+            let line = |a, b| painter.line_segment([center + a, center + b], egui::Stroke::new(3.0, color));
+            if available {
+                line(vec2(0.0, -12.0), vec2(0.0, 5.0));
+                line(vec2(-8.0, -3.0), vec2(0.0, 5.0));
+                line(vec2(8.0, -3.0), vec2(0.0, 5.0));
+                line(vec2(-11.0, 11.0), vec2(11.0, 11.0));
+            } else if matches!(self.state, State::Latest) {
+                line(vec2(-11.0, 0.0), vec2(-3.0, 8.0));
+                line(vec2(-3.0, 8.0), vec2(12.0, -8.0));
+            } else {
+                line(vec2(0.0, -12.0), vec2(0.0, 3.0));
+                painter.circle_filled(center + vec2(0.0, 10.0), 2.0, color);
+            }
         }
-    });
-    recorded.unwrap_or_else(|error| {
-        eprintln!("Could not record update prompt for {version}: {error}");
-        true
-    })
-}
-
-fn dismiss_button(ui: &mut egui::Ui) -> DialogAction {
-    if ui.button(tr!(ok)).clicked() {
-        DialogAction::Dismiss
-    } else {
+        ui.label(RichText::new(tr!(update_title)).size(22.0).strong());
+        let message = match &self.state {
+            State::Checking(_) => tr!(update_checking),
+            State::Latest => tr!(update_latest),
+            State::Available(_) => tr!(update_available),
+            State::Installing => tr!(update_preparing_installer),
+            State::Failed(error) => error.message(),
+            State::Idle => return DialogAction::None,
+        };
+        ui.label(RichText::new(message).size(16.0));
+        match &self.state {
+            State::Latest => {
+                ui.colored_label(MUTED, concat!("Hellgato Stream Dog  v", env!("CARGO_PKG_VERSION")));
+            }
+            State::Available(release) => {
+                ui.colored_label(accent, tr!(update_new_version, version = release.version));
+                ui.colored_label(MUTED, tr!(update_apps_close));
+            }
+            State::Checking(_) | State::Installing => return DialogAction::None,
+            _ => {}
+        }
+        ui.add_space(6.0);
+        let button = |label: &str| egui::Button::new(RichText::new(label.to_owned()).size(15.0))
+            .min_size(vec2(160.0, 40.0))
+            .corner_radius(7);
+        if available {
+            if crate::chrome::primary_button(ui, button(tr!(update_install))).clicked() {
+                return DialogAction::Install;
+            }
+            if ui.add(button(tr!(update_later)).frame(false)).clicked() {
+                return DialogAction::Dismiss;
+            }
+        } else if crate::chrome::primary_button(ui, button(tr!(ok))).clicked() {
+            return DialogAction::Dismiss;
+        }
         DialogAction::None
     }
 }
@@ -376,7 +388,7 @@ mod tests {
                         Some(error) => Err(error),
                     })
                     .unwrap();
-                updater.poll();
+                updater.poll(|_| panic!("Unexpected notification"));
                 assert!(matches!(
                     (manual, error, &updater.state),
                     (false, _, State::Idle)
@@ -393,26 +405,18 @@ mod tests {
     }
 
     #[test]
-    fn an_offer_is_recorded_when_shown_and_manual_checks_can_reopen_it() {
+    fn each_launch_notifies_once_and_keeps_the_offer_until_visible() {
         let temp = crate::directory::Directory::new();
-        let directory = temp.0.as_path();
-        let offer = |directory: &Path, version: &str, source| {
-            let (mut updater, worker) = pending(directory, source);
-            let release = Release { version: version.into(), sha256: "a".repeat(64), size: 10 };
+        for source in [Startup, Startup, Manual] {
+            let (mut updater, worker) = pending(&temp.0, source);
+            let release = Release { version: "2.0".into(), sha256: "a".repeat(64), size: 10 };
             worker.send(Ok(ResultMessage::Checked(Some(release)))).unwrap();
-            updater.poll();
-            assert!(matches!(&updater.state, State::Found(release, _) if release.version == version));
-            updater
-        };
-        let mut first = offer(directory, "2.0", Startup);
-        assert!(!modal_visible(&mut first, false));
-        assert_eq!(fs::read_dir(directory).unwrap().count(), 0);
-        assert!(modal_visible(&mut first, true));
-        assert!(!modal_visible(&mut offer(directory, "2.0", Startup), true));
-        assert!(modal_visible(&mut offer(directory, "2.0", Manual), true));
-        assert!(modal_visible(&mut offer(directory, "2.1", Startup), true));
-        let blocked = directory.join("file");
-        fs::write(&blocked, b"").unwrap();
-        assert!(modal_visible(&mut offer(&blocked, "2.2", Startup), true));
+            let mut notified = None;
+            updater.poll(|version| notified = Some(version.to_owned()));
+            assert_eq!(notified.as_deref(), (source == Startup).then_some("2.0"));
+            updater.poll(|_| panic!("Duplicate notification"));
+            assert!(!modal_visible(&mut updater, false));
+            assert!(modal_visible(&mut updater, true));
+        }
     }
 }

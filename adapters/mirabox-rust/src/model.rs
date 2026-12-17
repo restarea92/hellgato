@@ -126,22 +126,24 @@ impl Model {
         if self != Self::Pro {
             return false;
         }
-        let Some(version) = firmware
-            .strip_prefix("V4.N4 Pro E.")
-            .or_else(|| firmware.strip_prefix("V4.N4 Pro."))
-        else {
+        let Some((base, revision)) = firmware.rsplit_once('.') else {
             return false;
         };
-        let Some((major, revision)) = version.split_once('.') else {
+        let Some((family, major)) = base.rsplit_once('.') else {
             return false;
         };
-        major.len() == 2
+        let known_family = family == "V4.N4 Pro"
+            || crate::VERIFIED_PRO_FIRMWARE
+                .iter()
+                .any(|verified| verified.rsplitn(3, '.').nth(2) == Some(family));
+        known_family
+            && major.len() == 2
             && revision.len() == 3
             && major
                 .bytes()
                 .chain(revision.bytes())
                 .all(|byte| byte.is_ascii_digit())
-            && version >= "02.006"
+            && (major, revision) >= ("02", "006")
     }
     pub fn profile_layout(self) -> Option<&'static crate::profile_layout::ProfileLayout> {
         if let Self::N4Profile(profile) = self {

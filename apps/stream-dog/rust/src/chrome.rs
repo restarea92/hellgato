@@ -115,6 +115,20 @@ impl Layout {
     }
 }
 
+pub fn primary_button(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = Color32::from_rgb(35, 101, 187);
+        widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 113, 205);
+        widgets.active.weak_bg_fill = Color32::from_rgb(26, 78, 150);
+        for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+            widget.bg_stroke = Stroke::NONE;
+            widget.fg_stroke.color = Color32::WHITE;
+        }
+        ui.add(button)
+    }).inner
+}
+
 pub fn configure(context: &egui::Context) {
     context.set_theme(egui::ThemePreference::Dark);
     let mut style = egui::Style {

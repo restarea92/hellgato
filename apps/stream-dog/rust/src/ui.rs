@@ -42,6 +42,7 @@ pub struct View {
     max_fps: u32,
     initialized: bool,
     about: bool,
+    selected_language: Language,
     language_save_failed: bool,
     app_icon: egui::TextureHandle,
     dog_icon: egui::TextureHandle,
@@ -195,6 +196,7 @@ impl View {
             max_fps: 60,
             initialized: false,
             about: false,
+            selected_language: i18n::current(),
             language_save_failed: false,
             app_icon: chrome::texture(context, "hellgato", APP_ICON),
             dog_icon: chrome::texture(context, "stream-dog", DOG_ICON),
@@ -238,7 +240,12 @@ impl View {
         available.next().is_none().then(|| json!({"adapterId":adapter["id"]}))
     }
     fn button(&mut self, ui: &mut egui::Ui, id: &str, text: &str, enabled: bool) -> bool {
-        let response = ui.add_enabled(enabled, egui::Button::new(text));
+        let button = egui::Button::new(text);
+        let response = if enabled && matches!(id, "save" | "apply-language" | "connect" | "register" | "backup-create" | "trust-package") {
+            chrome::primary_button(ui, button)
+        } else {
+            ui.add_enabled(enabled, button)
+        };
         self.hitboxes.insert(id.into(), response.rect);
         response.clicked()
     }
@@ -664,14 +671,25 @@ if self.button(ui,"register",tr!(add_adapter_file),available){actions.push(Actio
                         ui.add_space(12.0);
                         ui.horizontal_wrapped(|ui| {
                             let label = ui.label(tr!(language));
-                            for &language in i18n::LANGUAGES {
-                                let selected = language == i18n::current();
-                                let option = ui.add_enabled(!closing, egui::RadioButton::new(selected, language.name))
-                                    .labelled_by(label.id);
-                                self.hitboxes.insert(format!("language:{}", language.code), option.rect);
-                                if option.clicked() && !selected {
-                                    actions.push(Action::SetLanguage(language));
-                                }
+                            ui.add_enabled_ui(!closing, |ui| {
+                                let combo = egui::ComboBox::from_id_salt("language")
+                                    .width(180.0)
+                                    .selected_text(self.selected_language.name)
+                                    .show_ui(ui, |ui| {
+                                        let languages = i18n::LANGUAGES;
+                                        let korean = languages.iter().filter(|lang| lang.code == "ko");
+                                        for &language in korean.chain(languages.iter().filter(|lang| lang.code != "ko")) {
+                                            let option = ui.selectable_value(&mut self.selected_language, language, language.name);
+                                            self.hitboxes.insert(format!("language:{}", language.code), option.rect);
+                                            if option.changed() {
+                                                self.language_save_failed = false;
+                                            }
+                                        }
+                                    });
+                                self.hitboxes.insert("language".into(), combo.response.labelled_by(label.id).rect);
+                            });
+                            if self.button(ui, "apply-language", tr!(save_and_apply), !closing && self.selected_language != i18n::current()) {
+                                actions.push(Action::SetLanguage(self.selected_language));
                             }
                         });
                         if self.language_save_failed {
@@ -1067,6 +1085,13 @@ fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
             });
         });
 }
+fn reveal_main_window(context: &egui::Context, hidden: &mut bool) {
+    *hidden = false;
+    context.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    context.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    context.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
 impl eframe::App for StreamDog {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
@@ -1079,14 +1104,7 @@ impl eframe::App for StreamDog {
             .unwrap_or_default()
         {
             match event {
-                crate::tray::Event::Show => {
-                    self.hidden = false;
-                    context
-                        .send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    context
-                        .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    context.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
+                crate::tray::Event::Show => reveal_main_window(context, &mut self.hidden),
                 crate::tray::Event::Quit => self.close(),
                 crate::tray::Event::Virtual => {
                     self.hidden = false;
@@ -1094,6 +1112,14 @@ impl eframe::App for StreamDog {
                     context.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 },
             }
+        }
+        if !self.closing {
+            self.updater.poll(|version| {
+                reveal_main_window(context, &mut self.hidden);
+                if let Some(tray) = &self.tray {
+                    tray.notify_update(&tr!(update_new_version, version = version));
+                }
+            });
         }
         let Ok(state) = self.backend.state.lock() else { return };
         let settings = &state.value["settings"];
@@ -1216,7 +1242,6 @@ impl eframe::App for StreamDog {
             }
         }
         if !self.closing {
-            self.updater.poll();
             self.updater.show(ui.ctx(), !self.hidden && !minimized);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));

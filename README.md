@@ -9,13 +9,13 @@ Hellgato Stream Dog connects compatible controllers to the official Elgato Strea
 3. Plug in the controller and close any other app using it. In Stream Dog's adapter manager, choose **Discover devices** on the MiraBox adapter, select the device and choose **Connect**. In Stream Deck, select **Stream Dog N4 Pro**.
 4. To try it without hardware, enable **Use virtual device** in Settings and open the virtual device from the adapter card.
 
-Stream Dog v0.7.0 uses Korean. Starting with v0.8.0, choose a language during setup or under **Settings → Language**. Upgrades keep your saved choice. The extra dial brightness and vibration controls follow Stream Deck’s language.
+Stream Dog v0.7.0 uses Korean. Starting with v0.8.0, choose a language during setup or under **Settings → Language**. Confirm your selection with **Save and apply**. Upgrades keep your saved choice. The extra dial brightness and vibration controls follow Stream Deck’s language.
 
 Closing the window leaves Stream Dog running in the tray. Reopen it from the tray icon. Choose **File → Exit** to release the device. By default, unplugging USB keeps the paired device in Stream Deck.
 
 ## Updates
 
-Stream Dog checks for newer stable releases at startup. Open the main window to see the offer. **Install update** downloads the installer, verifies its size and SHA-256, and opens setup. **Later** dismisses the offer. Since v0.4.0, **File → Check for updates** also checks manually. For an earlier version, run the latest installer yourself.
+Stream Dog checks for newer stable releases at startup. When a newer version is available, Stream Dog opens the update dialog and sends a Windows notification on every launch, including sign-in launches configured to start in the tray. **Install update** downloads the installer, verifies its size and SHA-256, and opens setup. **Later** dismisses the offer. Since v0.4.0, **File → Check for updates** also checks manually. For an earlier version, run the latest installer yourself.
 
 Upgrades preserve profiles, settings, device identities and backups. For an older USB pairing, discover the physical device and choose the option to connect using the existing device's settings. Match its virtual serial to keep its Stream Deck profiles. **Connect** creates a separate pairing.
 
@@ -26,7 +26,7 @@ Upgrades preserve profiles, settings, device identities and backups. For an olde
 | MiraBox N4 Pro E | `V4.N4 Pro E.02.010` | Display, keys, dials, touch and screensaver restoration on Stream Deck 7.6.0 |
 | MiraBox N4 Pro CN | `V4.N4 Pro_HJDF.02.015` | Owner confirmed detection and operation with the bundled adapter |
 
-The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`5548:1008`, `5548:1023`), XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`) still need physical verification with matching adapters. Standard N4 CN (`6602:1001`) produced a black screen in the full-frame JPEG test. Device-stored vibration is available on N4 Pro E firmware 02.006 or later. N4 Pro CN lacks that control. Physical dial holds, RGB effects and standby-image uploads are unsupported. The 7.6.1 editor tests covered five simultaneous virtual devices. Multiple physical devices remain unverified.
+The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`5548:1008`, `5548:1023`), XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`) still need physical verification with matching adapters. Standard N4 CN (`6602:1001`) produced a black screen in the full-frame JPEG test. Hellgato offers vibration controls on N4 Pro E and CN (HJDF) firmware 02.006 or later when the transport supports device configuration. Vibration on CN hardware still needs confirmation. Physical dial holds, RGB effects and standby-image uploads are unsupported. The 7.6.1 editor tests covered five simultaneous virtual devices. Multiple physical devices remain unverified.
 
 ## Backups and troubleshooting
 
