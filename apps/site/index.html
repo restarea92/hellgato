@@ -28,17 +28,19 @@
 <p class="client-meta">Windows x64 · Unsigned installer · 8 languages</p>
 <p><a href="{{REPO_URL}}/releases/latest" data-release-notes>Release notes &amp; SHA-256</a> · <a href="#get-started">Get started</a> · <a href="{{REPO_URL}}">GitHub</a></p>
 </section>
-<section id="whats-new"><h2>What’s new in 0.8.0</h2>
-<p>Choose English, Korean, Japanese, Simplified Chinese, Traditional Chinese, German, Spanish or French during setup.</p>
+<section id="whats-new"><h2>What’s new in 0.8.1</h2>
 <ul>
-<li><strong>Switch anytime.</strong> Open <strong>Settings → Language</strong> in Stream Dog. Changes take effect immediately, and updates keep your choice.</li>
+<li><strong>N4 Pro CN vibration.</strong> Stream Deck now shows the vibration toggle for eligible CN firmware, including <code>V4.N4 Pro_HJDF.02.015</code>. We’re still confirming the effect on CN hardware.</li>
+<li><strong>Update reminders.</strong> Starting with 0.8.1, each time you launch Stream Dog with a newer stable version available, you’ll see a Windows notification and a larger update dialog. The window also opens if you start in the tray at sign-in. Choose <strong>Later</strong> to dismiss the offer until the next launch.</li>
+<li><strong>Language settings.</strong> Korean appears first in setup and settings. In <strong>Settings → Language</strong>, choose a language from the dropdown, then click <strong>Save and apply</strong>. Updates keep your choice.</li>
+<li><strong>Blue buttons</strong> highlight primary actions such as connecting a device, saving settings and installing an update.</li>
 <li><strong>Stream Deck controls.</strong> Dial brightness and vibration follow the language of the official Stream Deck app. If that language is unavailable, the controls use English.</li>
 </ul>
 <p><strong>Already using Stream Dog?</strong> In 0.4.0 or later, choose <strong>File → Check for updates</strong> to update now or revisit a dismissed offer. For earlier versions, <a href="#download">run the installer</a> manually.</p>
 </section>
 <section id="get-started"><h2>Get started</h2>
 <ol>
-<li>Install a <a href="#devices">supported build</a> of the <a href="https://www.elgato.com/downloads">Stream Deck app for Windows</a> in its default location. Run Hellgato setup and choose your language.</li>
+<li>Install a <a href="#devices">supported build</a> of the <a href="https://www.elgato.com/downloads">Stream Deck app for Windows</a> in its default location. Run Hellgato setup and choose Korean, English, Japanese, Simplified Chinese, Traditional Chinese, German, Spanish or French.</li>
 <li>If setup offers the <code>usbip-win2</code> driver, finish USB transfers and recordings first. Installing the driver restarts USB hubs and may require a Windows restart.</li>
 <li>Plug in your controller and close other apps using it. In Stream Dog, select the adapter for your model and choose <strong>Discover devices</strong>. Select your controller and choose <strong>Connect</strong> for a new pairing or <a href="#pairing">reuse an older pairing</a>.</li>
 <li>In Stream Deck, select the device shown by your adapter and assign actions to its controls.</li>
@@ -56,7 +58,7 @@
 <tr><td>N4 Pro E <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro E.02.010</code></td></tr>
 <tr><td>N4 Pro CN <img src="assets/official-adapter.svg" width="102" height="20" alt="Official adapter" style="vertical-align: middle"></td><td><code>V4.N4 Pro_HJDF.02.015</code></td></tr>
 </tbody></table></div>
-<p>Physical N4 Pro E checks used Stream Deck 7.6.0. An N4 Pro CN owner confirmed detection and operation. Hellgato offers vibration controls on N4 Pro E and CN (HJDF) firmware 02.006 or later when the transport supports device configuration. Vibration on CN hardware still needs confirmation.</p>
+<p>Physical N4 Pro E checks used Stream Deck 7.6.0. An N4 Pro CN owner confirmed detection and operation. Hellgato offers vibration controls on N4 Pro E and CN (HJDF) firmware 02.006 or later when the transport supports device configuration.</p>
 <p>On 7.6.1, <a href="{{REPO_URL}}/blob/a197da9ce439317e66bf1e14486e56888cabaea0/docs/adapters/layout-examples.md">editor tests</a> covered five virtual devices at once. Simultaneous use of multiple physical devices remains unverified.</p>
 <p>Other N4 Pro USB IDs, XL and M3 still need hardware checks. The <a href="{{REPO_URL}}/issues/107#issuecomment-7473016343">standard N4 CN test</a> produced a black screen. See the <a href="{{REPO_URL}}#compatibility">compatibility table</a> for USB IDs and limits.</p>
 </section>
