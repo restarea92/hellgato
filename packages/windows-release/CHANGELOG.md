@@ -1,5 +1,14 @@
 # @hellgato/windows-release
 
+## 0.8.1
+
+### Patch Changes
+
+- c7a5263: Apply the N4 Pro E vibration control requirements to N4 Pro CN (HJDF) firmware.
+- c7a5263: Show a larger update dialog and send a Windows notification on each launch when a newer stable release is available, including when starting in the tray at sign-in.
+
+  Highlight primary actions in blue and list Korean first in setup and settings. Choose a language from the dropdown and select Save and apply to confirm.
+
 ## 0.8.0
 
 ### Minor Changes
