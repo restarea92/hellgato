@@ -28,13 +28,17 @@ if($Dial){
   $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
  }
 }
-if($ActionName -ne 'Create Folder'){
+$exact=$elements|Where-Object {$_.Current.Name -eq $ActionName -and -not $_.Current.IsOffscreen}|Select-Object -First 1
+if($ActionName -ne 'Create Folder' -and -not $exact){
   $search=$elements|Where-Object {
    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
    -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Top -lt ($window.Current.BoundingRectangle.Top+120) -and
    $_.Current.BoundingRectangle.Left -gt ($window.Current.BoundingRectangle.Left+$window.Current.BoundingRectangle.Width*0.6)
   }|Select-Object -First 1
-  if(-not $search){throw 'Official action search input was not found'}
+  if(-not $search){
+   $search=$elements|Where-Object {-not $_.Current.IsOffscreen -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($_.Current.Name+' '+$_.Current.AutomationId -match 'search|filter')}|Select-Object -First 1
+  }
+  if($search){
   $search.SetFocus()
   $valuePattern=$null
   if($search.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)){
@@ -44,6 +48,7 @@ if($ActionName -ne 'Create Folder'){
     [Windows.Forms.SendKeys]::SendWait('^a');[Windows.Forms.SendKeys]::SendWait($ActionName)
   }
   Start-Sleep -Milliseconds 1000
+  }
   $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 }
 $keys=@($elements|Where-Object {$_.Current.AutomationId -match 'ESDKeyIconView_\d+_\d+$' -and -not $_.Current.IsOffscreen})
@@ -53,10 +58,13 @@ if($dials.Count -ne $Encoders){throw "Expected $Encoders editor dials, observed 
 $suffix="ESDKeyIconView_$($Rows-1)_$($Columns-1)"
 $target=if($Dial){$dials|Sort-Object {$_.Current.BoundingRectangle.Left}|Select-Object -First 1}else{$keys|Where-Object {$_.Current.AutomationId.EndsWith($suffix)}|Select-Object -First 1}
 $source=$elements|Where-Object {$_.Current.Name -eq $ActionName -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem -and -not $_.Current.IsOffscreen}|Select-Object -First 1
-if(-not $source -and $Dial){
+if(-not $source){
  $source=$elements|Where-Object {$_.Current.Name -eq $ActionName -and -not $_.Current.IsOffscreen}|Select-Object -First 1
 }
-if(-not $source -or -not $target){throw "Observed $ActionName action or editor destination is unavailable"}
+if(-not $source -or -not $target){
+ $elements | Where-Object {-not $_.Current.IsOffscreen -and ($_.Current.ControlType.ProgrammaticName -match 'TabItem|RadioButton|Edit|TreeItem' -or $_.Current.Name -match 'Dials|Keys|Search|Folder|Hellgato|Square|Rotation')} | Select-Object -First 90 | ForEach-Object { Write-Output ('QA_EDITOR ' + $_.Current.ControlType.ProgrammaticName + ' ' + $_.Current.AutomationId + ' ' + $_.Current.Name) }
+ throw "Observed $ActionName action or editor destination is unavailable"
+}
 $a=$source.Current.BoundingRectangle;$b=$target.Current.BoundingRectangle
 $x1=[int]($a.X+$a.Width/2);$y1=[int]($a.Y+$a.Height/2);$x2=[int]($b.X+$b.Width/2);$y2=[int]($b.Y+$b.Height/2)
 $coordinate=if($Dial){'0,0'}else{"$($Columns-1),$($Rows-1)"}
