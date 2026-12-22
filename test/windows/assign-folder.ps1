@@ -19,7 +19,7 @@ Start-Sleep -Milliseconds 750
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
 $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 if($Dial){
- $tab=$elements|Where-Object {$_.Current.Name -eq 'Dials' -and -not $_.Current.IsOffscreen -and $_.Current.ControlType.ProgrammaticName -in @('ControlType.TabItem','ControlType.Button','ControlType.RadioButton')}|Select-Object -First 1
+ $tab=$elements|Where-Object {$_.Current.Name -eq 'Dials' -and -not $_.Current.IsOffscreen -and $_.Current.ControlType.ProgrammaticName -in @('ControlType.TabItem','ControlType.Button','ControlType.RadioButton','ControlType.CheckBox')}|Select-Object -First 1
  if($tab){
   $rect=$tab.Current.BoundingRectangle
   [void][HgaMouse]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))
@@ -62,7 +62,7 @@ if(-not $source){
  $source=$elements|Where-Object {$_.Current.Name -eq $ActionName -and -not $_.Current.IsOffscreen}|Select-Object -First 1
 }
 if(-not $source -or -not $target){
- $elements | Where-Object {-not $_.Current.IsOffscreen -and ($_.Current.ControlType.ProgrammaticName -match 'TabItem|RadioButton|Edit|TreeItem' -or $_.Current.Name -match 'Dials|Keys|Search|Folder|Hellgato|Square|Rotation')} | Select-Object -First 90 | ForEach-Object { Write-Output ('QA_EDITOR ' + $_.Current.ControlType.ProgrammaticName + ' ' + $_.Current.AutomationId + ' ' + $_.Current.Name) }
+ $elements | Where-Object {-not $_.Current.IsOffscreen -and ($_.Current.ControlType.ProgrammaticName -match 'TabItem|CheckBox|RadioButton|Edit|TreeItem|ToolBar' -or $_.Current.Name -match 'Dials|Keys|Search|Folder|Hellgato|Square|Rotation|Actions|Library' -or $_.Current.AutomationId -match 'ActionSource|ActionList|rightFrame|actionPanel')} | Select-Object -First 90 | ForEach-Object { Write-Output ('QA_EDITOR ' + $_.Current.ControlType.ProgrammaticName + ' ' + $_.Current.AutomationId + ' ' + $_.Current.Name) }
  throw "Observed $ActionName action or editor destination is unavailable"
 }
 $a=$source.Current.BoundingRectangle;$b=$target.Current.BoundingRectangle
