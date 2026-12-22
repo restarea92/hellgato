@@ -18,6 +18,19 @@ $process=Get-Process StreamDeck|Where-Object MainWindowHandle -NE 0|Select-Objec
 Start-Sleep -Milliseconds 750
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
 $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+$actionsPane=$elements|Where-Object {$_.Current.Name -eq 'Actions' -and -not $_.Current.IsOffscreen -and $_.Current.AutomationId -match 'Sidebar[.]navSelector[.]QPushButton$'} | Select-Object -First 1
+if($actionsPane){
+ $rect=$actionsPane.Current.BoundingRectangle
+ if($rect.Width -le 0 -or $rect.Height -le 0){throw 'Actions pane selector is not clickable'}
+ [void][HgaMouse]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))
+ [HgaMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[HgaMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ $deadline=(Get-Date).AddSeconds(10)
+ do{
+  Start-Sleep -Milliseconds 250
+  $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  $visibleActions=$elements|Where-Object {-not $_.Current.IsOffscreen -and $_.Current.AutomationId -match 'ActionSourceView'}
+ }while(-not $visibleActions -and (Get-Date) -lt $deadline)
+}
 if($Dial){
  $tab=$elements|Where-Object {$_.Current.Name -eq 'Dials' -and -not $_.Current.IsOffscreen -and $_.Current.ControlType.ProgrammaticName -in @('ControlType.TabItem','ControlType.Button','ControlType.RadioButton','ControlType.CheckBox')}|Select-Object -First 1
  if($tab){
