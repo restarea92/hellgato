@@ -353,7 +353,7 @@ impl View {
                     ui.add_space(8.0);
                     let response = ui
                         .menu_button(tr!(file_menu), |ui| {
-                            menu_style(ui);
+                            menu_style(ui, &[tr!(add_adapter_menu), tr!(device_backups_menu), tr!(settings_menu), tr!(check_for_updates), tr!(quit)]);
                             if menu_item(ui, tr!(add_adapter_menu), available).clicked() {
                                 actions.push(Action::Register);
                                 ui.close();
@@ -381,7 +381,7 @@ impl View {
                         .response;
                     self.hitboxes.insert("menu:file".into(), response.rect);
                     let view = ui.menu_button(tr!(view_menu), |ui| {
-                        menu_style(ui);
+                        menu_style(ui, &[tr!(manage_devices), tr!(manage_adapters)]);
                         if menu_item(ui, tr!(manage_devices), true).clicked() {
                             self.page = Page::Device;
                             ui.close();
@@ -393,7 +393,7 @@ impl View {
                     });
                     self.hitboxes.insert("menu:view".into(), view.response.rect);
                     let help = ui.menu_button(tr!(help_menu), |ui| {
-                        menu_style(ui);
+                        menu_style(ui, &[tr!(mirabox_support), tr!(about_stream_dog)]);
                         let support = menu_item(ui, tr!(mirabox_support), true);
                         self.hitboxes.insert("menu:mirabox-support".into(), support.rect);
                         if support.clicked() {
@@ -1002,8 +1002,12 @@ fn adapter_provenance(ui: &mut egui::Ui, adapter: &Value) {
         ui.weak(tr!(user_added));
     }
 }
-fn menu_style(ui: &mut egui::Ui) {
-    ui.set_min_width(MENU_WIDTH);
+fn menu_style(ui: &mut egui::Ui, labels: &[&str]) {
+    let width = labels.iter().map(|label| {
+        let text = ui.painter().layout_no_wrap((*label).into(), egui::FontId::proportional(12.0), TEXT);
+        28.0 + text.size().x + 14.0
+    }).fold(MENU_WIDTH, f32::max);
+    ui.set_width(width);
     ui.visuals_mut().override_text_color = Some(TEXT);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     ui.spacing_mut().button_padding = vec2(0.0, 0.0);

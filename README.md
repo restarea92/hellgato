@@ -4,7 +4,7 @@ Hellgato Stream Dog connects compatible controllers to the official Elgato Strea
 
 ## Install and connect
 
-1. Install Stream Deck **7.6.0.23012** or **7.6.1.23033** in its default location. [Elgato downloads](https://www.elgato.com/downloads)
+1. Install Stream Deck **8.0.0.24582**, **7.6.1.23033** or **7.6.0.23012** in its default location. [Elgato downloads](https://www.elgato.com/downloads)
 2. Download and run the unsigned Hellgato installer. If setup offers the signed `usbip-win2` driver, finish any USB transfers or recordings first. The driver restarts USB hubs. Follow any restart prompt. [Windows installer and SHA-256 checksum](https://github.com/restarea92/hellgato/releases/latest)
 3. Plug in the controller and close any other app using it. In Stream Dog's adapter manager, choose **Discover devices** on the MiraBox adapter, select the device and choose **Connect**. In Stream Deck, select **Stream Dog N4 Pro**.
 4. To try it without hardware, enable **Use virtual device** in Settings and open the virtual device from the adapter card.
@@ -23,7 +23,7 @@ Upgrades preserve profiles, settings, device identities and backups. For an olde
 
 | Model | Verified firmware | Physical checks |
 | --- | --- | --- |
-| MiraBox N4 Pro E | `V4.N4 Pro E.02.010` | Display, keys, dials, touch and screensaver restoration on Stream Deck 7.6.0 |
+| MiraBox N4 Pro E | `V4.N4 Pro E.02.010` | Display, keys, dials, touch and screensaver restoration on 7.6.0. On 8.0.0, ten key displays, touch updates, input forwarding, sleep, 4 ms mode and the dial brightness and vibration controls were checked. |
 | MiraBox N4 Pro CN | `V4.N4 Pro_HJDF.02.015` | Owner confirmed detection and operation with the bundled adapter |
 
 The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`5548:1008`, `5548:1023`), XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`) still need physical verification with matching adapters. Standard N4 CN (`6602:1001`) produced a black screen in the full-frame JPEG test. Hellgato offers vibration controls on N4 Pro E and CN (HJDF) firmware 02.006 or later when the transport supports device configuration. Vibration on CN hardware still needs confirmation. Physical dial holds, RGB effects and standby-image uploads are unsupported. The 7.6.1 editor tests covered five simultaneous virtual devices. Multiple physical devices remain unverified.
@@ -31,6 +31,8 @@ The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`
 ## Backups and troubleshooting
 
 Select a device and open **Backups**. Standard backups save its profiles and identity, shared settings and assets, and a plugin inventory. Choose **Full Backup (Include Plugin Files)** to include the plugins themselves. External backups stay in the folder you choose. Use the plugin IDs or installation paths in `backup.json` to recover plugins from a standard backup.
+
+After a Stream Deck update, Hellgato checks the device registry and editor layout automatically. If it cannot identify a unique match, open **Settings → Prepare Stream Deck** and report the exact error and Stream Deck build. Keep the existing pairing. The new detection path covers Plus-based layouts. Key-only XL layouts still require the earlier supported builds.
 
 If the device is missing, close other software using it, run discovery again, and try **Settings → Prepare Stream Deck**. Include the app version, model, firmware and failing action in a report. Keep `control.json` and `native-ui.json` private because they contain access tokens. [Report an issue](https://github.com/restarea92/hellgato/issues)
 

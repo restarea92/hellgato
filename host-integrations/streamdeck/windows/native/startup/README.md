@@ -4,7 +4,7 @@
 
 `DllMain` installs a one-byte entrypoint breakpoint and a vectored exception handler. Plan parsing, executable hashing, allocations, and code preparation run when that entrypoint executes, after the loader releases its lock. `HellgatoStartup.plan` resides beside the DLL. The Rust Windows input tool generates the plan. The loader checks the executable SHA-256, PE metadata, every guard, and every original patch site before applying the plan.
 
-The second breakpoint intercepts the model initializer's call to `_Init_thread_footer`, while its guard is still `-1`. A bounded private-memory scan finds the unique `20GBD9901` descriptor. The original two controllers, eight coordinates, encoder strip, and process-heap allocation must match. Preparation allocates ten coordinates with `HeapAlloc`, preserves the old allocation, and replaces the key width and vector before the original footer publishes the model. This changes the shared Plus model; simultaneous use with a genuine Stream Deck + remains outside this beta's tested scope.
+In the legacy descriptor build, the second breakpoint intercepts the model initializer's call to `_Init_thread_footer`, while its guard is still `-1`. A bounded private-memory scan finds the unique `20GBD9901` descriptor. The original two controllers, eight coordinates, encoder strip, and process-heap allocation must match. Preparation allocates ten coordinates with `HeapAlloc`, preserves the old allocation, and replaces the key width and vector before the original footer publishes the model. This changes the shared Plus model; simultaneous use with a genuine Stream Deck + remains outside this beta's tested scope.
 
 The 56-byte, schema-1 mapping `Local\Hellgato.Startup.<pid>` records process identity, creation time, state, error, image base, feedback allocation, and descriptor address. State is published last: `1` preparing, `2` ready, `3` incompatible, or `4` error. The mapping, feedback allocation, and replaced vector remain valid until process exit. Validation failures restore the original code and descriptor before allowing normal execution to continue. The DLL never launches, restarts, or terminates the host.
 
@@ -32,6 +32,10 @@ fields, bound to the executable SHA-256. Old layout trailers are rejected so an
 old worker cannot supply an incomplete plan to the new proxy. GUI changes apply
 to cloned descriptors and coordinates; the key-only path verifies that those
 allocations do not alias the original XL model.
+
+When the reference plan cannot be rebuilt, Plus-only lineups can use an independent registry plan. The worker follows model identifiers, checks the device class and the four size assignments, and verifies the USB and GUI registration ranges. It rejects ambiguous candidates. The native loader checks the host hash, guarded functions and matching lineup fields before registration. Schema 2 contains no legacy feedback patches. Key-only layouts still need their own verified factory.
+
+Set `HELLGATO_TEST_EXE_760` and `HELLGATO_TEST_EXE_800` to local copies of the official executables before running `cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml` to compare both builds. Changes to object layout, calling conventions or the view factory entry may still require an update.
 
 Both official 7.6.0.23012 and 7.6.1.23033 executables passed discovery checks.
 This does not verify installed-editor or physical-device behavior. For the 4×4
