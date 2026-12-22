@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { keyNumber, squareImage } from './render.mjs';
 
 const arg = name => { const index = process.argv.indexOf(name); return index < 0 ? null : process.argv[index + 1]; };
@@ -21,6 +22,13 @@ const render = action => {
 socket.addEventListener('open', () => socket.send(JSON.stringify({ event, uuid })), { once: true });
 socket.addEventListener('message', message => {
   const action = JSON.parse(message.data);
+  if (action.action === 'com.hellgato.qa.square.rotate') {
+    const p = action.payload ?? {};
+    if (p.controller === 'Encoder' && ['willAppear', 'dialRotate'].includes(action.event)) {
+      appendFileSync(new URL('./dial-events.jsonl', import.meta.url), JSON.stringify({ event: action.event, device: action.device, context: action.context, column: p.coordinates?.column, row: p.coordinates?.row, ticks: p.ticks }) + '\n');
+    }
+    return;
+  }
   if (action.event === 'deviceDidConnect') {
     devices.set(action.device, action.deviceInfo.size);
     for (const current of actions.values()) if (current.device === action.device) render(current);
