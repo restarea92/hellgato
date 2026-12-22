@@ -1,5 +1,6 @@
 #define HELLGATO_NATIVE_UI_TEST
 #include "native_ui.cpp"
+#include <QMouseEvent>
 
 #include <QDialog>
 #include <QEventLoop>
@@ -364,7 +365,21 @@ void changeSelectedDevice(Preferences &page, MockBackend &backend, NativeUi *ext
     auto *on = page.control<QPushButton>("hellgatoVibrationOn");
     auto *off = page.control<QPushButton>("hellgatoVibrationOff");
     auto *slider = page.control<QSlider>("hellgatoKnobBrightness");
-    on->click();
+    const QPointF center = on->rect().center();
+    auto mouse = [&](QEvent::Type type, QPointF position) {
+        QMouseEvent event(type, position, on->mapToGlobal(position), Qt::LeftButton,
+            type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &event);
+    };
+    mouse(QEvent::MouseButtonPress, center);
+    require(on->isChecked() && !off->isChecked(), "preview selection on mouse down");
+    mouse(QEvent::MouseButtonRelease, QPointF(-10, -10));
+    await([&] { return !on->isChecked() && off->isChecked(); }, "restore selection on cancelled click");
+    require(backend.commands.empty(), "cancelled preview sends no command");
+    mouse(QEvent::MouseButtonPress, center);
+    const auto pressed = on->grab().toImage();
+    mouse(QEvent::MouseButtonRelease, center);
+    require(on->grab().toImage() == pressed, "release preserves the pressed selection color");
     auto first = backend.take("vibration");
     off->click();
     require(off->isChecked() && !on->isChecked() && backend.commands.empty(), "coalesce fast vibration changes");

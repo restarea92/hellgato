@@ -25,6 +25,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyleOptionButton>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -383,6 +384,11 @@ private:
     protected:
         // The pair shares one selection, including while a write is in flight.
         void nextCheckState() override {}
+        void initStyleOption(QStyleOptionButton *option) const override {
+            QPushButton::initStyleOption(option);
+            option->state &= ~(QStyle::State_Sunken | QStyle::State_MouseOver);
+            if (!isFlat() && !isChecked()) option->state |= QStyle::State_Raised;
+        }
     };
 
     void setVibration(DeviceControls *entry, bool enabled) {
@@ -547,6 +553,9 @@ private:
             button->setFont(sourceLabel->font());
             button->setCheckable(true);
             button->setAutoDefault(false);
+            connect(button, &QPushButton::pressed, entry, [this] { syncControls(); });
+            // A release outside the button cancels the preview without sending a command.
+            connect(button, &QPushButton::released, entry, [this] { syncControls(); }, Qt::QueuedConnection);
         }
         buttonLayout->addWidget(vibrationOn);
         buttonLayout->addWidget(vibrationOff);
@@ -593,7 +602,9 @@ private:
             }
             if (entry->vibration && entry->vibrationLabel && entry->vibrationOn && entry->vibrationOff && entry->vibrationState) {
                 const bool capable = matching && vibrationReady();
-                const auto enabled = vibrationSelection_ ? QJsonValue(*vibrationSelection_) : state_.value("vibrationEnabled");
+                auto enabled = vibrationSelection_ ? QJsonValue(*vibrationSelection_) : state_.value("vibrationEnabled");
+                if (entry->vibrationOn->isDown()) enabled = true;
+                if (entry->vibrationOff->isDown()) enabled = false;
                 entry->vibration->setVisible(capable);
                 entry->vibration->setEnabled(capable);
                 entry->vibrationOn->setChecked(capable && enabled.isBool() && enabled.toBool());
