@@ -2,4 +2,6 @@
 "@hellgato/windows-release": patch
 ---
 
-Detect Stream Deck Plus device and display registration across compiler changes, including Stream Deck 8.0.0. Restore 4 ms input mode on that build, fit menus to translated labels and keep vibration buttons steady and readable while changes are saved.
+Fix a connection failure after updating to Stream Deck 8.0.0 (24582) on Windows. Hellgato now detects Plus-based device and display layouts across changes in compiled code. This restores automatic registration and 4 ms input mode on the N4 Pro E.
+
+Desktop menus fit their translated labels. Vibration buttons show the selection when pressed and keep the same colors on release. The unknown vibration status uses the device label color.
