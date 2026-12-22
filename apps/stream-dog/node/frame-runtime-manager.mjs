@@ -337,7 +337,7 @@ export class FrameRuntimeManager {
       vibrationEnabled: vibration ? session.vibrationEnabled ?? null : null,
       followDisplayBrightness: session?.followDisplayBrightness ?? this.#settings.knobBrightness === null };
   }
-  async #attachHost() {
+  async #attachHost(prepared) {
     if (this.#config.fake || !this.#config.nativeUi) return;
     const { host, hostProbe, nativeUi } = this.#config;
     const { stdout } = await run(hostProbe.command, [...(hostProbe.args ?? []), '--probe', '--exe', host.executable,
@@ -349,6 +349,12 @@ export class FrameRuntimeManager {
     this.#hostWarnings = [];
     this.#fastInputReport = undefined;
     if (report.tested === false) this.#hostWarnings.push({ code: 'HOST_BUILD_UNTESTED' });
+    // The prepared USB host loads the extension after GUI registration.
+    if (prepared) {
+      if (report.ready !== true) throw new Error('Waiting for Stream Deck model registration');
+      this.#hostIdentity = identity;
+      return;
+    }
     if (report.ready !== true) this.#hostWarnings.push({ code: 'HOST_LAYOUT_UNPREPARED' });
     try {
       await run(hostProbe.command, [...(hostProbe.args ?? []), '--attach', '--exe', host.executable,
@@ -370,7 +376,7 @@ export class FrameRuntimeManager {
       if (signal.aborted) throw new Error('Connection cancelled');
       await this.#syncHost(this.#registry.availableAdapters());
     }
-    if (adapter.target.protocol !== 'virtual-usb') await this.#attachHost();
+    if (adapter.target.protocol !== 'virtual-usb') await this.#attachHost(usb && this.#config.hostPreparation && adapter.target.lineup);
     if (signal.aborted) throw new Error('Connection cancelled');
     const target = structuredClone(adapter.target);
     Object.assign(target.config, { serialNumber: this.#settings.identity.dockSerial,

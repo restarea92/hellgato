@@ -25,8 +25,14 @@ public:
         if (length < defaultContext_.size()) return true;
         for (std::size_t offset = 0; offset <= length - defaultContext_.size(); ++offset) {
             const auto *at = begin + offset;
-            if (*at != defaultContext_[0] ||
-                std::memcmp(at, defaultContext_.data(), defaultContext_.size()) != 0) continue;
+            if (at[0] != 0x0f || at[1] != 0x84 || at[6] != 0x0f || at[7] != 0x8c ||
+                std::memcmp(at + 12, defaultContext_.data() + 12, defaultContext_.size() - 12) != 0) continue;
+            // Both polling branches must resume at the same forward target.
+            std::uint32_t equal = 0, less = 0;
+            std::memcpy(&equal, at + 2, 4);
+            std::memcpy(&less, at + 8, 4);
+            if (less < defaultContext_.size() - 12 || less > 4096 ||
+                equal != less + 6 || less >= length - offset - 12) continue;
             if (match) return false;
             match = at;
         }
@@ -38,11 +44,12 @@ public:
             return "error";
         if (!located_) {
             context_ = locate();
+            if (context_) std::memcpy(original_.data(), context_, original_.size());
             located_ = true;
         }
         if (!context_) return "unsupported";
 
-        if (intervalUs == stockIntervalUs) return restore() && matches(defaultContext_) ? "inactive" : "error";
+        if (intervalUs == stockIntervalUs) return restore() && matches(original_) ? "inactive" : "error";
         const auto previous = contextFor(ownedIntervalUs_.value_or(stockIntervalUs));
         if (!matches(previous)) return "error";
         if (ownedIntervalUs_ == intervalUs) return finishWrite() ? "active" : "error";
@@ -56,7 +63,7 @@ public:
             const auto owned = contextFor(*ownedIntervalUs_);
             if (matches(owned)) return write(owned, stockIntervalUs);
             ownedIntervalUs_.reset();
-            if (!matches(defaultContext_)) {
+            if (!matches(original_)) {
                 finishWrite();
                 return false;
             }
@@ -66,15 +73,15 @@ public:
 
 private:
     // ESDDeviceComm controller-poll success and idle rescheduling.
-    static constexpr std::size_t immediateOffset_ = 11, immediateSize_ = 4;
-    using Context = std::array<std::uint8_t, 24>;
+    static constexpr std::size_t immediateOffset_ = 15, immediateSize_ = 4;
+    using Context = std::array<std::uint8_t, 28>;
     static constexpr Context defaultContext_{
-        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
+        0x0f, 0x84, 0xd8, 0x00, 0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
         0xf0, 0xfa, 0x02, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
     };
 
-    static Context contextFor(int intervalUs) {
-        auto context = defaultContext_;
+    Context contextFor(int intervalUs) const {
+        auto context = original_;
         const auto nanoseconds = static_cast<std::uint32_t>(intervalUs) * 1'000;
         for (std::size_t index = 0; index < immediateSize_; ++index)
             context[immediateOffset_ + index] = static_cast<std::uint8_t>(nanoseconds >> (index * 8));
@@ -154,6 +161,7 @@ private:
     }
 
     std::uint8_t *context_ = nullptr;
+    Context original_{};
     bool located_ = false;
     std::optional<int> ownedIntervalUs_;
     bool cacheDirty_ = false;

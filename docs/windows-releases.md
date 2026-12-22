@@ -15,6 +15,10 @@ To close a repository issue on publication, end its Windows changeset summary
 with `(release issue #123)`. The workflow closes it after verifying the public
 stable release and its assets.
 
+## Stream Deck update checks
+
+On a new Stream Deck build, verify both device registration and editor registration before checking inputs. Confirm that the ten key images and touch strip update on N4 Pro E, then check input forwarding, sleep, the 4 ms status, and dial brightness and vibration in device preferences. Check key-only adapters separately. The Plus registry test does not cover XL layouts.
+
 ## Upgrade baseline
 
 See the [Windows upgrade policy](guide.md#installation-and-updates) and the

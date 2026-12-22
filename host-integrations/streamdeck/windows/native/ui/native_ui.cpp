@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <optional>
 
 #include <QApplication>
 #include <QComboBox>
@@ -24,6 +25,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyleOptionButton>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -204,7 +206,7 @@ private:
         ++configEpoch_;
         revokeFastInput();
         state_ = QJsonObject();
-        vibrationPending_ = false;
+        vibrationSelection_.reset();
         brightnessPending_ = false;
         for (const auto &entry : controls_) {
             entry->pendingValue = -1;
@@ -376,21 +378,37 @@ private:
         }
     }
 
+    class VibrationButton final : public QPushButton {
+    public:
+        using QPushButton::QPushButton;
+    protected:
+        // The pair shares one selection, including while a write is in flight.
+        void nextCheckState() override {}
+        void initStyleOption(QStyleOptionButton *option) const override {
+            QPushButton::initStyleOption(option);
+            option->state &= ~(QStyle::State_Sunken | QStyle::State_MouseOver);
+            if (!isFlat() && !isChecked()) option->state |= QStyle::State_Raised;
+        }
+    };
+
     void setVibration(DeviceControls *entry, bool enabled) {
-        if (vibrationPending_ || !entry->page || !selected(entry->page) || !vibrationReady()) return;
-        vibrationPending_ = true;
+        if (!entry->page || !selected(entry->page) || !vibrationReady()) return;
+        const bool pending = vibrationSelection_.has_value();
+        vibrationSelection_ = enabled;
         entry->vibrationError = false;
         syncControls();
+        if (pending) return;
         const auto epoch = configEpoch_;
         const QJsonObject payload{{"serial", config_["serial"]}, {"action", "vibration"}, {"value", enabled}};
         auto *reply = network_.post(request("/control"), QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, entry = QPointer<DeviceControls>(entry), epoch] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, entry = QPointer<DeviceControls>(entry), epoch, enabled] {
             const auto result = QJsonDocument::fromJson(reply->readAll()).object();
             const bool success = reply->error() == QNetworkReply::NoError &&
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && result["ok"].toBool();
             reply->deleteLater();
             if (epoch != configEpoch_) return;
-            vibrationPending_ = false;
+            const auto latest = vibrationSelection_;
+            vibrationSelection_.reset();
             if (success) {
                 ++vibrationRevision_;
                 const auto confirmed = result["state"].toObject();
@@ -399,6 +417,10 @@ private:
                     state_["vibrationEnabled"] = confirmed["vibrationEnabled"];
             } else if (entry && entry->page && selected(entry->page) && vibrationReady()) {
                 entry->vibrationError = true;
+            }
+            if (entry && latest && *latest != enabled && entry->page && selected(entry->page) && vibrationReady()) {
+                setVibration(entry, *latest);
+                return;
             }
             syncControls();
             readState();
@@ -515,19 +537,25 @@ private:
         auto *vibrationControls = new QWidget(vibration);
         auto *buttonLayout = new QHBoxLayout(vibrationControls);
         buttonLayout->setContentsMargins(0, 0, 0, 0);
-        auto *vibrationOn = new QPushButton(vibrationControls);
-        auto *vibrationOff = new QPushButton(vibrationControls);
+        auto *vibrationOn = new VibrationButton(vibrationControls);
+        auto *vibrationOff = new VibrationButton(vibrationControls);
         auto *vibrationState = new QLabel(vibrationControls);
         vibrationOn->setObjectName("hellgatoVibrationOn");
         vibrationOff->setObjectName("hellgatoVibrationOff");
         vibrationState->setObjectName("hellgatoVibrationState");
         vibrationState->setFont(sourceLabel->font());
-        vibrationState->setForegroundRole(QPalette::PlaceholderText);
+        vibrationState->setPalette(columnLabel->palette());
+        vibrationState->setForegroundRole(QPalette::WindowText);
+        vibrationState->setStyleSheet(QStringLiteral("color: %1;").arg(
+            columnLabel->palette().color(columnLabel->foregroundRole()).name()));
         vibrationState->hide();
         for (auto *button : {vibrationOn, vibrationOff}) {
             button->setFont(sourceLabel->font());
             button->setCheckable(true);
             button->setAutoDefault(false);
+            connect(button, &QPushButton::pressed, entry, [this] { syncControls(); });
+            // A release outside the button cancels the preview without sending a command.
+            connect(button, &QPushButton::released, entry, [this] { syncControls(); }, Qt::QueuedConnection);
         }
         buttonLayout->addWidget(vibrationOn);
         buttonLayout->addWidget(vibrationOff);
@@ -574,9 +602,11 @@ private:
             }
             if (entry->vibration && entry->vibrationLabel && entry->vibrationOn && entry->vibrationOff && entry->vibrationState) {
                 const bool capable = matching && vibrationReady();
-                const auto enabled = state_["vibrationEnabled"];
+                auto enabled = vibrationSelection_ ? QJsonValue(*vibrationSelection_) : state_.value("vibrationEnabled");
+                if (entry->vibrationOn->isDown()) enabled = true;
+                if (entry->vibrationOff->isDown()) enabled = false;
                 entry->vibration->setVisible(capable);
-                entry->vibration->setEnabled(capable && !vibrationPending_);
+                entry->vibration->setEnabled(capable);
                 entry->vibrationOn->setChecked(capable && enabled.isBool() && enabled.toBool());
                 entry->vibrationOff->setChecked(capable && enabled.isBool() && !enabled.toBool());
                 entry->vibrationState->setVisible(capable && !enabled.isBool());
@@ -621,6 +651,8 @@ private:
                 return;
             }
             QString serial = config_["serial"].toString();
+            if (serial == "HGMOCK000000" && QRegularExpression("^HGMOCK[0-9]{6}$").match(next["serial"].toString()).hasMatch())
+                serial = next["serial"].toString();
             for (auto *window : QApplication::topLevelWidgets()) {
                 for (auto *row : window->findChildren<QWidget *>("brightnessRow")) {
                     const auto selected = selectedSerial(row->parentWidget());
@@ -689,7 +721,7 @@ private:
     bool statePending_ = false;
     bool brightnessPending_ = false;
     bool fastInputStatusPending_ = false;
-    bool vibrationPending_ = false;
+    std::optional<bool> vibrationSelection_;
     bool syncing_ = false;
     int ticks_ = 0;
     int diagnosticTicks_ = 0;

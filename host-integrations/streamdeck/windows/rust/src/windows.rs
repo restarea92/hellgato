@@ -130,6 +130,7 @@ pub fn probe(executable: &Path, digest: &str) -> Result<Value> {
 
 fn tested_build(actual: &str, bundled: &str) -> bool {
     actual.eq_ignore_ascii_case(bundled)
+        || actual == "cb4d731197280a612df9afeffbade97dd2fcab38d02e2c1f8a4cf05ae84c13dc"
         || actual == "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618"
 }
 
@@ -138,10 +139,16 @@ mod tests {
     use super::tested_build;
 
     #[test]
-    fn the_bundled_build_and_reviewed_761_build_are_recognized() {
+    fn the_bundled_and_reviewed_builds_are_recognized() {
         let bundled = "ab".repeat(32);
         let reviewed_761 = "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618";
-        for digest in [bundled.as_str(), &bundled.to_uppercase(), reviewed_761] {
+        let reviewed_800 = "cb4d731197280a612df9afeffbade97dd2fcab38d02e2c1f8a4cf05ae84c13dc";
+        for digest in [
+            bundled.as_str(),
+            &bundled.to_uppercase(),
+            reviewed_761,
+            reviewed_800,
+        ] {
             assert!(tested_build(digest, &bundled));
         }
         assert!(!tested_build(&"ef".repeat(32), &bundled));

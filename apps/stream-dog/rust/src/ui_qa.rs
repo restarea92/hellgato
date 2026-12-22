@@ -461,6 +461,9 @@ mod tests {
         app.state.value["adapters"].as_array_mut().unwrap().push(json!({"id":"studio","available":true}));
         assert_eq!(app.view.virtual_shortcut(&app.state.value), None);
         assert!(app.click("menu:file").is_empty());
+        app.frame(vec![]);
+        let width = app.view.hitboxes["menu:check-updates"].width();
+        assert!((208.0..=260.0).contains(&width), "File menu width {width}");
         assert_eq!(app.click("menu:check-updates"), [Action::CheckUpdates]);
         assert!(app.click("menu:help").is_empty());
         assert!(app.click("menu:mirabox-support").is_empty());

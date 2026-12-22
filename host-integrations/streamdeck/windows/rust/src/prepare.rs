@@ -202,33 +202,61 @@ pub fn prepare_bundled_layout_with_ui(
             "Bundled layout and configured host digest disagree",
         ));
     }
+    let mut resolved = None;
+    let input = lineup.map(read).transpose()?;
     let discovered = if reference_hex == host_digest {
         bundled.clone()
     } else {
-        let (bytes, metadata) = match crate::startup_plan::build(&image) {
-            Ok(value) => value,
-            Err(error) => {
-                let comparison = crate::layout_compatibility::check(&image, &bundled)?;
-                return Ok(json!({"prepared":false,"changed":false,
-                    "layoutCompatibility":{"matched":comparison.matched,"total":comparison.total},
-                    "discoveryError":error.to_string()}));
+        match crate::startup_plan::build(&image) {
+            Ok((bytes, metadata)) => {
+                if metadata["sha256"] != host_digest {
+                    return Err(HostError::new(
+                        "HOST_IDENTITY",
+                        "Discovered plan does not match the host",
+                    ));
+                }
+                bytes
             }
-        };
-        if metadata["sha256"] != host_digest {
-            return Err(HostError::new(
-                "HOST_IDENTITY",
-                "Discovered plan does not match the host",
-            ));
+            Err(error) => {
+                let independent = if let Some(bytes) = &input {
+                    Some(crate::startup_plan::independent_plan(
+                        &image,
+                        lineup_needs_key_only(bytes)?,
+                    ))
+                } else {
+                    None
+                };
+                match independent {
+                    Some(Ok((plan, fields))) => {
+                        resolved = Some(fields);
+                        plan
+                    }
+                    other => {
+                        let reason = match other {
+                            Some(Err(detail)) => {
+                                format!("Device registry: {detail}. Legacy layout: {error}")
+                            }
+                            _ => error.to_string(),
+                        };
+                        let comparison = crate::layout_compatibility::check(&image, &bundled)?;
+                        return Ok(json!({"prepared":false,"changed":false,
+                            "layoutCompatibility":{"matched":comparison.matched,"total":comparison.total},
+                            "discoveryError":reason}));
+                    }
+                }
+            }
         }
-        bytes
     };
-    let lineup_bytes = lineup
-        .map(|path| {
-            let mut bytes = read(path)?;
+    let lineup_bytes = input
+        .map(|mut bytes| {
             lineup_end(&bytes, 0)?;
-            let fields =
-                crate::startup_plan::discover_lineup(&image, lineup_needs_key_only(&bytes)?)
-                    .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?;
+            let fields = match resolved {
+                Some(fields) => fields,
+                None => {
+                    crate::startup_plan::discover_lineup(&image, lineup_needs_key_only(&bytes)?)
+                        .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?
+                }
+            };
             bytes.extend_from_slice(b"HGLAYT2\0");
             bytes.extend_from_slice(&Sha256::digest(&image));
             for field in fields {

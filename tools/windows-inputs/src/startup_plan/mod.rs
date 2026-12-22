@@ -16,6 +16,55 @@ pub fn discover_lineup(data: &[u8], key_only: bool) -> Result<[u32; lineup::FIEL
     lineup::resolve(&Executable::parse(data)?, key_only)
 }
 
+pub fn independent_plan(
+    data: &[u8],
+    key_only: bool,
+) -> Result<(Vec<u8>, [u32; lineup::FIELD_COUNT])> {
+    ensure!(
+        !key_only,
+        "Independent registry requires a verified key-only factory for XL"
+    );
+    let exe = Executable::parse(data)?;
+    let fields = lineup::independent::resolve(&exe)?;
+    let mut output = b"HGSTART1".to_vec();
+    for value in [
+        2,
+        exe.image_size,
+        exe.timestamp,
+        exe.entrypoint,
+        fields[10],
+        fields[0],
+        fields[1],
+    ] {
+        output.extend(value.to_le_bytes());
+    }
+    output.extend(Sha256::digest(data));
+    let mut guards = std::collections::BTreeSet::new();
+    for index in [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12] {
+        let at = fields[index] as usize;
+        let (start, end) = exe.function(at)?;
+        ensure!(
+            exe.section(at, true, false) && (index < 2 || start == at),
+            "Invalid registry function boundary"
+        );
+        guards.insert((start, end));
+    }
+    number(&mut output, guards.len())?;
+    for (start, end) in guards {
+        number(&mut output, start)?;
+        number(&mut output, end - start)?;
+        output.extend(exe.slice(start, end - start)?);
+    }
+    ensure!(
+        output.len() <= 1024 * 1024,
+        "Registry guards exceed native limit"
+    );
+    for field in fields {
+        output.extend(field.to_le_bytes());
+    }
+    Ok((output, fields))
+}
+
 struct Guard {
     rva: usize,
     original: Vec<u8>,

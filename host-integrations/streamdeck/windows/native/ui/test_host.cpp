@@ -1,5 +1,6 @@
 #define HELLGATO_NATIVE_UI_TEST
 #include "native_ui.cpp"
+#include <QMouseEvent>
 
 #include <QDialog>
 #include <QEventLoop>
@@ -26,20 +27,28 @@ public slots:
 
 int reconnectContract(QApplication &app) {
     QJsonObject results;
-    std::array<std::uint8_t, 96> code{};
-    constexpr std::array<std::uint8_t, 24> original{
-        0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
+    std::array<std::uint8_t, 512> code{};
+    constexpr std::array<std::uint8_t, 28> original{
+        0x0f, 0x84, 0xd8, 0x00, 0x00, 0x00, 0x0f, 0x8c, 0xd2, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc7, 0x80,
         0xf0, 0xfa, 0x02, 0x48, 0xb8, 0xdb, 0x34, 0xb6, 0xd7, 0x82, 0xde, 0x1b
     };
     std::memcpy(code.data() + 7, original.data(), original.size());
     const std::uint8_t *match = nullptr;
     results["fastInputFindsOneOriginal"] = FastInputInterval::scanContext(
         code.data(), code.data() + code.size(), match) && match == code.data() + 7;
-    code[7 + 11] ^= 1;
+    code[7 + 15] ^= 1;
     match = nullptr;
     results["fastInputRejectsChangedInstruction"] = FastInputInterval::scanContext(
         code.data(), code.data() + code.size(), match) && match == nullptr;
-    code[7 + 11] ^= 1;
+    code[7 + 15] ^= 1;
+    code[7 + 2] += 17;
+    match = nullptr;
+    results["fastInputRejectsDivergentTargets"] = FastInputInterval::scanContext(
+        code.data(), code.data() + code.size(), match) && match == nullptr;
+    code[7 + 8] += 17;
+    match = nullptr;
+    results["fastInputAcceptsMovedTarget"] = FastInputInterval::scanContext(
+        code.data(), code.data() + code.size(), match) && match == code.data() + 7;
     std::memcpy(code.data() + 50, original.data(), original.size());
     match = nullptr;
     results["fastInputRejectsAmbiguousInstructions"] = !FastInputInterval::scanContext(
@@ -356,10 +365,34 @@ void changeSelectedDevice(Preferences &page, MockBackend &backend, NativeUi *ext
     auto *on = page.control<QPushButton>("hellgatoVibrationOn");
     auto *off = page.control<QPushButton>("hellgatoVibrationOff");
     auto *slider = page.control<QSlider>("hellgatoKnobBrightness");
+    const QPointF center = on->rect().center();
+    auto mouse = [&](QEvent::Type type, QPointF position) {
+        QMouseEvent event(type, position, on->mapToGlobal(position), Qt::LeftButton,
+            type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(on, &event);
+    };
+    mouse(QEvent::MouseButtonPress, center);
+    require(on->isChecked() && !off->isChecked(), "preview selection on mouse down");
+    mouse(QEvent::MouseButtonRelease, QPointF(-10, -10));
+    await([&] { return !on->isChecked() && off->isChecked(); }, "restore selection on cancelled click");
+    require(backend.commands.empty(), "cancelled preview sends no command");
+    mouse(QEvent::MouseButtonPress, center);
+    const auto pressed = on->grab().toImage();
+    mouse(QEvent::MouseButtonRelease, center);
+    require(on->grab().toImage() == pressed, "release preserves the pressed selection color");
+    auto first = backend.take("vibration");
+    off->click();
+    require(off->isChecked() && !on->isChecked() && backend.commands.empty(), "coalesce fast vibration changes");
+    backend.state["vibrationEnabled"] = true;
+    respond(first.socket, 200, {{"ok", true}, {"state", backend.state}});
+    auto last = backend.take("vibration");
+    require(last.payload["value"] == false && off->isChecked(), "keep the latest selection during confirmation");
+    backend.state["vibrationEnabled"] = false;
+    respond(last.socket, 200, {{"ok", true}, {"state", backend.state}});
     on->click();
     auto previous = backend.take("vibration");
     require(previous.payload["serial"] == firstSerial && previous.payload["value"] == true &&
-        !on->isEnabled() && off->isChecked(), "keep confirmed vibration status while saving");
+        on->isEnabled() && on->isChecked() && !off->isChecked(), "show the requested vibration state without disabling the row");
     off->click();
     slider->setValue(15);
     auto previousBrightness = backend.take("knobBrightness");
@@ -381,7 +414,7 @@ void changeSelectedDevice(Preferences &page, MockBackend &backend, NativeUi *ext
         &observer, [&](QNetworkReply *reply) { if (reply->url().path() == "/control") ++completed; });
     respond(previous.socket, 200, {{"ok", false}});
     await([&] { return completed == 1; }, "consume the previous device's response");
-    require(!off->isEnabled() && !off->isChecked(), "previous rejection leaves current request pending");
+    require(off->isEnabled() && off->isChecked(), "previous rejection leaves current selection visible");
     respond(previousBrightness.socket, 200, {{"ok", true}});
     await([&] { return completed == 2; }, "consume the previous brightness response");
     slider->setValue(46);
@@ -457,6 +490,10 @@ void testPreferences() {
     await([&] { return slider->isEnabled() && row->isVisible() && slider->value() == 64; }, "load saved brightness");
     require(page.rows.indexOf(row) == page.rows.indexOf(&page.brightness) + 1 &&
         page.rows.indexOf(vibration) == page.rows.indexOf(row) + 1, "insert device controls beside native brightness");
+    auto *unknown = page.control<QLabel>("hellgatoVibrationState");
+    require(unknown->foregroundRole() == QPalette::WindowText &&
+        unknown->palette().color(QPalette::WindowText) == page.name.palette().color(page.name.foregroundRole()),
+        "render unknown vibration with the device label color");
     require(page.control<QLabel>("hellgatoVibrationState")->isVisible() && !on->isChecked() &&
         !page.control<QPushButton>("hellgatoVibrationOff")->isChecked(), "show unknown vibration without choosing a value");
     testEditorLanguages(page);
