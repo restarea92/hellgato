@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models')][string]$Phase,[switch]$KeyOnly)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models','compat')][string]$Phase,[switch]$KeyOnly,[ValidateSet('6.0.0.17703','7.0.0.22005','7.6.0.23012','8.0.0.24582')][string]$OfficialBuild)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -289,7 +289,7 @@ if($KeyOnly){
 }
 $status.phase=$Phase
 $status.variant=$variant
-$status.requestedHostVersion=$hostVersion
+$status.requestedHostVersion=if($OfficialBuild){$OfficialBuild}else{$hostVersion}
 Save-Status
 try {
  if($Phase -in @('square','all-models') -and $options.variant -eq 'three-model-grid' -and $status.deviceSelection -ne 'all-five-and-return-verified'){
@@ -304,7 +304,9 @@ try {
  switch($Phase){
   'official' {
   $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
-  if($hostVersion -eq '7.6.1'){
+  if($OfficialBuild){
+    Invoke-WebRequest -UseBasicParsing "https://edge.elgato.com/egc/windows/sd/Stream_Deck_$OfficialBuild.msi" -OutFile $msi -TimeoutSec 120
+  }elseif($hostVersion -eq '7.6.1'){
     Invoke-WebRequest -UseBasicParsing 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.1.23033.msi' -OutFile $msi -TimeoutSec 90
   }elseif(Test-Path (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi')){
     Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
@@ -317,7 +319,11 @@ try {
   $p=Start-Process msiexec.exe -ArgumentList @('/i',('"'+$msi+'"'),'/qn','/norestart','/L*v',('"'+$Evidence+'/official-install.log"')) -PassThru -Wait
   if($p.ExitCode -notin @(0,3010)){throw "Official install failed: $($p.ExitCode)"}
   $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
-  if($hostVersion -eq '7.6.0'){
+  if($OfficialBuild){
+    $hostSignature=Get-AuthenticodeSignature -LiteralPath $hostExe
+    if($hostSignature.Status -ne 'Valid' -or $hostSignature.SignerCertificate.Subject -notmatch 'Corsair|Elgato'){throw 'Installed Stream Deck signature invalid'}
+    if($OfficialBuild -eq '7.6.0.23012' -and (Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
+  }elseif($hostVersion -eq '7.6.0'){
     if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
   }else{
     $hostSignature=Get-AuthenticodeSignature -LiteralPath $hostExe
@@ -325,12 +331,13 @@ try {
   }
   $expectedVersion=if($hostVersion -eq '7.6.1'){'^7[.]6[.]1[.]23033(?:\D|$)'}else{'^7[.]6[.]0[.]23012(?:\D|$)'}
   $status.hostVersion=(Get-Item -LiteralPath $hostExe).VersionInfo.FileVersion
+  if($OfficialBuild -and $status.hostVersion.Trim() -ne $OfficialBuild){throw "Expected $OfficialBuild; installed $($status.hostVersion)"}
   if($hostVersion -eq '7.6.1' -and $status.hostVersion -notmatch $expectedVersion){throw "Expected the official $hostVersion build, installed $($status.hostVersion)"}
   if(Get-Process StreamDeck -ErrorAction SilentlyContinue){
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
   }
-  if($variant -ne 'square-folder'){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
+  if(-not $OfficialBuild -and $variant -ne 'square-folder'){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
   $status.officialInstall='passed';Save-Status
   }
   'usbip' {
@@ -379,6 +386,26 @@ try {
   Start-Sleep -Seconds 2
   Snapshot 'before'
    $status.launch='passed';Save-Status
+  }
+  'compat' {
+   if(-not $OfficialBuild -or $status.launch -ne 'passed'){throw 'Pinned host launch must pass first'}
+   $control=Get-Content "$state/control.json" -Raw | ConvertFrom-Json
+   $observed=(Get-Item -LiteralPath $hostExe).VersionInfo.FileVersion
+   if($observed.Trim() -ne $OfficialBuild){throw "Host changed during launch: $observed"}
+   $currentAdapter='mirabox'
+   $item=@{id='mirabox';name='Stream Dog N4 Pro';last=9}
+   Prepare-TestModel $item
+   $serial=Get-SelectedVirtualSerial $currentAdapter
+   $status.virtualRegistration='passed';Save-Status
+   & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
+   $status.editor='virtual-n4-pro-selected';Save-Status
+   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial
+   $status.assignment='stock-folder-on-one-key-persisted-in-official-profile'
+   $status.editor='10-keys-and-four-dials-visible'
+   $status.dialAssignment='not-tested';$status.dialInput='not-tested'
+   $status.virtualKeyInput='running';Save-Status
+   Test-FolderInput $item
+   $status.virtualKeyInput='folder-open-and-return-verified';Save-Status
   }
   'touch' {
    if($variant -eq 'three-model-grid'){
