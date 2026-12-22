@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/stream-deck-compat-082.yml'
       - 'test/windows/installed-hga.ps1'
+      - 'test/windows/assign-folder.ps1'
+      - 'test/windows/editor-profile.ps1'
+      - 'test/windows/fixtures/com.hellgato.qa.square.sdPlugin/**'
 permissions:
   contents: read
 jobs:
