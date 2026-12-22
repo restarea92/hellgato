@@ -1,4 +1,4 @@
-param([int]$Rows,[int]$Columns,[int]$Encoders,[string]$Evidence,[string]$Label,[Parameter(Mandatory)][string]$DeviceSerial,[string]$ActionName='Create Folder',[string]$ActionUuid='com.elgato.streamdeck.profile.openchild')
+param([int]$Rows,[int]$Columns,[int]$Encoders,[string]$Evidence,[string]$Label,[Parameter(Mandatory)][string]$DeviceSerial,[string]$ActionName='Create Folder',[string]$ActionUuid='com.elgato.streamdeck.profile.openchild',[switch]$Dial)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/editor-profile.ps1"
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -18,6 +18,16 @@ $process=Get-Process StreamDeck|Where-Object MainWindowHandle -NE 0|Select-Objec
 Start-Sleep -Milliseconds 750
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
 $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+if($Dial){
+ $tab=$elements|Where-Object {$_.Current.Name -eq 'Dials' -and -not $_.Current.IsOffscreen -and $_.Current.ControlType.ProgrammaticName -in @('ControlType.TabItem','ControlType.Button','ControlType.RadioButton')}|Select-Object -First 1
+ if($tab){
+  $rect=$tab.Current.BoundingRectangle
+  [void][HgaMouse]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))
+  [HgaMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[HgaMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 500
+  $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+ }
+}
 if($ActionName -ne 'Create Folder'){
   $search=$elements|Where-Object {
    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
@@ -31,7 +41,7 @@ if($ActionName -ne 'Create Folder'){
     ([System.Windows.Automation.ValuePattern]$valuePattern).SetValue($ActionName)
   }else{
     Add-Type -AssemblyName System.Windows.Forms
-    [Windows.Forms.SendKeys]::SendWait($ActionName)
+    [Windows.Forms.SendKeys]::SendWait('^a');[Windows.Forms.SendKeys]::SendWait($ActionName)
   }
   Start-Sleep -Milliseconds 1000
   $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
@@ -41,14 +51,18 @@ if($keys.Count -ne $Rows*$Columns){throw "Expected $($Rows*$Columns) editor keys
 $dials=@($elements|Where-Object {$_.Current.AutomationId -match 'EncoderView_\d+_\d+$' -and -not $_.Current.IsOffscreen})
 if($dials.Count -ne $Encoders){throw "Expected $Encoders editor dials, observed $($dials.Count)"}
 $suffix="ESDKeyIconView_$($Rows-1)_$($Columns-1)"
-$target=$keys|Where-Object {$_.Current.AutomationId.EndsWith($suffix)}|Select-Object -First 1
+$target=if($Dial){$dials|Sort-Object {$_.Current.BoundingRectangle.Left}|Select-Object -First 1}else{$keys|Where-Object {$_.Current.AutomationId.EndsWith($suffix)}|Select-Object -First 1}
 $source=$elements|Where-Object {$_.Current.Name -eq $ActionName -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::TreeItem -and -not $_.Current.IsOffscreen}|Select-Object -First 1
-if(-not $source -or -not $target){throw "Observed $ActionName action or final key is unavailable"}
+if(-not $source -and $Dial){
+ $source=$elements|Where-Object {$_.Current.Name -eq $ActionName -and -not $_.Current.IsOffscreen}|Select-Object -First 1
+}
+if(-not $source -or -not $target){throw "Observed $ActionName action or editor destination is unavailable"}
 $a=$source.Current.BoundingRectangle;$b=$target.Current.BoundingRectangle
 $x1=[int]($a.X+$a.Width/2);$y1=[int]($a.Y+$a.Height/2);$x2=[int]($b.X+$b.Width/2);$y2=[int]($b.Y+$b.Height/2)
-$coordinate="$($Columns-1),$($Rows-1)"
+$coordinate=if($Dial){'0,0'}else{"$($Columns-1),$($Rows-1)"}
+$controllerType=if($Dial){'Encoder'}else{'Keypad'}
 $profile=Get-EditorDeviceProfile $DeviceSerial
-$before=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid)
+$before=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid $controllerType)
 if($coordinate -in $before){throw "$ActionName is already assigned at $coordinate in $($profile.manifest)"}
 $targetId=$target.Current.AutomationId
 function At([int]$X,[int]$Y) {
@@ -69,7 +83,7 @@ for($attempt=1;$attempt -le 2 -and $coordinate -notin $coordinates;$attempt++){
  } finally {[HgaMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
  $deadline=(Get-Date).AddSeconds(8)
  do {
-  try {$coordinates=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid)}catch{$coordinates=@()}
+  try {$coordinates=@(Get-EditorActionCoordinates $profile.manifest $ActionUuid $controllerType)}catch{$coordinates=@()}
   if($coordinate -in $coordinates){break}
   Start-Sleep -Milliseconds 500
  } while((Get-Date) -lt $deadline)
