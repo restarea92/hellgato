@@ -41,6 +41,34 @@ function Snapshot([string]$Label){
   @(Get-ChildItem $profileDirectory -Recurse -Filter manifest.json|ForEach-Object {@{path=$_.FullName;document=(Get-Content $_.FullName -Raw|ConvertFrom-Json)}})|ConvertTo-Json -Depth 80|Set-Content "$Evidence/$Label-profiles.json"
  }
 }
+function Test-VirtualDialRotation($item){
+ $path=Join-Path $env:APPDATA 'Elgato/StreamDeck/Plugins/com.hellgato.qa.square.sdPlugin/dial-events.jsonl'
+ function Read-DialEvents {
+  if(Test-Path -LiteralPath $path){ foreach($line in Get-Content -LiteralPath $path){ if($line){ try{$line|ConvertFrom-Json -ErrorAction Stop}catch{} } } }
+ }
+ Wait-Until { @(Read-DialEvents|Where-Object {$_.event -eq 'willAppear' -and $null -ne $_.column -and $null -ne $_.row -and $_.column -eq 0 -and $_.row -eq 0}).Count -gt 0 } 'SDK never activated QA encoder (0,0)'
+ $all=@(Read-DialEvents)
+ $ready=$all|Where-Object {$_.event -eq 'willAppear' -and $null -ne $_.column -and $null -ne $_.row -and $_.column -eq 0 -and $_.row -eq 0}|Select-Object -Last 1
+ if(-not $ready.device -or -not $ready.context){throw 'Missing SDK dial action identity'}
+ $checkpoint=$all.Count
+ Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+ $result=@()
+ foreach($delta in @(-1,1)){
+  Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='dial';kind='rotate';index=0;delta=$delta}}|Out-Null
+  $deadline=(Get-Date).AddSeconds(8)
+  do {
+   $new=@(Read-DialEvents|Select-Object -Skip $checkpoint|Where-Object {$_.event -eq 'dialRotate'})
+   if($new.Count -gt $result.Count){break}; Start-Sleep -Milliseconds 100
+  }while((Get-Date) -lt $deadline)
+  Start-Sleep -Milliseconds 300
+  $new=@(Read-DialEvents|Select-Object -Skip $checkpoint|Where-Object {$_.event -eq 'dialRotate'})
+  if($new.Count -ne ($result.Count+1)){throw "Expected one new SDK rotate for $delta; captured $($new.Count) total"}
+  $observed=$new[-1]
+  if($observed.context -cne $ready.context -or $observed.device -cne $ready.device -or $null -eq $observed.column -or $null -eq $observed.row -or $observed.column -ne 0 -or $observed.row -ne 0 -or $observed.ticks -ne $delta){throw "Wrong SDK binding/delta for $delta"}
+  $result+=@{injected=$delta;received=$observed.ticks;column=$observed.column;row=$observed.row}
+ }
+ return $result
+}
 function Test-FolderInput($item){
  Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
   $beforeSequence=Save-Composite "$($item.id)-before-input" $item
@@ -337,7 +365,7 @@ try {
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
   }
-  if(($OfficialBuild -eq '8.0.0.24582') -or (-not $OfficialBuild -and $variant -ne 'square-folder')){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
+  if(($OfficialBuild -in @('7.6.0.23012','8.0.0.24582')) -or (-not $OfficialBuild -and $variant -ne 'square-folder')){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
   $status.officialInstall='passed';Save-Status
   }
   'usbip' {
@@ -399,6 +427,22 @@ try {
    $status.virtualRegistration='passed';Save-Status
    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
    $status.editor='virtual-n4-pro-selected';Save-Status
+   $status.dialAssignment='not-tested';$status.dialInput='not-tested'
+   if($OfficialBuild -in @('7.6.0.23012','8.0.0.24582')){
+    try {
+     $status.dialAssignment='running';Save-Status
+     & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-dial' -DeviceSerial $serial -Dial -ActionName 'Record Dial Rotation' -ActionUuid 'com.hellgato.qa.square.rotate'
+     $status.dialAssignment='sdk-encoder-action-persisted'
+     $status.dialInput='running';Save-Status
+     $status.dialEvents=@(Test-VirtualDialRotation $item)
+     $status.dialInput='sdk-rotation-both-directions'
+    }catch{
+     if($status.dialAssignment -eq 'running'){$status.dialAssignment='failed'}
+     if($status.dialInput -eq 'running'){$status.dialInput='failed'}
+     $status.dialError=$_.Exception.Message
+    }
+    Save-Status
+   }
    if($OfficialBuild -eq '8.0.0.24582'){
     & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
     $status.assignment='qa-action-on-one-key-persisted-in-official-profile'
@@ -407,7 +451,6 @@ try {
    $status.assignment='stock-folder-on-one-key-persisted-in-official-profile'
    }
    $status.editor='10-keys-and-four-dials-visible'
-   $status.dialAssignment='not-tested';$status.dialInput='not-tested'
    $status.virtualKeyInput='running';Save-Status
    if($OfficialBuild -eq '8.0.0.24582'){
     $before=Wait-CompositeFrame 'compat-8-key-before' $item
@@ -433,6 +476,7 @@ try {
     $status.virtualKeyInput='folder-open-and-return-verified'
    }
    Save-Status
+   if($status.dialError){throw 'Virtual dial checks failed; see dialError in result.json'}
   }
   'touch' {
    if($variant -eq 'three-model-grid'){
