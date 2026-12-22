@@ -332,7 +332,7 @@ try {
   $expectedVersion=if($hostVersion -eq '7.6.1'){'^7[.]6[.]1[.]23033(?:\D|$)'}else{'^7[.]6[.]0[.]23012(?:\D|$)'}
   $status.hostVersion=(Get-Item -LiteralPath $hostExe).VersionInfo.FileVersion
   if($OfficialBuild -and $status.hostVersion.Trim() -ne $OfficialBuild){throw "Expected $OfficialBuild; installed $($status.hostVersion)"}
-  if($hostVersion -eq '7.6.1' -and $status.hostVersion -notmatch $expectedVersion){throw "Expected the official $hostVersion build, installed $($status.hostVersion)"}
+  if(-not $OfficialBuild -and $hostVersion -eq '7.6.1' -and $status.hostVersion -notmatch $expectedVersion){throw "Expected the official $hostVersion build, installed $($status.hostVersion)"}
   if(Get-Process StreamDeck -ErrorAction SilentlyContinue){
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
