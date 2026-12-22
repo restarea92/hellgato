@@ -1,3 +1,5 @@
+pub(super) mod independent;
+
 use super::{compatibility::unique, executable::Executable, hex};
 use anyhow::{ensure, Context, Result};
 use regex::bytes::{Regex, RegexBuilder};

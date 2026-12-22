@@ -43,6 +43,7 @@ struct Patch {
     std::vector<Relocation> relocations;
 };
 struct Plan {
+    std::vector<BYTE> independentLayout;
     DWORD imageSize, timestamp, entryRva, constructorRva, gateRva, modelGuardRva;
     std::array<BYTE, 32> hash;
     std::vector<Guard> guards;
@@ -66,7 +67,8 @@ struct Runtime {
     bool guiGateArmed = false;
     BYTE guiGateOriginal = 0;
     bool viewFactoryHooked = false;
-    std::array<BYTE, 15> viewFactoryOriginal{};
+    std::array<BYTE, 16> viewFactoryOriginal{};
+    size_t viewFactoryLength = 0;
     BYTE* viewFactoryTrampoline = nullptr;
 #endif
 };
@@ -83,6 +85,7 @@ volatile LONG gEntryHandled;
 volatile LONG gGateHandled;
 void require(bool condition, Error error);
 bool copy_memory(const void* source, void* destination, size_t length);
+bool image_range(DWORD rva, size_t size);
 bool equal_memory(const void* source, const void* expected, size_t length);
 bool write_code(BYTE* destination, const BYTE* bytes, size_t length);
 #ifdef HELLGATO_LINEUP_TRIAL
@@ -161,6 +164,13 @@ void read_lineup_config() {
             std::memcmp(bytes + layoutOffset + 8, gRuntime->plan.hash.data(), 32) == 0,
             PlanInvalid);
     std::memcpy(&gLayout, bytes + layoutOffset + 40, sizeof(gLayout));
+    const auto& layout = gRuntime->plan.independentLayout;
+    if (!layout.empty()) {
+        require(layout.size() == sizeof(gLayout) && !std::memcmp(layout.data(), &gLayout, sizeof(gLayout)) &&
+                gLayout.lineupGateRva == gRuntime->plan.gateRva &&
+                gLayout.guiGateRva == gRuntime->plan.modelGuardRva &&
+                gLayout.plusFactoryRva == gRuntime->plan.constructorRva, PlanInvalid);
+    }
     const DWORD fields[] = {gLayout.lineupGateRva, gLayout.guiGateRva,
         gLayout.guiRegistryConstructorRva, gLayout.guiRegistryInsertRva,
         gLayout.guiPairConstructorRva, gLayout.viewFactoryRva,
@@ -211,10 +221,9 @@ void* stream_dog_view_factory(const BYTE* model) {
     const auto found = length == 9 && value ? std::find_if(gModels.begin(), gModels.end(),
         [value](const RegisteredModel& item) { return std::memcmp(value, item.config.modelId, 9) == 0; }) : gModels.end();
     if (found != gModels.end()) {
-        if (key_only(found->config)) {
-            // Let the host select its key-only view with its own allocation and constructor.
+        if (key_only(found->config) || !gRuntime->plan.independentLayout.empty()) {
             struct HostString { char text[16]; uint64_t length, capacity; };
-            const HostString base{"20GAT9901", 9, 15};
+            const HostString base = key_only(found->config) ? HostString{"20GAT9901", 9, 15} : HostString{"20GBD9901", 9, 15};
             using Original = void* (*)(const void*);
             return reinterpret_cast<Original>(gRuntime->viewFactoryTrampoline)(&base);
         }
@@ -230,29 +239,37 @@ void* stream_dog_view_factory(const BYTE* model) {
 }
 
 void install_view_factory_hook(Runtime& runtime) {
-    constexpr BYTE expected[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
+    constexpr BYTE classic[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
                               0x57,0x48,0x83,0xec,0x40};
+    constexpr BYTE optimized[]{0x40,0x53,0x48,0x83,0xec,0x40,0x48,0x8b,0xd1,0x4c,0x8b,0x49,0x10,0x48,0x8b,0xc1};
+    const bool legacy = runtime.plan.independentLayout.empty() ||
+        (image_range(gLayout.viewFactoryRva, sizeof(classic)) &&
+         equal_memory(gImage + gLayout.viewFactoryRva, classic, sizeof(classic)));
+    const BYTE* expected = legacy ? classic : optimized;
+    const size_t length = legacy ? sizeof(classic) : sizeof(optimized);
+    runtime.viewFactoryLength = length;
+    require(image_range(gLayout.viewFactoryRva, length), CodeMismatch);
     auto* target = gImage + gLayout.viewFactoryRva;
-    require(equal_memory(target, expected, sizeof(expected)), CodeMismatch);
+    require(equal_memory(target, expected, length), CodeMismatch);
     auto* trampoline = static_cast<BYTE*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE,
                                                        PAGE_EXECUTE_READWRITE));
     require(trampoline != nullptr, AllocationFailed);
     runtime.viewFactoryTrampoline = trampoline;
-    std::memcpy(runtime.viewFactoryOriginal.data(), expected, sizeof(expected));
-    std::memcpy(trampoline, expected, sizeof(expected));
+    std::memcpy(runtime.viewFactoryOriginal.data(), expected, length);
+    std::memcpy(trampoline, expected, length);
     auto absolute_jump = [](BYTE* bytes, const void* destination) {
         constexpr BYTE head[]{0xff,0x25,0,0,0,0};
         std::memcpy(bytes, head, sizeof(head));
         const auto address = reinterpret_cast<uint64_t>(destination);
         std::memcpy(bytes + 6, &address, sizeof(address));
     };
-    absolute_jump(trampoline + sizeof(expected), target + sizeof(expected));
+    absolute_jump(trampoline + length, target + length);
     require(FlushInstructionCache(GetCurrentProcess(), trampoline, 64) != FALSE, WriteFailed);
-    BYTE jump[sizeof(expected)]{};
+    BYTE jump[sizeof(optimized)]{};
     absolute_jump(jump, reinterpret_cast<void*>(&stream_dog_view_factory));
-    jump[14] = 0x90;
+    std::fill(jump + 14, jump + length, BYTE{0x90});
     runtime.viewFactoryHooked = true;
-    require(write_code(target, jump, sizeof(jump)), WriteFailed);
+    require(write_code(target, jump, length), WriteFailed);
 }
 
 void* stream_dog_factory(void* descriptor, const LineupConfig* config) {
@@ -389,7 +406,7 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
     insert(context, gStreamDogModel, gStreamDogModel + sizeof(gStreamDogModel));
 }
 
-void register_stream_dog_gui_model(const BYTE* basePair, RegisteredModel& registered) {
+void register_stream_dog_gui_model(void* registry, const BYTE* basePair, RegisteredModel& registered) {
     const auto& gLineup = registered.config;
     const bool keys = key_only(gLineup);
     auto& gStreamDogGuiModel = registered.gui;
@@ -474,16 +491,16 @@ void register_stream_dog_gui_model(const BYTE* basePair, RegisteredModel& regist
             std::memcpy(gStreamDogGuiModel + 0x28, &controllerEnd, sizeof(controllerEnd));
         }
     }
-    insert(nullptr, gStreamDogGuiModel, gStreamDogGuiModel + sizeof(gStreamDogGuiModel));
+    insert(registry, gStreamDogGuiModel, gStreamDogGuiModel + sizeof(gStreamDogGuiModel));
 }
 void register_stream_dog(void* context, const BYTE* begin, const BYTE* end) {
     for (auto& model : gModels) register_stream_dog_model(context, begin, end, model);
 }
 
-void register_stream_dog_gui(const BYTE* stack) {
+void register_stream_dog_gui(void* registry, const BYTE* stack) {
     for (auto& model : gModels) {
         const DWORD offset = key_only(model.config) ? gLayout.keyPairStackOffset : gLayout.plusPairStackOffset;
-        register_stream_dog_gui_model(stack + offset, model);
+        register_stream_dog_gui_model(registry, stack + offset, model);
     }
 }
 
@@ -642,7 +659,12 @@ std::vector<BYTE> read_plan_file() {
 Plan parse_plan(const std::vector<BYTE>& bytes) {
     Reader reader{bytes};
     require(reader.bytes(8) == std::vector<BYTE>({'H','G','S','T','A','R','T','1'}), PlanInvalid);
-    require(reader.scalar<DWORD>() == kSchema, PlanInvalid);
+    const DWORD schema = reader.scalar<DWORD>();
+#ifdef HELLGATO_LINEUP_TRIAL
+    require(schema == kSchema || schema == 2, PlanInvalid);
+#else
+    require(schema == kSchema, PlanInvalid);
+#endif
     Plan plan{};
     plan.imageSize = reader.scalar<DWORD>();
     plan.timestamp = reader.scalar<DWORD>();
@@ -665,6 +687,13 @@ Plan parse_plan(const std::vector<BYTE>& bytes) {
         total += length;
         plan.guards.push_back({rva, reader.bytes(length)});
     }
+#ifdef HELLGATO_LINEUP_TRIAL
+    if (schema == 2) {
+        plan.independentLayout = reader.bytes(sizeof(LineupLayout));
+        require(reader.position == bytes.size() && image_range(plan.modelGuardRva, 5), PlanInvalid);
+        return plan;
+    }
+#endif
     DWORD length = reader.scalar<DWORD>();
     require(length > 0 && length <= 4096, PlanInvalid);
     plan.feedback = reader.bytes(length);
@@ -754,7 +783,7 @@ bool rollback(Runtime* runtime) {
 #ifdef HELLGATO_LINEUP_TRIAL
     if (runtime->viewFactoryHooked) {
         ok = write_code(gImage + gLayout.viewFactoryRva, runtime->viewFactoryOriginal.data(),
-                        runtime->viewFactoryOriginal.size()) && ok;
+                        runtime->viewFactoryLength) && ok;
         runtime->viewFactoryHooked = false;
     }
     if (runtime->lineupGateArmed) {
@@ -785,7 +814,7 @@ void prepare_code() {
             CodeMismatch);
     require(host_hash() == plan.hash, HashMismatch);
     LONG initialized = 0;
-    require(copy_memory(gImage + plan.modelGuardRva, &initialized, sizeof(initialized)) && initialized == 0,
+    require(!plan.independentLayout.empty() || (copy_memory(gImage + plan.modelGuardRva, &initialized, sizeof(initialized)) && initialized == 0),
             UnexpectedState);
     for (const auto& guard : plan.guards)
         require(equal_memory(gImage + guard.rva, guard.expected.data(), guard.expected.size()), CodeMismatch);
@@ -1009,7 +1038,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
             using Construct = void (*)(void*, const void*);
             auto construct = reinterpret_cast<Construct>(gImage + gLayout.guiRegistryConstructorRva);
             construct(originalContext, originalRange);
-            register_stream_dog_gui(stack);
+            register_stream_dog_gui(gRuntime->plan.independentLayout.empty() ? nullptr : originalContext, stack);
             InterlockedExchange(&gGuiRegistered, 1);
             QueueUserWorkItem(initialize_native_controls, nullptr, WT_EXECUTEDEFAULT);
             if (gUsbRegistered) publish(kReady);
