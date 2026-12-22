@@ -427,6 +427,43 @@ try {
    $status.virtualRegistration='passed';Save-Status
    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
    $status.editor='virtual-n4-pro-selected';Save-Status
+   try {
+    if($OfficialBuild -eq '8.0.0.24582'){
+     & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
+     $status.assignment='qa-action-on-one-key-persisted-in-official-profile'
+    }else{
+    & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial
+    $status.assignment='stock-folder-on-one-key-persisted-in-official-profile'
+    }
+    $status.editor='10-keys-and-four-dials-visible'
+    $status.virtualKeyInput='running';Save-Status
+    if($OfficialBuild -eq '8.0.0.24582'){
+     $before=Wait-CompositeFrame 'compat-8-key-before' $item
+     Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
+     Start-Sleep -Milliseconds 100
+     Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
+     $after=Wait-CompositeFrame 'compat-8-key-after' $item $before.sequence -Accept {
+      param($candidate)
+      $key=$candidate.layout.keys | Where-Object id -eq "key:$($item.last)" | Select-Object -First 1
+      if(-not $key){return $false}
+      $x,$y,$w,$h=$key.rect
+      $bmp=Open-CompositeBitmap ([Convert]::FromBase64String($candidate.jpeg)) $candidate.rotation
+      try {
+       $pixel=$bmp.GetPixel([int]($x+$w*0.5),[int]($y+$h*0.5))
+       return ($pixel.R -lt 100 -and $pixel.G -gt 100 -and $pixel.B -gt 120)
+      }finally{$bmp.Dispose()}
+     }
+     Write-Composite 'compat-8-key-before' $before
+     Write-Composite 'compat-8-key-after' $after
+     $status.virtualKeyInput='qa-action-render-changed-after-virtual-key'
+    }else{
+     Test-FolderInput $item
+     $status.virtualKeyInput='folder-open-and-return-verified'
+    }
+   }catch{
+    $status.keyError=$_.Exception.Message
+   }
+   Save-Status
    $status.dialAssignment='not-tested';$status.dialInput='not-tested'
    if($OfficialBuild -in @('7.6.0.23012','8.0.0.24582')){
     try {
@@ -443,40 +480,8 @@ try {
     }
     Save-Status
    }
-   if($OfficialBuild -eq '8.0.0.24582'){
-    & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial -ActionName 'Toggle Square' -ActionUuid 'com.hellgato.qa.square.toggle'
-    $status.assignment='qa-action-on-one-key-persisted-in-official-profile'
-   }else{
-   & "$PSScriptRoot/assign-folder.ps1" -Rows 2 -Columns 5 -Encoders 4 -Evidence $Evidence -Label 'compat-n4-pro' -DeviceSerial $serial
-   $status.assignment='stock-folder-on-one-key-persisted-in-official-profile'
-   }
-   $status.editor='10-keys-and-four-dials-visible'
-   $status.virtualKeyInput='running';Save-Status
-   if($OfficialBuild -eq '8.0.0.24582'){
-    $before=Wait-CompositeFrame 'compat-8-key-before' $item
-    Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='down'}}|Out-Null
-    Start-Sleep -Milliseconds 100
-    Command 'virtual-input' @{adapterId=$item.id;deviceId="virtual:$($item.id)";input=@{type='key';index=$item.last;state='up'}}|Out-Null
-    $after=Wait-CompositeFrame 'compat-8-key-after' $item $before.sequence -Accept {
-     param($candidate)
-     $key=$candidate.layout.keys | Where-Object id -eq "key:$($item.last)" | Select-Object -First 1
-     if(-not $key){return $false}
-     $x,$y,$w,$h=$key.rect
-     $bmp=Open-CompositeBitmap ([Convert]::FromBase64String($candidate.jpeg)) $candidate.rotation
-     try {
-      $pixel=$bmp.GetPixel([int]($x+$w*0.5),[int]($y+$h*0.5))
-      return ($pixel.R -lt 100 -and $pixel.G -gt 100 -and $pixel.B -gt 120)
-     }finally{$bmp.Dispose()}
-    }
-    Write-Composite 'compat-8-key-before' $before
-    Write-Composite 'compat-8-key-after' $after
-    $status.virtualKeyInput='qa-action-render-changed-after-virtual-key'
-   }else{
-    Test-FolderInput $item
-    $status.virtualKeyInput='folder-open-and-return-verified'
-   }
    Save-Status
-   if($status.dialError){throw 'Virtual dial checks failed; see dialError in result.json'}
+   if($status.keyError -or $status.dialError){throw 'Virtual editor checks incomplete; see keyError/dialError in result.json'}
   }
   'touch' {
    if($variant -eq 'three-model-grid'){
