@@ -31,10 +31,10 @@ function Get-EditorDeviceProfile([string]$DeviceSerial){
  return @{manifest=$manifest;deviceUuid=$profile.document.Device.UUID}
 }
 
-function Get-EditorActionCoordinates([string]$Manifest,[string]$ActionUuid){
+function Get-EditorActionCoordinates([string]$Manifest,[string]$ActionUuid,[string]$ControllerType='Keypad'){
  $profile=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
  foreach($controller in $profile.Controllers){
-  if($controller.Type -eq 'Keypad' -and $controller.Actions){
+  if($controller.Type -eq $ControllerType -and $controller.Actions){
    $controller.Actions.PSObject.Properties|Where-Object {$_.Value.UUID -eq $ActionUuid}|ForEach-Object Name
   }
  }
