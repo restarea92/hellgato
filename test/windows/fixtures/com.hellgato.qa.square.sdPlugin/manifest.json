@@ -18,6 +18,23 @@
         "Keypad"
       ],
       "UUID": "com.hellgato.qa.square.toggle"
+    },
+    {
+      "Icon": "action",
+      "Name": "Record Dial Rotation",
+      "States": [
+        {
+          "Image": "outline",
+          "ShowTitle": false
+        }
+      ],
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "$A0"
+      },
+      "UUID": "com.hellgato.qa.square.rotate"
     }
   ],
   "Category": "Hellgato QA",
