@@ -422,7 +422,26 @@ try {
    if($observed.Trim() -ne $OfficialBuild){throw "Host changed during launch: $observed"}
    $currentAdapter='mirabox'
    $item=@{id='mirabox';name='Stream Dog N4 Pro';last=9}
-   Prepare-TestModel $item
+   try { Prepare-TestModel $item } catch {
+    $connectionError=$_
+    try {
+     $cfg=Get-Content "$state/runtime-config.json" -Raw | ConvertFrom-Json
+     $runtime=Read-Runtime
+     $status.connectionSnapshot=@{hostConnected=[bool]$runtime.hostConnected;hostRunning=@(Get-Process StreamDeck -ErrorAction SilentlyContinue).Count -gt 0;virtualSessionCount=@($runtime.sessions|Where-Object {$_.settings.selectedDeviceId -eq "virtual:$currentAdapter"}).Count}
+     $out=& $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 2>$null
+     $probeExit=$LASTEXITCODE
+     $result=$out | ConvertFrom-Json
+     $status.preparationDiagnostic=@{ready=$result.ready;exitCode=$probeExit;fields=@($result.PSObject.Properties.Name)}
+     foreach($field in 'status','reason','code','error','message','detail'){
+      $v=$result.$field
+      if($v -is [string] -and $v -match '^[\w .,:()/-]{1,140}$' -and $v -notmatch '[\\/]|[0-9a-f]{20,}'){
+       $status.preparationDiagnostic[$field]=$v
+      }
+     }
+     Save-Status
+    } catch { $status.preparationDiagnostic=@{available=$false};Save-Status }
+    throw $connectionError
+   }
    $serial=Get-SelectedVirtualSerial $currentAdapter
    $status.virtualRegistration='passed';Save-Status
    & "$PSScriptRoot/select-editor-device.ps1" -Name 'Stream Dog N4 Pro' -Evidence $Evidence
