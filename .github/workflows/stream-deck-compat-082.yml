@@ -1,0 +1,70 @@
+name: Stream Deck 6–8 virtual editor compatibility
+on:
+  push:
+    branches: [qa/stream-deck-compat-082]
+    paths:
+      - '.github/workflows/stream-deck-compat-082.yml'
+      - 'test/windows/installed-hga.ps1'
+permissions:
+  contents: read
+jobs:
+  installer:
+    if: github.repository == 'restarea92/hellgato' && github.ref == 'refs/heads/qa/stream-deck-compat-082'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch published Hellgato 0.8.2 installer
+        run: |
+          curl -fL --retry 2 --max-time 120 https://github.com/restarea92/hellgato/releases/download/v0.8.2/Hellgato-0.8.2-Setup.exe -o Hellgato-0.8.2-Setup.exe
+          echo '6efa3f32c35a9fa17edb96f76e2f89c2e1ca8795d9c7201a12d4ca6a3f644f07  Hellgato-0.8.2-Setup.exe' | sha256sum -c -
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hellgato-082-installer
+          path: Hellgato-0.8.2-Setup.exe
+          if-no-files-found: error
+          retention-days: 5
+  virtual-editor:
+    needs: installer
+    name: Stream Deck ${{ matrix.build }}
+    runs-on: windows-2022
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ['6.0.0.17703', '7.0.0.22005', '7.6.0.23012', '8.0.0.24582']
+    env:
+      EXPECTED_PRODUCT_SHA: ${{ github.sha }}
+      OFFICIAL_BUILD: ${{ matrix.build }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: hellgato-082-installer
+          path: dist
+      - name: Verify release installer and run virtual editor smoke test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          $sha = (Get-FileHash -Algorithm SHA256 'dist/Hellgato-0.8.2-Setup.exe').Hash
+          if($sha -ne '6efa3f32c35a9fa17edb96f76e2f89c2e1ca8795d9c7201a12d4ca6a3f644f07'){throw 'Release installer hash mismatch'}
+          $sha | Set-Content evidence/release-installer.sha256
+          foreach($phase in 'official','usbip','hellgato','launch','compat') {
+            ./test/windows/installed-hga.ps1 -SourceRoot . -Evidence evidence -Phase $phase -OfficialBuild $env:OFFICIAL_BUILD
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: virtual-editor-${{ matrix.build }}-${{ github.run_attempt }}
+          path: |
+            evidence/result.json
+            evidence/release-installer.sha256
+            evidence/msi-signature.json
+            evidence/compat-n4-pro-assignment-verified.json
+            evidence/failure-streamdeck.png
+          if-no-files-found: warn
+          retention-days: 14
