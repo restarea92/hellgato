@@ -110,3 +110,4 @@ $status.verifiedKeys=10
 $status.verifiedDialActions=12
 $status.verifiedFrames=$records.Count
 Snapshot 'verified'
+Save-Status

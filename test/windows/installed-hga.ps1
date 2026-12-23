@@ -524,10 +524,23 @@ try {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
  if($PlusBuild){
    Get-Process StreamDeck,HellgatoStreamDog -ErrorAction SilentlyContinue | Format-Table Id,Name,MainWindowHandle
+   foreach($editor in @(Get-Process StreamDeck -ErrorAction SilentlyContinue)){
+    try {
+     $editor.Modules | Where-Object ModuleName -EQ 'version.dll' | Select-Object FileName | Format-Table
+     $map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\Hellgato.Startup.$($editor.Id)",[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+     try {
+      $view=$map.CreateViewAccessor(0,56,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+      try {
+       Write-Host "Startup state=$($view.ReadUInt32(24)) error=$($view.ReadUInt32(28)) feedback=$($view.ReadUInt64(40) -ne 0) descriptor=$($view.ReadUInt64(48) -ne 0)"
+      } finally {$view.Dispose()}
+     } finally {$map.Dispose()}
+    } catch {Write-Warning "Startup state unavailable $($_.Exception.Message)"}
+   }
+   Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object PNPClass -In 'HIDClass','USB' | Format-Table Name,Status,DeviceID -AutoSize
    if($control){
     try{
      $runtime=Read-Runtime
-     $runtime | Select-Object hostConnected,hostTransport,usbAttached,deviceConnected,keyUpdates,touchUpdates,lastError | ConvertTo-Json -Compress | Write-Host
+     $runtime | Select-Object hostConnected,hostTransport,usbAttached,deviceConnected,keyUpdates,touchUpdates,lastError,usbError,modelId | ConvertTo-Json -Compress | Write-Host
      $runtime.warnings | ForEach-Object {Write-Host "Warning $($_.code)"}
     }catch{Write-Warning 'Runtime diagnostics unavailable'}
    }
@@ -536,7 +549,7 @@ try {
     Write-Host "$($_.Name) profiles $(@(Get-ChildItem $_.FullName -Filter '*.sdProfile').Count)"
    }
    Get-ChildItem "$profileRoot/logs" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
-    Get-Content $_.FullName -Tail 500 | Where-Object {$_ -match 'com[.]hellgato[.]qa[.]square|profile.*(error|failed)|device.*(failed|unknown)' -and $_ -notmatch 'token|password|secret|://'} | Select-Object -Last 10 | Write-Host
+    Get-Content $_.FullName -Tail 500 | Where-Object {$_ -match 'com[.]hellgato[.]qa[.]square|profile.*(error|failed)|device|usb|hid|discovery' -and $_ -notmatch 'token|password|secret|://'} | Select-Object -Last 40 | ForEach-Object {Write-Host $_.Substring(0,[Math]::Min(300,$_.Length))}
    }
  }
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
