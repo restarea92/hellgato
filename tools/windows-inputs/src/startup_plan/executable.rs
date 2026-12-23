@@ -31,6 +31,54 @@ fn bytes<const N: usize>(data: &[u8], offset: usize) -> Result<[u8; N]> {
         .context("Truncated PE header")
 }
 
+// Only metadata-linked, contiguous regions are combined. Proximity does not establish ownership.
+fn chained_functions(
+    image: &[u8],
+    records: &[(usize, usize, usize)],
+) -> Result<Vec<(usize, usize)>> {
+    let entries: std::collections::BTreeSet<_> = records.iter().copied().collect();
+    let mut groups: BTreeMap<(usize, usize, usize), Vec<(usize, usize)>> = BTreeMap::new();
+    for &record in records {
+        let mut root = record;
+        let mut visited = std::collections::BTreeSet::new();
+        loop {
+            ensure!(visited.insert(root), "Cyclic chained unwind information");
+            if root.2 == 0 {
+                break;
+            }
+            let header = image
+                .get(root.2..)
+                .context("Unwind information outside image")?;
+            let flags = bytes::<4>(header, 0)?[0] >> 3;
+            if flags & 4 == 0 {
+                break;
+            }
+            ensure!(flags & 3 == 0, "Chained unwind information has a handler");
+            let count = header[2] as usize;
+            let offset = 4 + ((count + 1) & !1) * 2;
+            let parent = (
+                u32::from_le_bytes(bytes(header, offset)?) as usize,
+                u32::from_le_bytes(bytes(header, offset + 4)?) as usize,
+                u32::from_le_bytes(bytes(header, offset + 8)?) as usize,
+            );
+            ensure!(entries.contains(&parent), "Missing chained unwind parent");
+            root = parent;
+        }
+        groups.entry(root).or_default().push((record.0, record.1));
+    }
+    let mut result = Vec::new();
+    for (root, mut parts) in groups {
+        parts.sort_unstable();
+        if parts[0].0 == root.0 && parts.windows(2).all(|p| p[0].1 == p[1].0) {
+            result.push((parts[0].0, parts.last().unwrap().1));
+        } else {
+            result.extend(parts);
+        }
+    }
+    result.sort_unstable();
+    Ok(result)
+}
+
 impl Executable {
     pub fn parse(data: &[u8]) -> Result<Self> {
         ensure!(data.starts_with(b"MZ"), "Missing DOS signature");
@@ -138,10 +186,9 @@ impl Executable {
                     0 < start && start < end && end <= result.image.len(),
                     "Invalid unwind function range"
                 );
-                functions.push((start, end));
+                functions.push((start, end, u32::from_le_bytes(bytes(record, 8)?) as usize));
             }
-            functions.sort_unstable();
-            result.functions = functions;
+            result.functions = chained_functions(&result.image, &functions)?;
         }
         if directories > 1 {
             let address = u32::from_le_bytes(bytes(optional, 120)?) as usize;
@@ -326,6 +373,47 @@ mod tests {
         exe.image.extend(b".?AVESDHW20GBD9901CoraImp@@\0");
         assert!(compatibility::resolve(&exe).is_err());
         Ok(())
+    }
+
+    fn chained_image(parent: (usize, usize, usize)) -> Vec<u8> {
+        let mut image = vec![0; 128];
+        image[64] = 1;
+        image[80] = 1 | (4 << 3);
+        for (index, value) in [parent.0, parent.1, parent.2].into_iter().enumerate() {
+            image[84 + index * 4..88 + index * 4].copy_from_slice(&(value as u32).to_le_bytes());
+        }
+        image
+    }
+
+    #[test]
+    fn unwind_ownership_merges_only_contiguous_linked_regions() -> Result<()> {
+        let parent = (1000, 1020, 64);
+        let image = chained_image(parent);
+        assert_eq!(
+            chained_functions(&image, &[parent, (1020, 1040, 80)])?,
+            [(1000, 1040)]
+        );
+        assert_eq!(
+            chained_functions(&image, &[parent, (1030, 1040, 80)])?,
+            [(1000, 1020), (1030, 1040)]
+        );
+        assert_eq!(
+            chained_functions(&image, &[parent, (1020, 1040, 0)])?,
+            [(1000, 1020), (1020, 1040)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_unwind_links_cannot_establish_ownership() {
+        let parent = (1000, 1020, 64);
+        let child = (1020, 1040, 80);
+        assert!(chained_functions(&chained_image(parent), &[child]).is_err());
+        assert!(chained_functions(&chained_image(child), &[parent, child]).is_err());
+        let mut image = chained_image(parent);
+        image[80] |= 1 << 3;
+        assert!(chained_functions(&image, &[parent, child]).is_err());
+        assert!(chained_functions(&image[..85], &[parent, child]).is_err());
     }
 
     fn fixture() -> Vec<u8> {

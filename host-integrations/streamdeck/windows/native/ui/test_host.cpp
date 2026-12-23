@@ -136,10 +136,10 @@ struct Command {
 void respond(QTcpSocket *socket, int status, const QJsonObject &result) {
     const auto body = QJsonDocument(result).toJson(QJsonDocument::Compact);
     require(socket != nullptr, "mock response still has a client");
+    // Pending-request tests use persistent connections to avoid transport replay.
     socket->write("HTTP/1.1 " + QByteArray::number(status) + (status == 200 ? " OK" : " Rejected") +
-        "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) +
+        "\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nContent-Length: " + QByteArray::number(body.size()) +
         "\r\n\r\n" + body);
-    socket->disconnectFromHost();
 }
 
 class MockBackend {
@@ -165,30 +165,34 @@ public:
             while (auto *socket = server.nextPendingConnection()) {
                 QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, bytes = QByteArray()]() mutable {
                     bytes += socket->readAll();
-                    const auto split = bytes.indexOf("\r\n\r\n");
-                    if (split < 0) return;
-                    const auto headers = bytes.left(split).split('\n');
-                    int length = 0;
-                    QByteArray authorization;
-                    for (const auto &line : headers) {
-                        if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
-                        if (line.toLower().startsWith("authorization:")) authorization = line.mid(14).trimmed();
-                    }
-                    if (bytes.size() < split + 4 + length) return;
-                    const auto requestLine = headers.first().trimmed().split(' ');
-                    if (requestLine.size() != 3) {
-                        respond(socket, 400, {});
-                        return;
-                    }
-                    if (authorization != "Bearer " + token.toUtf8()) {
-                        ++unauthorized;
-                        respond(socket, 401, {});
-                    } else if (requestLine[0] == "GET" && requestLine[1] == stateRoute()) {
-                        respond(socket, 200, state);
-                    } else if (requestLine[0] == "POST" && requestLine[1] == "/control") {
-                        commands.push_back({QJsonDocument::fromJson(bytes.mid(split + 4, length)).object(), socket});
-                    } else {
-                        respond(socket, 404, {});
+                    while (true) {
+                        const auto split = bytes.indexOf("\r\n\r\n");
+                        if (split < 0) return;
+                        const auto headers = bytes.left(split).split('\n');
+                        int length = 0;
+                        QByteArray authorization;
+                        for (const auto &line : headers) {
+                            if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                            if (line.toLower().startsWith("authorization:")) authorization = line.mid(14).trimmed();
+                        }
+                        if (bytes.size() < split + 4 + length) return;
+                        const auto body = bytes.mid(split + 4, length);
+                        bytes.remove(0, split + 4 + length);
+                        const auto requestLine = headers.first().trimmed().split(' ');
+                        if (requestLine.size() != 3) {
+                            respond(socket, 400, {});
+                            return;
+                        }
+                        if (authorization != "Bearer " + token.toUtf8()) {
+                            ++unauthorized;
+                            respond(socket, 401, {});
+                        } else if (requestLine[0] == "GET" && requestLine[1] == stateRoute()) {
+                            respond(socket, 200, state);
+                        } else if (requestLine[0] == "POST" && requestLine[1] == "/control") {
+                            commands.push_back({QJsonDocument::fromJson(body).object(), socket});
+                        } else {
+                            respond(socket, 404, {});
+                        }
                     }
                 });
                 QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -218,11 +222,12 @@ public:
         updateCredentials(backend);
         writeFile(directory.filePath("HellgatoNativeUi.json"), QJsonDocument(QJsonObject{
             {"schemaVersion", 1}, {"runtimeConfig", directory.filePath("runtime.json")}}).toJson());
-        QByteArray lineup(12 + 128 + 112, '\0');
+        QByteArray lineup(12 + 128 + 164, '\0');
         std::memcpy(lineup.data(), "HGLINE1\0", 8);
         lineup[8] = 1;
         std::memcpy(lineup.data() + 12, "SDOG00001", 9);
         lineup[12 + 87] = 1;
+        std::memcpy(lineup.data() + 12 + 128, "HGLAYT3\0", 8);
         writeFile(directory.filePath("HellgatoLineup.bin"), lineup);
     }
 
@@ -304,6 +309,10 @@ public:
 };
 
 void expectBrightness(const Command &command, const QString &serial, int value, bool persist) {
+    if (command.payload["serial"] != serial || command.payload["value"] != value || command.payload["persist"] != persist) {
+        QTextStream(stderr) << "Brightness expected " << serial << ' ' << value << ' ' << persist
+            << ", received " << QJsonDocument(command.payload).toJson(QJsonDocument::Compact) << '\n';
+    }
     require(command.payload["serial"] == serial && command.payload["value"] == value &&
         command.payload["persist"] == persist, "brightness command matches the device, value and persistence");
 }

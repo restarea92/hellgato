@@ -1,0 +1,678 @@
+{
+  "schema": 1,
+  "summary": {
+    "pinnedBuilds": 42,
+    "reportedBuilds": 42,
+    "readyBuilds": 42,
+    "pendingBuilds": 0,
+    "unreportedBuilds": 0,
+    "provenCases": 13,
+    "unprovenReadyCases": 0,
+    "pendingCases": 0,
+    "representativeCases": 13
+  },
+  "cases": [
+    {
+      "id": "case-aecc9eea69e1a799",
+      "state": "ready",
+      "representative": {
+        "version": "6.0.0.17703",
+        "sha256": "3eaacbfcff98a1c7fcbda721fb5ed39207b388bd9e9e712afdf94950297e20bb"
+      },
+      "members": [
+        {
+          "version": "6.0.0.17703",
+          "sha256": "3eaacbfcff98a1c7fcbda721fb5ed39207b388bd9e9e712afdf94950297e20bb"
+        },
+        {
+          "version": "6.0.1.17722",
+          "sha256": "38354591a6408c4362fa86da6409ce706efc17e99f4d481b9d630e704ee37b68"
+        },
+        {
+          "version": "6.0.2.17735",
+          "sha256": "3895c8eb2846e61f0634a99fbc91b0d27b04fa6a6b1123c5334aa991d1b07c6c"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 156,
+        "modelBytes": 48,
+        "pairBytes": 64,
+        "vectorModel": 1,
+        "controllerBytes": 28,
+        "viewArity": 0,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": true,
+        "viewMode": "comparison",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              156,
+              172,
+              204,
+              212
+            ],
+            "derived": true,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-d31a0bd6e0dbd911",
+      "state": "ready",
+      "representative": {
+        "version": "6.0.4.18165",
+        "sha256": "b23c5a58be93e8d3f2a6d40168cd04a9ae9802841ac520207f4e9960c6e1b442"
+      },
+      "members": [
+        {
+          "version": "6.0.4.18165",
+          "sha256": "b23c5a58be93e8d3f2a6d40168cd04a9ae9802841ac520207f4e9960c6e1b442"
+        },
+        {
+          "version": "6.0.5.18168",
+          "sha256": "60b9e310633bab66121d2398b6b3e6c36efc061033ccafb0806b1f49af91c3f0"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 156,
+        "modelBytes": 48,
+        "pairBytes": 40,
+        "vectorModel": 1,
+        "controllerBytes": 28,
+        "viewArity": 0,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": true,
+        "viewMode": "comparison",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              156,
+              172,
+              204,
+              212
+            ],
+            "derived": true,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-f927c12ba9824777",
+      "state": "ready",
+      "representative": {
+        "version": "6.1.0.18521",
+        "sha256": "a50155cc5a62f74ed45c5e70bb2d362c44d56540237d90a26f2cb9f682877e6d"
+      },
+      "members": [
+        {
+          "version": "6.1.0.18521",
+          "sha256": "a50155cc5a62f74ed45c5e70bb2d362c44d56540237d90a26f2cb9f682877e6d"
+        },
+        {
+          "version": "6.2.0.18816",
+          "sha256": "65a2351cb62f43f4995c8507fec55431daac64eab0e0a485cc4107389b9bdc37"
+        },
+        {
+          "version": "6.2.1.18825",
+          "sha256": "20dcb8d3f21180a1e545e7bb4eab4baaaee5ae332d5473bb99b5afe64789142c"
+        },
+        {
+          "version": "6.3.0.18948",
+          "sha256": "7389659cf694f75a44225f3a9c64b242bb4b45546d4a039092fe9b4c498e813e"
+        },
+        {
+          "version": "6.4.0.19687",
+          "sha256": "9f46df5784236d20395e8f9bb566cc719680a8e05ca8b42911144a06a3512260"
+        },
+        {
+          "version": "6.4.1.19697",
+          "sha256": "6dd6b9897f5755e1848078ce721389f6cf052852e8eaf7e85a970441a4d3b518"
+        },
+        {
+          "version": "6.5.0.19904",
+          "sha256": "d22b9da8a2909b879b40de6bf84ee2d552af317a60ce0ac3bc2fcb3bd1a59229"
+        },
+        {
+          "version": "6.5.1.19929",
+          "sha256": "225e14fbdd51a0ed6b9c8624f5b55cf7fa34dc98db991dbf4f5297fd46aebac7"
+        },
+        {
+          "version": "6.5.2.19936",
+          "sha256": "c2250bd404635f7593e0bc605a8b8f20e6d9183f313cde145c630d45952921db"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 48,
+        "pairBytes": 40,
+        "vectorModel": 1,
+        "controllerBytes": 28,
+        "viewArity": 0,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": true,
+        "viewMode": "comparison",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": true,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-7632c08d007ebcae",
+      "state": "ready",
+      "representative": {
+        "version": "6.6.0.20583",
+        "sha256": "a78d282d75c7b620e0388bb45b7a317bf4cf4a4547e6ccd674bc02f482fa5bb9"
+      },
+      "members": [
+        {
+          "version": "6.6.0.20583",
+          "sha256": "a78d282d75c7b620e0388bb45b7a317bf4cf4a4547e6ccd674bc02f482fa5bb9"
+        },
+        {
+          "version": "6.6.1.20596",
+          "sha256": "131733817098ae12fc8ee62a35715bffa5bcd11047dfff0844f3ce0d699b0436"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 48,
+        "pairBytes": 40,
+        "vectorModel": 1,
+        "controllerBytes": 80,
+        "viewArity": 0,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": true,
+        "innerMapConstructor": true,
+        "viewMode": "comparison",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": true,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-81976a9f9942b43f",
+      "state": "ready",
+      "representative": {
+        "version": "6.7.0.20977",
+        "sha256": "b05c688ac2964673ffcb86d16e50b7bba2fd3ce7940b3bd9800206e0cb0117e0"
+      },
+      "members": [
+        {
+          "version": "6.7.0.20977",
+          "sha256": "b05c688ac2964673ffcb86d16e50b7bba2fd3ce7940b3bd9800206e0cb0117e0"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 48,
+        "pairBytes": 80,
+        "vectorModel": 1,
+        "controllerBytes": 80,
+        "viewArity": 2,
+        "insertionKind": 1,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": true,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": true,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-858c38471c959958",
+      "state": "ready",
+      "representative": {
+        "version": "6.7.1.20984",
+        "sha256": "f0a782596167fc0148204c9ea5eb02945eeec3b548ebc008c5ebb62fc123e4e5"
+      },
+      "members": [
+        {
+          "version": "6.7.1.20984",
+          "sha256": "f0a782596167fc0148204c9ea5eb02945eeec3b548ebc008c5ebb62fc123e4e5"
+        },
+        {
+          "version": "6.7.2.20986",
+          "sha256": "940d327687952a5c6cde1b6efe2802f8f0c6db6a42f2e3e03b29b2079c485c46"
+        },
+        {
+          "version": "6.7.3.21005",
+          "sha256": "4b4745f5c1056b43a59c4f1d3a80863fe882c55e62e1db0b74026b5330937417"
+        },
+        {
+          "version": "6.8.0.21252",
+          "sha256": "dbbf4186509c38cfd4731b328b6f0befab5617b21ca24eae4e54618ded4b17c7"
+        },
+        {
+          "version": "6.8.1.21263",
+          "sha256": "c5520d6d75e89bab94e3f6a0553476b7a925e80ae8ddfe065012850f47632712"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 48,
+        "pairBytes": 80,
+        "vectorModel": 1,
+        "controllerBytes": 80,
+        "viewArity": 2,
+        "insertionKind": 1,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": true,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-44feb74aab8073b3",
+      "state": "ready",
+      "representative": {
+        "version": "6.9.0.21694",
+        "sha256": "9440b9926face7835d885a842beb7b1dfb15820e9b2de1fed8d303f55157a27e"
+      },
+      "members": [
+        {
+          "version": "6.9.0.21694",
+          "sha256": "9440b9926face7835d885a842beb7b1dfb15820e9b2de1fed8d303f55157a27e"
+        },
+        {
+          "version": "6.9.1.21711",
+          "sha256": "60a42278bb2029bbdf4f6f5a307c9ca2c74ba7ef3af623dbf1167ade3263c14a"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 2,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-e20a5fbc9489831d",
+      "state": "ready",
+      "representative": {
+        "version": "7.0.0.22005",
+        "sha256": "76eaf1e509f5e6055a5037c9d629a376890d4ed97848ec66e5968ca5964b1905"
+      },
+      "members": [
+        {
+          "version": "7.0.0.22005",
+          "sha256": "76eaf1e509f5e6055a5037c9d629a376890d4ed97848ec66e5968ca5964b1905"
+        },
+        {
+          "version": "7.0.1.22055",
+          "sha256": "89fd1b81704e923fcf14984b9dbaed75fcd2361d81027b8a4b5692b1ced3279e"
+        },
+        {
+          "version": "7.0.2.22062",
+          "sha256": "3b96cf9d08aa232c5ec708782110ceb1346ad2692be4fa09f130a29e1eb81400"
+        },
+        {
+          "version": "7.0.3.22071",
+          "sha256": "b7d8746f2857b8215c0c44684af4160ad61de01ff4c818b0de8969fa2296620c"
+        }
+      ],
+      "contract": {
+        "splitGui": 1,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": false,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-00472a46fd7d0418",
+      "state": "ready",
+      "representative": {
+        "version": "7.1.0.22321",
+        "sha256": "9a96941aa54e862fb7eb8f4c5b7acef6338975cd99d9b64b22213d0fd12072c5"
+      },
+      "members": [
+        {
+          "version": "7.1.0.22321",
+          "sha256": "9a96941aa54e862fb7eb8f4c5b7acef6338975cd99d9b64b22213d0fd12072c5"
+        },
+        {
+          "version": "7.1.1.22340",
+          "sha256": "b9f32905574f4fd69e9abe7a4012ed4161be7f6ada3095e61890c4465eaffbbb"
+        },
+        {
+          "version": "7.2.0.22454",
+          "sha256": "5b9c518069cb3bbfe7e26aaa061263aa29c671b08cc76e063b4653c871d32a91"
+        },
+        {
+          "version": "7.2.1.22472",
+          "sha256": "92446343a4d78990d36a6f1d791c5e5da040c400dfb9d8fffdf379b5f328b224"
+        },
+        {
+          "version": "7.3.0.22599",
+          "sha256": "ab0d239efd93a2647e935cd1d2c3be40ee464e44ceb4e3a04c6b18b1c5511f7c"
+        },
+        {
+          "version": "7.3.1.22604",
+          "sha256": "8381fae03a2b81c763674d2b5f660e46a06d7f53d4499ea266f7d26f33e6d9de"
+        },
+        {
+          "version": "7.4.0.22712",
+          "sha256": "e098bd3af85c94df6f2682f2d90e065cc3b4ec6ec8dc534493957d6f927adcd8"
+        }
+      ],
+      "contract": {
+        "splitGui": 0,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": true,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              164,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 4,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-1de1a75c93220292",
+      "state": "ready",
+      "representative": {
+        "version": "7.4.1.22720",
+        "sha256": "09aac1bc8a0f76b0c4f94e49e413d3a0f53aba16119782c20dfbbb5102fb1a35"
+      },
+      "members": [
+        {
+          "version": "7.4.1.22720",
+          "sha256": "09aac1bc8a0f76b0c4f94e49e413d3a0f53aba16119782c20dfbbb5102fb1a35"
+        },
+        {
+          "version": "7.4.2.22730",
+          "sha256": "a88c68c57aa3a862c8bcfb39a45fa147be4f1d265641dda446ba86ebbe621aaf"
+        }
+      ],
+      "contract": {
+        "splitGui": 0,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": true,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              168,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 4,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-862978193cd34255",
+      "state": "ready",
+      "representative": {
+        "version": "7.5.0.22885",
+        "sha256": "285dd1d268be7533e8c44b416c9d6e7a0dec33872ff7edb21d07cd49b3d07324"
+      },
+      "members": [
+        {
+          "version": "7.5.0.22885",
+          "sha256": "285dd1d268be7533e8c44b416c9d6e7a0dec33872ff7edb21d07cd49b3d07324"
+        },
+        {
+          "version": "7.6.0.23012",
+          "sha256": "2963df27b13f97e5736e3f931348d89d2f693109f3cb9dc3c9899300e35ea9e3"
+        },
+        {
+          "version": "7.6.1.23033",
+          "sha256": "d9487481d42e5c8d13254c813d5c80158fb58d77c37e8c89036549f3aae38618"
+        }
+      ],
+      "contract": {
+        "splitGui": 0,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "legacy",
+        "guiWrapper": true,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              168,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-6436ba11f4938c2f",
+      "state": "ready",
+      "representative": {
+        "version": "7.5.1.22901",
+        "sha256": "9b2e3d0069052f18f372b9c9aea46e925cb463acba443a1075e68ec5648f769d"
+      },
+      "members": [
+        {
+          "version": "7.5.1.22901",
+          "sha256": "9b2e3d0069052f18f372b9c9aea46e925cb463acba443a1075e68ec5648f769d"
+        }
+      ],
+      "contract": {
+        "splitGui": 0,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": true,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              168,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-d337c9d2ad8dfb70",
+      "state": "ready",
+      "representative": {
+        "version": "8.0.0.24582",
+        "sha256": "cb4d731197280a612df9afeffbade97dd2fcab38d02e2c1f8a4cf05ae84c13dc"
+      },
+      "members": [
+        {
+          "version": "8.0.0.24582",
+          "sha256": "cb4d731197280a612df9afeffbade97dd2fcab38d02e2c1f8a4cf05ae84c13dc"
+        }
+      ],
+      "contract": {
+        "splitGui": 0,
+        "gridOffset": 148,
+        "modelBytes": 88,
+        "pairBytes": 80,
+        "vectorModel": 0,
+        "controllerBytes": 80,
+        "viewArity": 1,
+        "insertionKind": 0,
+        "route": "independent",
+        "guiWrapper": true,
+        "innerMapConstructor": false,
+        "viewMode": "factory",
+        "staticRange": true,
+        "physical": [
+          {
+            "offsets": [
+              148,
+              168,
+              196,
+              204
+            ],
+            "derived": false,
+            "inline": 0,
+            "interleaved": true
+          }
+        ]
+      }
+    }
+  ]
+}

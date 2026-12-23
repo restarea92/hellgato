@@ -1,0 +1,105 @@
+{
+  "conflictingNormalizedShapes": 2,
+  "examples": 1248,
+  "uniqueExamples": 683,
+  "versions": 42,
+  "trainingExamples": 930,
+  "excludedTrainingGroups": [
+    "6.0",
+    "6.3",
+    "6.6",
+    "7.1",
+    "8.0"
+  ],
+  "trainingSeconds": 0.8775578000004316,
+  "sourceDigest": "91cded5e40acdc74a4d7b4fbe1e0b648dc7f725105ac254722b296f579412fc1",
+  "modelBytes": 122821,
+  "cpu": "Intel Core i5-12400F",
+  "modelSha256": "98aed941a1743153c3c49d63da0710a1110493ba3c6397a8fa1b6fedf3ebd7aa",
+  "labelsSha256": "0c4c29dc43cf6ffec156e3c2537d18d4d76b5500abb6e09987715755c567177b",
+  "evaluationLabelsSha256": "52a5c1b3857a133c7088a507498a72761c3e69930ed90a6d9dc50b52ab9502cf",
+  "fullIdentityPools": {
+    "reservedGroups": [
+      "6.0",
+      "6.3",
+      "6.6",
+      "7.1",
+      "8.0"
+    ],
+    "allPools": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "reservedBefore": {
+      "queries": 11,
+      "top1": 3,
+      "top3": 11,
+      "meanRank": 2
+    },
+    "reservedAfter": {
+      "queries": 11,
+      "top1": 11,
+      "top3": 11,
+      "meanRank": 1
+    },
+    "reservedAfterDeduplicated": {
+      "queries": 11,
+      "top1": 3,
+      "top3": 11,
+      "meanRank": 2
+    },
+    "baselineMinorHoldout": {
+      "queries": 42,
+      "top1": 26,
+      "top3": 42,
+      "meanRank": 1.6428571428571428
+    },
+    "baselineMinorHoldoutDeduplicated": {
+      "queries": 42,
+      "top1": 26,
+      "top3": 42,
+      "meanRank": 1.6428571428571428
+    },
+    "baselineOldRefreshFamilyHoldout": {
+      "queries": 16,
+      "top1": 0,
+      "top3": 16,
+      "meanRank": 2.6875
+    },
+    "enhancedMinorHoldout": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "enhancedMinorHoldoutDeduplicated": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "enhancedOldRefreshFamilyHoldout": {
+      "queries": 16,
+      "top1": 0,
+      "top3": 16,
+      "meanRank": 2.6875
+    }
+  },
+  "portableInference": {
+    "queries": 42,
+    "top1": 42,
+    "top3": 42,
+    "milliseconds": 139.2167,
+    "millisecondsPerQuery": 3.3146833333333334,
+    "heapBytes": 32599640
+  },
+  "rustParity": {
+    "executables": 42,
+    "canonicalMetadataMatches": 42,
+    "completeViewTokenMatches": 42
+  },
+  "scope": "Function candidate ordering only. Semantic validation and native preparation establish compatibility.",
+  "fixtureSha256": "8c2959971a6fc6ede0908433dadfed14050f0cb1d02c09880572e6f8b291d838"
+}

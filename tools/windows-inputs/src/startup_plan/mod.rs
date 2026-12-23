@@ -2,6 +2,8 @@ mod compatibility;
 mod executable;
 mod feedback;
 mod lineup;
+mod local_model;
+mod retrieval;
 
 use anyhow::{ensure, Context, Result};
 use executable::Executable;
@@ -12,23 +14,106 @@ use std::{fs, path::Path};
 const IMAGE_SENTINEL: u64 = 0x111100000000;
 const ALLOCATION_SENTINEL: u64 = 0x222200000000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveryIssue {
+    Missing,
+    Ambiguous,
+    Incompatible,
+}
+
+impl std::fmt::Display for DiscoveryIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "Insufficient evidence",
+            Self::Ambiguous => "Ambiguous matches",
+            Self::Incompatible => "Incompatible layout",
+        })
+    }
+}
+
+impl std::error::Error for DiscoveryIssue {}
+
+pub fn discovery_issue(error: &anyhow::Error) -> DiscoveryIssue {
+    error
+        .downcast_ref::<DiscoveryIssue>()
+        .copied()
+        .unwrap_or(DiscoveryIssue::Missing)
+}
+
 pub fn discover_lineup(data: &[u8], key_only: bool) -> Result<[u32; lineup::FIELD_COUNT]> {
     lineup::resolve(&Executable::parse(data)?, key_only)
+}
+
+pub type Registration = [u32; lineup::FIELD_COUNT];
+
+pub fn select_plan(
+    data: &[u8],
+    legacy: Result<Vec<u8>>,
+    key_only: Option<bool>,
+) -> Result<(Vec<u8>, Option<Registration>, &'static str)> {
+    let rebuilding = legacy.is_err();
+    let primary = legacy.and_then(|plan| {
+        let fields = key_only
+            .map(|keys| discover_lineup(data, keys))
+            .transpose()?;
+        Ok((plan, fields, "legacy"))
+    });
+    // Never mix a legacy plan with fields from another discovery path.
+    match primary {
+        Err(error)
+            if key_only == Some(false)
+                && (rebuilding || error.is::<DiscoveryIssue>())
+                && discovery_issue(&error) == DiscoveryIssue::Missing =>
+        {
+            independent_plan(data, false)
+                .map(|(plan, fields, route)| (plan, Some(fields), route))
+                .map_err(|detail| {
+                    let message = format!("Device registry: {detail}. Legacy layout: {error}");
+                    detail.context(message)
+                })
+        }
+        other => other,
+    }
 }
 
 pub fn independent_plan(
     data: &[u8],
     key_only: bool,
-) -> Result<(Vec<u8>, [u32; lineup::FIELD_COUNT])> {
+) -> Result<(Vec<u8>, Registration, &'static str)> {
     ensure!(
         !key_only,
         "Independent registry requires a verified key-only factory for XL"
     );
     let exe = Executable::parse(data)?;
-    let fields = lineup::independent::resolve(&exe)?;
+    let (fields, assisted) = resolve_plus(&exe)?;
+    let plan = encode_independent_plan(data, &exe, fields)?;
+    Ok((
+        plan,
+        fields,
+        if assisted { "assisted" } else { "independent" },
+    ))
+}
+
+fn resolve_plus(exe: &Executable) -> Result<(Registration, bool)> {
+    match lineup::independent::resolve(exe) {
+        Ok(fields) => Ok((fields, false)),
+        Err(error) if discovery_issue(&error) == DiscoveryIssue::Missing => {
+            let hints = retrieval::Hints::infer(exe)?;
+            lineup::independent::discover(exe, Some(&hints))
+                .map(|(fields, _)| (fields, true))
+                .map_err(|detail| {
+                    let message = format!("First search: {error}. Role hints: {detail}");
+                    detail.context(message)
+                })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn encode_independent_plan(data: &[u8], exe: &Executable, fields: Registration) -> Result<Vec<u8>> {
     let mut output = b"HGSTART1".to_vec();
     for value in [
-        2,
+        3,
         exe.image_size,
         exe.timestamp,
         exe.entrypoint,
@@ -49,6 +134,21 @@ pub fn independent_plan(
         );
         guards.insert((start, end));
     }
+    for index in [24, 27] {
+        let at = fields[index] as usize;
+        if at == 0 {
+            continue;
+        }
+        if let Ok(range) = exe.function(at) {
+            guards.insert(range);
+        } else {
+            ensure!(
+                exe.section(at, true, false) && exe.section(at + 15, true, false),
+                "Hint target outside executable code"
+            );
+            guards.insert((at, at + 16));
+        }
+    }
     number(&mut output, guards.len())?;
     for (start, end) in guards {
         number(&mut output, start)?;
@@ -62,7 +162,33 @@ pub fn independent_plan(
     for field in fields {
         output.extend(field.to_le_bytes());
     }
-    Ok((output, fields))
+    Ok(output)
+}
+
+pub fn normalized_function(data: &[u8], rva: usize) -> Result<Value> {
+    let exe = Executable::parse(data)?;
+    let (start, end) = exe.function(rva)?;
+    ensure!(start == rva, "Candidate is not a function entry");
+    Ok(json!({"start":start,"end":end,"tokens":local_model::tokens(&exe,start,end)}))
+}
+
+pub fn report(data: &[u8]) -> Result<Value> {
+    let exe = Executable::parse(data)?;
+    let selected = select_plan(data, build(data).map(|(plan, _)| plan), Some(false));
+    let physical = lineup::independent::size_evidence(&exe, b"ESDHW20GBD9901Imp").ok();
+    let result = match selected {
+        Ok((_, fields, route)) => {
+            json!({"ready":true,"fields":fields,"route":route})
+        }
+        Err(error) => {
+            json!({"ready":false,"issue":discovery_issue(&error).to_string(),"reason":error.to_string()})
+        }
+    };
+    Ok(
+        json!({"result":result,"physical":physical,"sha256":format!("{:x}",Sha256::digest(data)),
+        "functionRangesCount":exe.functions.len(),
+        "functionRangesHash":format!("{:x}",Sha256::digest(exe.functions.iter().flat_map(|&(a,b)|[a as u32,b as u32]).flat_map(u32::to_le_bytes).collect::<Vec<_>>()))}),
+    )
 }
 
 struct Guard {
@@ -285,5 +411,9 @@ pub fn fixture(data: &[u8]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+#[cfg(test)]
+mod corpus;
+#[cfg(test)]
+pub(crate) use corpus::rows as corpus_rows;
 #[cfg(test)]
 mod tests;

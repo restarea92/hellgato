@@ -27,18 +27,39 @@ needed. Its grid and image-size field signatures are checked before use. The vie
 hook delegates to the original host factory with the XL identity for key-only
 models, preserving the host's own view allocation and constructor selection.
 
-`HGLAYT2` carries the existing fourteen Plus fields and four optional key-only
-fields, bound to the executable SHA-256. Old layout trailers are rejected so an
-old worker cannot supply an incomplete plan to the new proxy. GUI changes apply
-to cloned descriptors and coordinates; the key-only path verifies that those
-allocations do not alias the original XL model.
+`HGLAYT3` carries 31 fields in a 164-byte trailer, including the executable
+SHA-256. The fields describe verified function roles, container representation,
+insertion convention, controller stride, grid offset and view delegation mode.
+Old layout trailers are rejected so an old worker cannot supply an incomplete
+registration contract. GUI changes apply to cloned descriptors and coordinates;
+the key-only path verifies that those allocations do not alias the original XL model.
 
-When the reference plan cannot be rebuilt, Plus-only lineups can use an independent registry plan. The worker follows model identifiers, checks the device class and the four size assignments, and verifies the USB and GUI registration ranges. It rejects ambiguous candidates. The native loader checks the host hash, guarded functions and matching lineup fields before registration. Schema 2 contains no legacy feedback patches. Key-only layouts still need their own verified factory.
+Plus-only lineups can use an independent registry plan when the reference plan or its registration lacks evidence. The worker follows model identifiers, checks the device class and four size assignments, and verifies model, USB, GUI and view relationships. CPU model hints order candidates; deterministic checks authorize them. The native loader checks the host hash, guarded functions and matching lineup fields before registration. Schema 3 contains the complete 31-field contract and no legacy feedback patches. Key-only layouts still need their own verified factory. See the [Windows build comparison](../../../../../docs/compatibility/stream-deck-plus.md).
 
-Set `HELLGATO_TEST_EXE_760` and `HELLGATO_TEST_EXE_800` to local copies of the official executables before running `cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml` to compare both builds. Changes to object layout, calling conventions or the view factory entry may still require an update.
+The native model handler supports vector and inline maps with 40-, 64- and 80-byte
+pair representations. GUI handling supports 28-byte scalar controllers and
+80-byte controllers with coordinate vectors. Single-insert calls retain their
+original result buffer and return value. One/two-argument view factories delegate
+to the original code through a verified position-independent prefix. Older inline
+view selection intercepts only the identity comparison and retains the surrounding
+refresh method. These are observed contracts, not a guarantee for unknown ABIs.
 
-Both official 7.6.0.23012 and 7.6.1.23033 executables passed discovery checks.
-This does not verify installed-editor or physical-device behavior. For the 4×4
+Run the native processing fixtures, including concurrent comparison hooks and rollback:
+
+```powershell
+cargo run --release --locked --manifest-path tools/windows-inputs/Cargo.toml -- --native-startup --lineup-trial --test
+```
+
+The additional ABI fixture executes the real native handlers against MSVC containers
+and assembly call sites. It verifies all three payload representations, both model
+containers and grid offsets, both GUI controller layouts, preserved insertion
+arguments/results, view delegation and 400 concurrent identity comparisons. Results
+are saved under `work/build-native-startup/abi-fixture/fixture-results.json`.
+
+All 42 pinned 6.0 through 8.0 executables passed discovery and isolated preparation,
+grouped into 13 contracts. Run `node test/windows/compatibility.mjs` for the reusable
+representative suite, or add `--full` for every pinned binary. These checks do not
+verify all installed editors or physical devices. For the 4×4
 installed-editor check, run `test/windows/installed-hga.ps1` with the
 `square-plugin` or `square-folder` acceptance variant; `touch-plugin` deliberately
 skips that phase and must not be reported as a keypad pass.

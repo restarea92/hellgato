@@ -764,12 +764,16 @@ extern "C" __declspec(dllexport) DWORD WINAPI HellgatoInitializePrepared(void *a
     auto settings = QJsonDocument::fromJson(file.readAll()).object();
     if (settings["schemaVersion"].toInt() != 1 || !QDir::isAbsolutePath(settings["runtimeConfig"].toString())) return 3;
     QFile lineup(QFileInfo(path).dir().filePath("HellgatoLineup.bin"));
-    if (!lineup.open(QIODevice::ReadOnly) || lineup.size() > 12 + 65534 * 128 + 112) return 3;
+    if (!lineup.open(QIODevice::ReadOnly) || lineup.size() > 12 + 65534 * 128 + 164) return 3;
     const auto bytes = lineup.readAll();
     if (bytes.size() < 124 || bytes.left(8) != QByteArray("HGLINE1\0", 8)) return 3;
     quint32 count = 0;
     std::memcpy(&count, bytes.constData() + 8, sizeof(count));
-    if (count > 65534 || bytes.size() != 12 + count * 128 + 112) return 3;
+    if (count > 65534) return 3;
+    const auto trailer = 12 + count * 128;
+    const bool legacy = bytes.size() == trailer + 112 && bytes.mid(trailer, 8) == QByteArray("HGLAYT2\0", 8);
+    const bool current = bytes.size() == trailer + 164 && bytes.mid(trailer, 8) == QByteArray("HGLAYT3\0", 8);
+    if (!legacy && !current) return 3;
     QJsonObject models;
     for (quint32 index = 0; index < count; ++index) {
         const auto record = bytes.mid(12 + index * 128, 128);

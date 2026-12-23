@@ -1,10 +1,21 @@
+mod flow;
+mod hinted_gui;
+mod hinted_model;
+mod hinted_registry;
+mod hinted_view;
 pub(super) mod independent;
+mod prologue;
 
 use super::{compatibility::unique, executable::Executable, hex};
 use anyhow::{ensure, Context, Result};
 use regex::bytes::{Regex, RegexBuilder};
 
-pub const FIELD_COUNT: usize = 18;
+pub const FIELD_COUNT: usize = 31;
+
+pub fn profile(fields: &mut [u32; FIELD_COUNT]) {
+    // Split GUI copy, grid offset, static record bytes, map pair bytes, vector model, controller bytes, map constructor, view arity.
+    fields[18..].copy_from_slice(&[0, 0x94, 0x58, 0x50, 0, 0x50, 0, 1, 0, 0, 0, 0, 0]);
+}
 
 fn pattern(source: &str) -> Regex {
     RegexBuilder::new(source)
@@ -116,12 +127,16 @@ pub fn resolve(exe: &Executable, key_only: bool) -> Result<[u32; FIELD_COUNT]> {
         .first()
         .context("GUI registry insert missing")?;
     ensure!(
-        gui_insert - gui_ctor < 0x1000
-            && gui_insert_candidates
-                .get(1)
-                .is_none_or(|&next| next - gui_insert >= 0x200),
-        "GUI registry insert is ambiguous"
+        gui_insert - gui_ctor < 0x1000,
+        "GUI registry insert outside verified range"
     );
+    if gui_insert_candidates
+        .get(1)
+        .is_some_and(|&next| next - gui_insert < 0x200)
+    {
+        return Err(anyhow::Error::new(super::DiscoveryIssue::Ambiguous)
+            .context("GUI registry insert is ambiguous"));
+    }
     let model_map_ctor = unique(
         exe.locations(&hex("48894c2408534883ec300f29742420"))
             .filter(|&at| exe.function(at).is_ok_and(|(start, _)| start == at)),
@@ -179,6 +194,26 @@ pub fn resolve(exe: &Executable, key_only: bool) -> Result<[u32; FIELD_COUNT]> {
     for (slot, value) in output.iter_mut().zip(fields) {
         *slot = u32::try_from(value).context("Lineup RVA exceeds u32")?;
     }
+    profile(&mut output);
+    let (_, registration_end) = exe.function(model_registration)?;
+    let calls = flow::calls(exe, model_registration, registration_end)?;
+    let call = calls
+        .iter()
+        .find(|c| c.site == lineup_gate)
+        .context("Missing model range arguments")?;
+    let [Some(flow::Value::Address(begin)), Some(flow::Value::Address(end))] = call.args[1..3]
+    else {
+        anyhow::bail!("Unverified model registration range");
+    };
+    ensure!(
+        begin <= plus_model
+            && plus_model < end
+            && (plus_model - begin).is_multiple_of(0x58)
+            && (end - begin).is_multiple_of(0x58),
+        "Model registration range does not contain Plus"
+    );
+    output[29] = u32::try_from(begin)?;
+    output[30] = u32::try_from(end)?;
     Ok(output)
 }
 
@@ -264,7 +299,7 @@ mod tests {
             assert_eq!(resolve(&executable, false)?[..14], expected);
             let keys = resolve(&executable, true)?;
             assert_eq!(keys[..14], expected);
-            assert!(keys[14..].iter().all(|value| *value != 0));
+            assert!(keys[14..18].iter().all(|value| *value != 0));
             let (gui_start, gui_end) = executable.function(expected[1] as usize)?;
             let factory = keys[16] as usize;
             let (_, end) = executable.function(factory)?;

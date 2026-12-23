@@ -202,62 +202,38 @@ pub fn prepare_bundled_layout_with_ui(
             "Bundled layout and configured host digest disagree",
         ));
     }
-    let mut resolved = None;
+    use crate::startup_plan;
     let input = lineup.map(read).transpose()?;
-    let discovered = if reference_hex == host_digest {
-        bundled.clone()
+    let key_only = input.as_deref().map(lineup_needs_key_only).transpose()?;
+    let legacy = if reference_hex == host_digest {
+        Ok(bundled.clone())
     } else {
-        match crate::startup_plan::build(&image) {
-            Ok((bytes, metadata)) => {
-                if metadata["sha256"] != host_digest {
-                    return Err(HostError::new(
-                        "HOST_IDENTITY",
-                        "Discovered plan does not match the host",
-                    ));
-                }
-                bytes
+        match startup_plan::build(&image) {
+            Ok((_, metadata)) if metadata["sha256"] != host_digest => {
+                return Err(HostError::new(
+                    "HOST_IDENTITY",
+                    "Discovered plan does not match the host",
+                ));
             }
-            Err(error) => {
-                let independent = if let Some(bytes) = &input {
-                    Some(crate::startup_plan::independent_plan(
-                        &image,
-                        lineup_needs_key_only(bytes)?,
-                    ))
-                } else {
-                    None
-                };
-                match independent {
-                    Some(Ok((plan, fields))) => {
-                        resolved = Some(fields);
-                        plan
-                    }
-                    other => {
-                        let reason = match other {
-                            Some(Err(detail)) => {
-                                format!("Device registry: {detail}. Legacy layout: {error}")
-                            }
-                            _ => error.to_string(),
-                        };
-                        let comparison = crate::layout_compatibility::check(&image, &bundled)?;
-                        return Ok(json!({"prepared":false,"changed":false,
-                            "layoutCompatibility":{"matched":comparison.matched,"total":comparison.total},
-                            "discoveryError":reason}));
-                    }
-                }
-            }
+            result => result.map(|(bytes, _)| bytes),
+        }
+    };
+    let (discovered, resolved, route) = match startup_plan::select_plan(&image, legacy, key_only) {
+        Ok(result) => result,
+        Err(error) => {
+            let issue = startup_plan::discovery_issue(&error);
+            let comparison = crate::layout_compatibility::check(&image, &bundled)?;
+            return Ok(json!({"prepared":false,"changed":false,
+                "layoutCompatibility":{"matched":comparison.matched,"total":comparison.total},
+                "discoveryStatus":issue.to_string(),
+                "discoveryError":format!("{issue}. {error}")}));
         }
     };
     let lineup_bytes = input
         .map(|mut bytes| {
-            lineup_end(&bytes, 0)?;
-            let fields = match resolved {
-                Some(fields) => fields,
-                None => {
-                    crate::startup_plan::discover_lineup(&image, lineup_needs_key_only(&bytes)?)
-                        .map_err(|error| HostError::new("HOST_LAYOUT", error.to_string()))?
-                }
-            };
-            bytes.extend_from_slice(b"HGLAYT2\0");
+            let fields = resolved
+                .ok_or_else(|| HostError::new("HOST_LAYOUT", "Missing device registration"))?;
+            bytes.extend_from_slice(b"HGLAYT3\0");
             bytes.extend_from_slice(&Sha256::digest(&image));
             for field in fields {
                 bytes.extend_from_slice(&field.to_le_bytes());
@@ -265,7 +241,7 @@ pub fn prepare_bundled_layout_with_ui(
             Ok(bytes)
         })
         .transpose()?;
-    let result = prepare_bytes_with_assets(
+    let mut result = prepare_bytes_with_assets(
         executable,
         &host_digest,
         read(proxy)?,
@@ -279,6 +255,7 @@ pub fn prepare_bundled_layout_with_ui(
             result?;
         }
     }
+    result["discoveryRoute"] = json!(route);
     Ok(result)
 }
 
@@ -412,8 +389,8 @@ fn prepare_bytes_with_assets(
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        let end = lineup_end(bytes, 112)?;
-        if &bytes[end..end + 8] != b"HGLAYT2\0"
+        let end = lineup_end(bytes, 164)?;
+        if &bytes[end..end + 8] != b"HGLAYT3\0"
             || bytes[end + 8..end + 40] != Sha256::digest(&read(executable)?)[..]
         {
             return Err(HostError::new(
@@ -864,6 +841,53 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires local Windows release files"]
+    fn prepare_plus_corpus() {
+        let root = PathBuf::from(std::env::var_os("HELLGATO_CORPUS").unwrap());
+        let reference = fs::read(root.join("7.6.0.23012.exe")).unwrap();
+        let (bundle, _) = crate::startup_plan::build(&reference).unwrap();
+        let expected = digest(&reference);
+        let mut records = lineup(1);
+        records[12 + 86] = 4;
+        for row in crate::startup_plan::corpus_rows().unwrap() {
+            let version = row.version;
+            let hash = row.sha256;
+            let route = row.route;
+            let install = Installation::new();
+            let plan = install.root.0.join("plan");
+            let config = install.root.0.join("lineup");
+            fs::copy(root.join(format!("{version}.exe")), &install.executable).unwrap();
+            assert_eq!(digest(&fs::read(&install.executable).unwrap()), hash);
+            fs::write(&plan, &bundle).unwrap();
+            fs::write(&config, &records).unwrap();
+            let result = prepare_bundled_layout(
+                &install.executable,
+                &expected,
+                &install.root.0.join("proxy"),
+                &plan,
+                Some(&config),
+            )
+            .unwrap();
+            let ready = matches!(route, "legacy" | "independent");
+            assert_eq!(result["prepared"], ready, "{version}: {result}");
+            if ready {
+                assert_eq!(result["discoveryRoute"], route, "{version}");
+                assert_eq!(install.receipt()["executableSha256"], hash);
+                assert_eq!(fs::read(install.folder.join(DLL)).unwrap(), PROXY);
+                assert!(install.folder.join(LINEUP).is_file());
+            } else {
+                assert_eq!(result["changed"], false);
+                assert_eq!(fs::read_dir(&install.folder).unwrap().count(), 2);
+            }
+            assert_eq!(digest(&fs::read(&install.executable).unwrap()), hash);
+            assert_eq!(
+                fs::read(install.folder.join("profile.json")).unwrap(),
+                PROFILE
+            );
+        }
+    }
+
+    #[test]
     fn lineup_validation_requires_complete_records_and_identifies_key_only_devices() {
         let mut records = lineup(2);
         records[12 + 86] = 4;
@@ -893,9 +917,9 @@ mod tests {
         install.prepare().unwrap();
         let path = install.root.0.join("lineup");
         let mut reviewed = lineup(0);
-        reviewed.extend(b"HGLAYT2\0");
+        reviewed.extend(b"HGLAYT3\0");
         reviewed.extend(Sha256::digest(EDITOR));
-        reviewed.resize(reviewed.len() + 72, 0);
+        reviewed.resize(reviewed.len() + 124, 0);
         let prepare = || {
             prepare_with_lineup(
                 &install.executable,
