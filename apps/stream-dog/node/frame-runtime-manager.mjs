@@ -97,6 +97,7 @@ export class FrameRuntimeManager {
   #config; #preview; #settings; #registry; #supervisor; #devices = []; #adapters = [];
   #checkUsbClient;
   #syncHost;
+  #hostPrepared;
   #sessionState = null; #operations = Promise.resolve(); #createSession; #discover; #hostIdentity; #closing = false;
   #children = new Map();
   #hostWarnings = [];
@@ -110,11 +111,12 @@ export class FrameRuntimeManager {
   #frameSequence = 0;
   #streamOwner;
   constructor(config, { preview, createSession, discover, adapterRegistry, checkUsbClient,
-    prepareHost = prepareHostLineups, syncHost } = {}, savedSettings) {
+    prepareHost = prepareHostLineups, syncHost, hostPrepared } = {}, savedSettings) {
     if (config.hostTransport !== undefined && !['usb', 'network'].includes(config.hostTransport)) throw new Error('Unknown Stream Deck transport');
     this.#config = config; this.#preview = preview; this.#createSession = createSession; this.#discover = discover;
     this.#checkUsbClient = checkUsbClient;
     const hasPreparedLineups = createHostLineupVerifier(config);
+    this.#hostPrepared = hostPrepared ?? (() => hasPreparedLineups(encodeLineups(this.#registry.availableAdapters())));
     let hostOperation = Promise.resolve();
     this.#syncHost = syncHost ?? ((adapters, before) => {
       const operation = hostOperation.then(async () => {
@@ -198,7 +200,7 @@ export class FrameRuntimeManager {
       fleetChild: true, legacyIdentityPath: undefined, nativeUi: undefined, previewEnabled: false,
       ...(usb ? {} : { port: 5350 + record.slot * 2, childPort: 5351 + record.slot * 2 }) }, {
       createSession: this.#createSession, discover: this.#discover, adapterRegistry: this.#registry, checkUsbClient: this.#checkUsbClient,
-      syncHost: this.#syncHost,
+      syncHost: this.#syncHost, hostPrepared: this.#hostPrepared,
     }, saved);
     // Older linked sessions kept their discovered descriptor only in the parent.
     if (!child.#devices.length && child.#settings.selectedDeviceId) {
@@ -372,7 +374,8 @@ export class FrameRuntimeManager {
       const check = this.#checkUsbClient ?? (await import('./frame-usb-host.mjs')).checkUsbClient;
       usbClient = await check(adapter.target);
     }
-    if (usb && this.#config.hostPreparation && (adapter.target.lineup || adapter.target.protocol === 'virtual-usb')) {
+    const prepare = usb && this.#config.hostPreparation && (adapter.target.lineup || adapter.target.protocol === 'virtual-usb');
+    if (prepare) {
       if (signal.aborted) throw new Error('Connection cancelled');
       await this.#syncHost(this.#registry.availableAdapters());
     }
@@ -390,6 +393,7 @@ export class FrameRuntimeManager {
     const start = this.#createSession ?? (await import('./frame-session.mjs')).startFullFrameSession;
     const sessionTarget = { geometry: { ...target.geometry }, controls: nativeAdapterControls(adapter) };
     const session = await start(sessionConfig, { fake: this.#config.fake === true, sharedPreview: this.#preview, signal,
+      hostPrepared: prepare ? this.#hostPrepared : undefined,
       getVibrationSetting: deviceId => this.#settings.vibrationByDevice[JSON.stringify([adapter.id, deviceId])] ?? null,
       onFrame: frame => { this.#frame = { ...frame, sequence: ++this.#frameSequence }; }, onState: state => { this.#sessionState = state; } });
     if (!signal.aborted) this.#sessionTarget = sessionTarget;
@@ -526,6 +530,11 @@ export class FrameRuntimeManager {
   async #command(action, params) {
     if (this.#closing) throw new Error('Runtime is closing');
     switch (action) {
+      case 'usb-arrival':
+        if (this.#config.hostTransport === 'usb') {
+          for (const owner of [this, ...this.#children.values()]) owner.#supervisor.usbArrival();
+        }
+        return {};
       case 'prepare-host':
         if (!this.#config.hostPreparation) throw new Error('Stream Deck preparation is unavailable');
         return { changed: await this.#syncHost(this.#registry.availableAdapters()) };

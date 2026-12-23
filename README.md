@@ -32,9 +32,9 @@ The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`
 
 Select a device and open **Backups**. Standard backups save its profiles and identity, shared settings and assets, and a plugin inventory. Choose **Full Backup (Include Plugin Files)** to include the plugins themselves. External backups stay in the folder you choose. Use the plugin IDs or installation paths in `backup.json` to recover plugins from a standard backup.
 
-After a Stream Deck update, Hellgato checks the device registry and editor layout automatically. If it cannot identify a unique match, open **Settings → Prepare Stream Deck** and report the exact error and Stream Deck build. Keep the existing pairing. The new detection path covers Plus-based layouts. Key-only XL layouts still require the earlier supported builds.
+When Stream Deck restarts after an update, Hellgato rechecks the installation and prepares the new build automatically. If it cannot identify a unique match, open **Settings → Prepare Stream Deck** and report the exact error and Stream Deck build. Keep the existing pairing. The new detection path covers Plus-based layouts. Key-only XL layouts still require the earlier supported builds.
 
-If the device is missing, close other software using it, run discovery again, and try **Settings → Prepare Stream Deck**. Include the app version, model, firmware and failing action in a report. Keep `control.json` and `native-ui.json` private because they contain access tokens. [Report an issue](https://github.com/restarea92/hellgato/issues)
+When Windows reports a new HID interface, Hellgato checks for missing paired USB devices even when the virtual connection is off. If Windows cannot recognize the device or its hub, try a direct USB port on the PC. If Windows sees the device but Hellgato still cannot connect, close other software using it and reconnect the saved device. Include the app version, model, firmware and failing action in a report. Keep `control.json` and `native-ui.json` private because they contain access tokens. [Report an issue](https://github.com/restarea92/hellgato/issues)
 
 To add another controller or try a custom layout, follow the [adapter guide](docs/adapters/frame-adapter-guide.md).
 

@@ -300,6 +300,57 @@ test('a stopped legacy host blocks startup while preparation warnings allow devi
   assert.deepEqual(states.entries.at(-1).warnings.map(value => value.code), ['HOST_BUILD_UNTESTED', 'HOST_LAYOUT_UNPREPARED']);
 });
 
+test('a replacement Stream Deck installation restarts the session before reopening USB', { timeout: 10000 }, async t => {
+  const events = new EventEmitter();
+  let prepared = true;
+  const { adapter, states, supervisor, session } = await openSession(t, {
+    supervise: true, sessionConfig: { host: { executable: process.execPath } },
+    sessionOptions: {
+      hostPrepared: async () => prepared,
+      async observeHost(_path, signal, notify) {
+        await notify(true);
+        for await (const [running] of on(events, 'presence', { signal })) await notify(running);
+      },
+    },
+  });
+  await t.waitFor(() => assert.equal(events.listenerCount('presence'), 1));
+  const firstPid = session.getState().adapterPid;
+  events.emit('presence', false);
+  events.emit('presence', true);
+  await states.waitFor(value => value.generation === 1 && value.deviceConnected && value.adapterPid !== firstPid);
+  prepared = false;
+  const changed = assert.rejects(session.completion, { code: 'HOST_CHANGED' });
+  events.emit('presence', false);
+  events.emit('presence', true);
+  await changed;
+  await states.waitFor(value => value.generation === 2 && value.deviceConnected);
+  await t.waitFor(() => assert.equal(supervisor.status().state, 'running'));
+  assert.equal(supervisor.status().attempt, 2);
+  assert.deepEqual(adapter.requests.entries.filter(r => r.method === 'open').map(r => r.params.generation), [1, 1, 2]);
+});
+
+test('a missing registered device waits for its own ID without opening another display', { timeout: 10000 }, async t => {
+  let present = false;
+  const { adapter, session, states } = await openSession(t, {
+    adapterOptions: { respond(request) {
+      if (!present && request.method === 'discover') return { result: [{ id: 'other-display' }] };
+    } },
+  });
+  assert.equal(session.getState().deviceConnected, false);
+  assert.equal(session.getState().usbError, 'Waiting for the selected USB device');
+  assert.ok(!adapter.requests.entries.some(r => r.method === 'open'));
+  present = true;
+  session.usbArrival();
+  await states.waitFor(value => value.physicalDeviceId === 'physical-display' && value.deviceConnected);
+  assert.deepEqual(adapter.requests.entries.filter(r => r.method === 'open').map(r => r.params.deviceId), ['physical-display']);
+});
+
+test('without virtual retention an absent paired USB device reports a retryable discovery failure', async t => {
+  await assert.rejects(openSession(t, {
+    adapterOptions: { available: () => false }, sessionConfig: { keepConnected: false },
+  }), { code: 'USB_DEVICE_ABSENT', message: 'Waiting for the selected USB device' });
+});
+
 test('an ordinary unplug closes the old USB owner and recovery uses the same paired serial', { timeout: 10000 }, async t => {
   const fixture = await openSession(t, { sessionConfig: { keepConnected: false }, supervise: true });
   const { adapter, states, supervisor } = fixture;
@@ -368,6 +419,7 @@ test('an offline pairing applies vibration only after its physical device is dis
   assert.equal(session.getState().deviceConnected, false);
   assert.equal(adapter.requests.entries.some(value => value.params.control === 'vibration'), false);
   available = true;
+  session.usbArrival();
   const restored = await states.waitFor(value => value.vibrationEnabled === false);
   assert.equal(restored.physicalDeviceId, 'physical-display');
   const writes = adapter.requests.entries.filter(value => value.params.control === 'vibration');

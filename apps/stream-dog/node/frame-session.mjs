@@ -67,7 +67,7 @@ class RenderWorker {
 
 async function runFrameSession(config, { fake = false, sharedPreview: preview,
   onState = () => {}, onFrame = () => {}, onReady = () => {}, getVibrationSetting = () => null,
-  observeHost = process.platform === 'win32' ? watchHostPresence : undefined, fakeDemo = fake, signal: abortSignal } = {}) {
+  observeHost = process.platform === 'win32' ? watchHostPresence : undefined, hostPrepared, fakeDemo = fake, signal: abortSignal } = {}) {
   if (!config.target || (config.adapter?.driver !== 'virtual-usb' && !isAbsolute(config.adapter?.command ?? ''))) {
     throw new TypeError('An explicit adapter command and Stream Deck target are required');
   }
@@ -134,7 +134,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     return { meanMs, validForMs: latencySamples.at(-1).completedAt + latencyWindowMs - now };
   }
   const finished = new Promise(resolveFinished => { stoppedResolve = resolveFinished; });
-  const monitorHost = !fake && usb && config.adapter.driver !== 'virtual-usb' && observeHost && isAbsolute(config.host?.executable ?? '');
+  const monitorHost = !fake && usb && (config.adapter.driver !== 'virtual-usb' || hostPrepared) && observeHost && isAbsolute(config.host?.executable ?? '');
   const presenceController = new AbortController();
   let presenceTask;
   const Adapter = config.keepConnected || monitorHost ? PersistentFrameAdapter : FrameAdapterProcess;
@@ -146,6 +146,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       status: { ...state, scheduler: scheduler?.getStatus() } });
   };
   adapter.on('physical', value => {
+    if (state.deviceConnected !== value.connected || state.usbError !== value.error)
+      log('physical-connection', { connected: value.connected, error: value.error });
     physicalGeneration++;
     resetLatency();
     state.deviceConnected = value.connected; state.usbError = value.error;
@@ -363,16 +365,27 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       config = { ...config, host: { ...config.host, pid: report.pid ?? config.host.pid, created: report.created, activeSha256: report.executableSha256 } };
       log('host-ready', { pid: config.host.pid });
     }
-    const discovered = await adapter.request('discover');
+    const discoveryFailure = error => {
+      if (usb && !fake && config.deviceId && config.adapter.driver !== 'virtual-usb') {
+        state.usbError = error.message;
+        error.waitForUsb = true;
+      }
+      throw error;
+    };
+    const discovered = await adapter.request('discover').catch(discoveryFailure);
     checkpoint();
     const devices = Array.isArray(discovered) ? discovered : discovered.devices;
     let device = config.deviceId ? devices.find(item => item.id === config.deviceId) : devices.length === 1 ? devices[0] : null;
     if (!device && config.keepConnected && config.deviceId) {
       device = structuredClone(config.knownDevice ?? virtualFrameDevice(config.adapter.id ?? metadata.adapterId, config.target, metadata, config.deviceId));
     }
+    if (!device && usb && config.deviceId) {
+      state.usbError = 'Waiting for the selected USB device';
+      throw Object.assign(new Error(state.usbError), { code: 'USB_DEVICE_ABSENT' });
+    }
     if (!device) throw new Error('Select exactly one discovered device');
     const opened = await adapter.request('open', { deviceId: device.id, brightness: config.brightness ?? 52, generation, sessionId,
-      ...(config.keepConnected ? { virtualDevice: device } : {}) });
+      ...(config.keepConnected ? { virtualDevice: device } : {}) }).catch(discoveryFailure);
     checkpoint();
     if (opened.firmware) device.firmware = opened.firmware;
     state.firmware = device.firmware;
@@ -503,14 +516,21 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       }
     }
     if (monitorHost) {
+      let exited = false;
       presenceTask = observeHost(config.host.executable, presenceController.signal, async running => {
-        await adapter.setHostRunning(running);
         log('host-process', { running });
+        // Release the old USB session before the supervisor prepares the replacement host.
+        if (running && exited && hostPrepared && !await hostPrepared()) {
+          throw Object.assign(new Error('Stream Deck installation changed'), { code: 'HOST_CHANGED' });
+        }
+        exited = !running;
+        if (!state.stopping) await adapter.setHostRunning?.(running);
       }).catch(error => { if (!state.stopping) fail(error); });
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });
-    onReady({ stop, streamLatency, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
+    onReady({ stop, streamLatency, usbArrival: () => adapter.usbArrival?.(),
+      getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
       if (state.stopping) return Promise.reject(new Error('Session is stopping'));
       const operation = sourceOps.then(async () => {
         if (settings.brightness !== undefined) await control({ control: 'brightness', value: settings.brightness });

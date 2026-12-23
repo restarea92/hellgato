@@ -169,6 +169,12 @@ fn run(
         }
         context.request_repaint();
     }
+    #[cfg(windows)]
+    let arrivals = if fake { None } else {
+        crate::hid_arrival::Subscription::register()
+            .inspect_err(|code| eprintln!("HID notification registration failed: {code}"))
+            .ok()
+    };
     while !commands.shutdown_requested.load(Ordering::Acquire) {
         let mut core = match CoreProcess::start(&bundle, &state_dir, fake) {
             Ok(core) => core,
@@ -274,6 +280,12 @@ fn run(
             }
             if commands.shutdown_requested.load(Ordering::Acquire) {
                 break true;
+            }
+            #[cfg(windows)]
+            if arrivals.as_ref().is_some_and(|watch| watch.take()) {
+                if let Err(error) = http::request(&core.endpoint, &core.token, Some(("usb-arrival", &json!({})))) {
+                    eprintln!("HID arrival delivery failed: {error}");
+                }
             }
             let params = state.lock().ok().and_then(|mut status| status.stream_watch.poll(&mut active_stream));
             let request = params.as_ref().map(|params| ("stream-state", params));

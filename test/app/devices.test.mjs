@@ -321,6 +321,51 @@ test('host registration detaches both USB readers and restores their identities 
   assert.equal(JSON.parse(readFileSync(retiredSettings)).identity.childSerial, previous[1]);
 });
 
+test('USB arrival during discovery is retained and a manual reconnect can resume a waiting pairing', async t => {
+  const first = Promise.withResolvers();
+  const attempts = [];
+  const { launch, discover } = fleet(t, {
+    async createSession({ deviceId }) {
+      attempts.push(deviceId);
+      if (attempts.length === 1) await first.promise;
+      throw Object.assign(new Error('Device unavailable'), { waitForUsb: true });
+    },
+  });
+  const manager = launch();
+  await discover(manager, 'left');
+  await manager.command('connect-device', pairing('left'));
+  await t.waitFor(() => assert.equal(attempts.length, 1));
+  await manager.command('usb-arrival');
+  first.resolve();
+  await t.waitFor(() => assert.equal(manager.getState().runtime.state, 'waiting'));
+  assert.deepEqual(attempts, ['left', 'left']);
+  await manager.command('connect-device', pairing('left'));
+  await t.waitFor(() => assert.equal(attempts.length, 3));
+  await manager.command('disconnect-device', pairing('left'));
+  await manager.command('usb-arrival');
+  assert.deepEqual(attempts, ['left', 'left', 'left']);
+});
+
+test('a missing pairing waits for arrival without polling and ignores arrivals after cancellation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const supervisor = new FrameSessionSupervisor({ retryMs: () => 10000, start() {
+    throw Object.assign(new Error('Waiting for the selected USB device'), { code: 'USB_DEVICE_ABSENT' });
+  } });
+  supervisor.connect();
+  assert.equal(supervisor.status().state, 'waiting');
+  t.mock.timers.tick(86400000);
+  await Promise.resolve();
+  assert.equal(supervisor.status().attempt, 1);
+  supervisor.usbArrival();
+  supervisor.usbArrival();
+  await Promise.resolve();
+  assert.equal(supervisor.status().attempt, 2);
+  await supervisor.disconnect();
+  supervisor.usbArrival();
+  t.mock.timers.tick(86400000);
+  assert.equal(supervisor.status().attempt, 2);
+});
+
 test('reconnecting during an active shutdown waits for the old session to release the device', async t => {
   const release = Promise.withResolvers();
   const sessions = [];

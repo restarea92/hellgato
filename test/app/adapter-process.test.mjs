@@ -187,7 +187,7 @@ test('persistent frame output recovers the selected device and restores its reta
       else send({ id, result: { submitMs: 1 } });
     }
     record({ method: 'eof' });
-  `, [transcript]), { retryMs: 25 });
+  `, [transcript]));
   t.after(async () => {
     await adapter.close();
     await rm(directory, { recursive: true, force: true });
@@ -222,6 +222,9 @@ test('persistent frame output recovers the selected device and restores its reta
   assert.equal((await adapter.request('frame', frame('superseded-frame'))).virtual, true);
   assert.equal((await adapter.request('control', brightness)).virtual, true);
   assert.equal((await adapter.request('frame', retainedFrame)).virtual, true);
+  await t.waitFor(() => assert.equal(adapter.status().error, 'Waiting for the selected USB device'));
+  adapter.usbArrival();
+  adapter.usbArrival();
   assert.equal((await restored).deviceId, open.deviceId);
 
   const entries = await readTranscript();
