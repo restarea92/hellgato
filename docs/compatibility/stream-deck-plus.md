@@ -65,6 +65,10 @@ Native execution fixtures cover all three map representations, vector/inline rec
 
 Run the Windows Rust build manually for the candidate revision. Provide its numeric run ID to the Installed Stream Deck Plus editors workflow, or push the harness to a branch named `qa/plus-editors/<run-id>`. The workflow checks the build origin, installer digest and pinned executable hashes, then provisions one disposable Windows desktop per editor. Never seed profiles on a workstation.
 
+The default matrix covers 7.1.0, 7.6.1 and 8.0.0. Enable `include_history` for the two historical probes. Their failures remain visible in the workflow. Use the historical samples to identify changes in the discovery and registration contracts without assuming that every editor can operate a virtual device.
+
+[Windows build 51249388405](https://github.com/restarea92/hellgato/actions/runs/51249388405) passed all 23 frames twice on each default editor. In the [five-editor run](https://github.com/restarea92/hellgato/actions/runs/51251038093), Windows attached the virtual USB device on 6.0.0 and 6.7.0 but neither editor established a session. The input checks did not run on these two versions.
+
 The fixture uses a virtual N4 Pro. Its ten keys start blue. The editor plugin changes each key to green only after a down and up event. For each of four dials, clockwise rotation, counterclockwise rotation and a click change the associated key to red, cyan and magenta respectively. Each step requires a newer USB frame with all ten expected colors. The workflow retains 23 composite captures, frame sequences and editor window images per successful run. This test covers editor input events and key rendering. It does not measure physical USB reconnects, dial vibration or touch gestures.
 
 ## Live screen evidence

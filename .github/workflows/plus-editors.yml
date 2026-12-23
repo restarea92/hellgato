@@ -6,6 +6,10 @@ on:
         description: Windows Rust build run ID
         type: string
         required: true
+      include_history:
+        description: Include the historical 6.0 and 6.7 editor probes
+        type: boolean
+        default: false
   push:
     branches: ['qa/plus-editors/*']
 
@@ -43,7 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['6.0.0.17703', '6.7.0.20977', '7.1.0.22321', '7.6.1.23033', '8.0.0.24582']
+        version: ['7.1.0.22321', '7.6.1.23033', '8.0.0.24582']
+        include: ${{ fromJSON(inputs.include_history && '[{"version":"6.0.0.17703"},{"version":"6.7.0.20977"}]' || '[]') }}
     env:
       EXPECTED_PRODUCT_SHA: ${{ needs.source.outputs.revision }}
       PLUS_BUILD: ${{ matrix.version }}

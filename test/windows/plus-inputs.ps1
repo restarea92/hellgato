@@ -106,6 +106,7 @@ foreach ($index in 0..3) {
 $active.Refresh()
 if ($active.HasExited -or $records.Count -ne 23) {throw 'Incomplete editor exercise'}
 $status.editor='passed'
+$status.assignment='verified-by-plugin-responses'
 $status.verifiedKeys=10
 $status.verifiedDialActions=12
 $status.verifiedFrames=$records.Count
