@@ -42,7 +42,49 @@ function Save-PlusResponse([string]$Label,[long]$Previous) {
 
 $currentAdapter='mirabox'
 $item=@{id=$currentAdapter;name='Stream Dog N4 Pro'}
-Prepare-TestModel $item
+function Wait-ObservedSession {
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  $previous=''
+  do {
+    $snapshot=Read-Runtime
+    $editorIds=@(Get-Process StreamDeck -ErrorAction SilentlyContinue).Id
+    $workers=@(Get-Process HellgatoHostWorker,powershell -ErrorAction SilentlyContinue).Id
+    $fresh="$editorIds worker=$workers session=$($snapshot.runtime|ConvertTo-Json -Compress) USB=$($snapshot.usbAttached) host=$($snapshot.hostConnected)"
+    if ($previous -ne $fresh) {
+      if($fresh -notmatch 'token|password|secret|://'){Write-Host "Observed $([int]$clock.Elapsed.TotalSeconds) s editor=$($fresh.Substring(0,[Math]::Min(400,$fresh.Length)))"}
+      $previous=$fresh
+    }
+    if ($snapshot.hostConnected -and $snapshot.settings.selectedAdapterId -eq 'mirabox' -and $editorIds) {return $true}
+    Start-Sleep -Milliseconds 500
+  } while ($clock.Elapsed.TotalSeconds -lt 180)
+  return $false
+}
+Command 'settings' @{virtualDeviceEnabled=$true}|Out-Null
+Command 'virtual-device' @{adapterId=$item.id}|Out-Null
+if(!(Wait-ObservedSession)){
+  $status.initialConnection='failed'
+  Save-Status
+  if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable VM only'}
+  foreach ($process in @(Get-Process HellgatoStreamDog,StreamDeck -ErrorAction SilentlyContinue)) {
+    if($process.Path -notin @($app.Replace('/','\'),$hostExe.Replace('/','\'))){throw 'Unexpected process'}
+    $process | Stop-Process -Force
+    if(!$process.WaitForExit(15000)){throw 'Exit failed'}
+  }
+  Write-Host 'Observed re-opening both apps on the same VM'
+  $prior=$control
+  Start-Process $hostExe
+  Start-Process $app
+  Wait-Until {
+    try {
+      $script:control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
+      ($control.token -ne $prior.token) -and $null -ne (Read-Runtime)
+    } catch {$false}
+  } 'No new runtime'
+  if(!(Wait-ObservedSession)){throw 'Reopening both apps did not recover the session'}
+  $status.recovery='both-reopened'
+}else{$status.initialConnection='passed'}
+Wait-Until {@(Get-Process StreamDeck -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -NE 0).Count -eq 1} 'No editor window'
+
 $serial=Get-SelectedVirtualSerial $currentAdapter
 $status.runtimePreparation='passed'
 Save-Status
@@ -112,3 +154,4 @@ $status.verifiedDialActions=12
 $status.verifiedFrames=$records.Count
 Snapshot 'verified'
 Save-Status
+if($status.initialConnection -ne 'passed'){throw 'Session required manual recovery'}
