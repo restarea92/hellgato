@@ -1,6 +1,7 @@
 function Get-EditorDeviceProfile([string]$DeviceSerial){
  if(-not $DeviceSerial){throw 'Expected a virtual device serial'}
  $profiles=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV3'
+ if(!(Test-Path $profiles)){$profiles=Join-Path $env:APPDATA 'Elgato/StreamDeck/ProfilesV2'}
  $owned=@(foreach($folder in Get-ChildItem -LiteralPath $profiles -Directory -Filter '*.sdProfile'){
   $path=Join-Path $folder.FullName 'manifest.json'
   $profile=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
