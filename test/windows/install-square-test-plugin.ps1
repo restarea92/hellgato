@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$HarnessRoot)
+param([Parameter(Mandatory)][string]$HarnessRoot,[switch]$Plus)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $identifier = 'com.hellgato.qa.square.sdPlugin'
@@ -30,3 +30,16 @@ Write-Icon 'action' 20 $true
 Write-Icon 'action@2x' 40 $true
 Write-Icon 'plugin' 256 $true
 Write-Icon 'plugin@2x' 512 $true
+
+if($Plus){
+  Copy-Item "$PSScriptRoot/fixtures/plus-actions.html" $target
+  $manifest=Get-Content "$target/manifest.json" -Raw | ConvertFrom-Json
+  $manifest.PSObject.Properties.Remove('Nodejs')
+  $manifest.CodePath='plus-actions.html'
+  $manifest.Software.MinimumVersion='6.0'
+  $manifest.Actions=@(
+    @{Name='Key';UUID='com.hellgato.qa.square.key';Icon='action';Controllers=@('Keypad');States=@(@{Image='outline';ShowTitle=$false})}
+    @{Name='Dial';UUID='com.hellgato.qa.square.dial';Icon='action';Controllers=@('Encoder');States=@(@{Image='outline';ShowTitle=$false});Encoder=@{layout='$A0';Icon='action'}}
+  )
+  [IO.File]::WriteAllText("$target/manifest.json",($manifest|ConvertTo-Json -Depth 12))
+}

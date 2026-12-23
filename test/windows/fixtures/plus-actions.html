@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Plus input verification</title>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent) {
+  const socket = new WebSocket('ws://127.0.0.1:' + port);
+  const keys = new Map();
+  const down = new Set();
+  socket.onopen = () => socket.send(JSON.stringify({ event: registerEvent, uuid }));
+  function paint(context, color) {
+    if (!context) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 144;
+    const brush = canvas.getContext('2d');
+    brush.fillStyle = color;
+    brush.fillRect(0, 0, 144, 144);
+    socket.send(JSON.stringify({ event: 'setImage', context, payload: { image: canvas.toDataURL(), target: 0 } }));
+  }
+  socket.onmessage = message => {
+    const { action, context, event, device, payload } = JSON.parse(message.data);
+    if (action === 'com.hellgato.qa.square.key') {
+      if (event === 'willAppear') {
+        const { column, row } = payload.coordinates;
+        keys.set(device + ':' + (row * 5 + column), context);
+        paint(context, '#2020e0');
+      }
+      if (event === 'keyDown') down.add(context);
+      if (event === 'keyUp' && down.delete(context)) paint(context, '#20e020');
+    }
+    if (action === 'com.hellgato.qa.square.dial' && payload && payload.coordinates) {
+      const key = keys.get(device + ':' + payload.coordinates.column);
+      if (event === 'dialRotate' && payload.ticks) paint(key, payload.ticks > 0 ? '#e02020' : '#20e0e0');
+      if (event === 'dialDown' || (event === 'dialPress' && payload.pressed)) paint(key, '#e020e0');
+    }
+  };
+}
+</script>

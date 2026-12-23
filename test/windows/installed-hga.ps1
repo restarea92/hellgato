@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models')][string]$Phase,[switch]$KeyOnly)
+param([Parameter(Mandatory)][string]$SourceRoot,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidateSet('official','usbip','hellgato','launch','touch','square','all-models','plus')][string]$Phase,[switch]$KeyOnly,[string]$PlusBuild)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $SourceRoot=(Resolve-Path $SourceRoot).Path
@@ -287,6 +287,13 @@ if($KeyOnly){
  if($Phase -ne 'square'){throw 'KeyOnly requires the square phase'}
  $variant='square-plugin'
 }
+if($PlusBuild){
+ if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Plus QA requires a disposable hosted Windows runner'}
+ $pin=@(Import-Csv "$PSScriptRoot/plus-builds.tsv" -Delimiter "`t"|Where-Object version -EQ $PlusBuild)
+ if($pin.Count -ne 1 -or $PlusBuild -notmatch '^\d+\.\d+\.\d+\.\d+$'){throw 'Unpinned editor'}
+ $hostVersion=$PlusBuild
+ $variant='plus'
+}
 $status.phase=$Phase
 $status.variant=$variant
 $status.requestedHostVersion=$hostVersion
@@ -295,7 +302,7 @@ try {
  if($Phase -in @('square','all-models') -and $options.variant -eq 'three-model-grid' -and $status.deviceSelection -ne 'all-five-and-return-verified'){
   throw 'Device selection preflight did not complete; capture phases require it'
  }
- if($Phase -in @('touch','square','all-models')){
+ if($Phase -in @('touch','square','all-models','plus')){
   $control=Get-Content "$state/control.json" -Raw|ConvertFrom-Json
   $cfg=Get-Content "$state/runtime-config.json" -Raw|ConvertFrom-Json
   if(-not $cfg.hostPreparation -or $cfg.fake){throw 'Real installed hostPreparation configuration is required'}
@@ -304,7 +311,9 @@ try {
  switch($Phase){
   'official' {
   $msi=Join-Path $env:RUNNER_TEMP 'official-streamdeck.msi'
-  if($hostVersion -eq '7.6.1'){
+  if($PlusBuild){
+    Invoke-WebRequest -UseBasicParsing "https://edge.elgato.com/egc/windows/sd/Stream_Deck_$PlusBuild.msi" -OutFile $msi -TimeoutSec 180
+  }elseif($hostVersion -eq '7.6.1'){
     Invoke-WebRequest -UseBasicParsing 'https://edge.elgato.com/egc/windows/sd/Stream_Deck_7.6.1.23033.msi' -OutFile $msi -TimeoutSec 90
   }elseif(Test-Path (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi')){
     Copy-Item (Join-Path $env:RUNNER_TEMP 'StreamDeck.msi') $msi
@@ -317,7 +326,10 @@ try {
   $p=Start-Process msiexec.exe -ArgumentList @('/i',('"'+$msi+'"'),'/qn','/norestart','/L*v',('"'+$Evidence+'/official-install.log"')) -PassThru -Wait
   if($p.ExitCode -notin @(0,3010)){throw "Official install failed: $($p.ExitCode)"}
   $hostExe="$env:ProgramFiles/Elgato/StreamDeck/StreamDeck.exe"
-  if($hostVersion -eq '7.6.0'){
+  if($PlusBuild){
+    $status.hostSha256=(Get-FileHash $hostExe).Hash
+    if($status.hostSha256 -ne $pin[0].exe_sha256){throw 'Installed editor differs from the pinned corpus'}
+  }elseif($hostVersion -eq '7.6.0'){
     if((Get-FileHash $hostExe).Hash -ne '2963DF27B13F97E5736E3F931348D89D2F693109F3CB9DC3C9899300E35EA9E3'){throw 'Official executable differs from reviewed version'}
   }else{
     $hostSignature=Get-AuthenticodeSignature -LiteralPath $hostExe
@@ -330,7 +342,9 @@ try {
     Stop-Process -Name StreamDeck
     Wait-Until {-not (Get-Process StreamDeck -ErrorAction SilentlyContinue)} 'Official editor remained running during QA plugin setup'
   }
-  if($variant -ne 'square-folder'){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
+  if($PlusBuild){
+    & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot (Split-Path (Split-Path $PSScriptRoot)) -Plus
+  }elseif($variant -ne 'square-folder'){ & "$PSScriptRoot/install-square-test-plugin.ps1" -HarnessRoot $SourceRoot }
   $status.officialInstall='passed';Save-Status
   }
   'usbip' {
@@ -379,6 +393,10 @@ try {
   Start-Sleep -Seconds 2
   Snapshot 'before'
    $status.launch='passed';Save-Status
+  }
+  'plus' {
+   if(!$PlusBuild){throw 'A pinned editor build is required'}
+   . "$PSScriptRoot/plus-inputs.ps1"
   }
   'touch' {
    if($variant -eq 'three-model-grid'){
@@ -504,6 +522,36 @@ try {
  }
 } catch {
  $status.error=$_.Exception.Message;if($_.ErrorDetails.Message){$status.details=$_.ErrorDetails.Message};Save-Status
+ if($PlusBuild){
+   Get-Process StreamDeck,HellgatoStreamDog -ErrorAction SilentlyContinue | Format-Table Id,Name,MainWindowHandle
+   foreach($editor in @(Get-Process StreamDeck -ErrorAction SilentlyContinue)){
+    try {
+     $editor.Modules | Where-Object ModuleName -EQ 'version.dll' | Select-Object FileName | Format-Table
+     $map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\Hellgato.Startup.$($editor.Id)",[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+     try {
+      $view=$map.CreateViewAccessor(0,56,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+      try {
+       Write-Host "Startup state=$($view.ReadUInt32(24)) error=$($view.ReadUInt32(28)) feedback=$($view.ReadUInt64(40) -ne 0) descriptor=$($view.ReadUInt64(48) -ne 0)"
+      } finally {$view.Dispose()}
+     } finally {$map.Dispose()}
+    } catch {Write-Warning "Startup state unavailable $($_.Exception.Message)"}
+   }
+   Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object PNPClass -In 'HIDClass','USB' | Format-Table Name,Status,DeviceID -AutoSize
+   if($control){
+    try{
+     $runtime=Read-Runtime
+     $runtime | Select-Object hostConnected,hostTransport,usbAttached,deviceConnected,keyUpdates,touchUpdates,lastError,usbError,modelId | ConvertTo-Json -Compress | Write-Host
+     $runtime.warnings | ForEach-Object {Write-Host "Warning $($_.code)"}
+    }catch{Write-Warning 'Runtime diagnostics unavailable'}
+   }
+   $profileRoot="$env:APPDATA/Elgato/StreamDeck"
+   Get-ChildItem $profileRoot -Filter 'Profiles*' -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "$($_.Name) profiles $(@(Get-ChildItem $_.FullName -Filter '*.sdProfile').Count)"
+   }
+   Get-ChildItem "$profileRoot/logs" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+    Get-Content $_.FullName -Tail 500 | Where-Object {$_ -match 'com[.]hellgato[.]qa[.]square|profile.*(error|failed)|device|usb|hid|discovery' -and $_ -notmatch 'token|password|secret|://'} | Select-Object -Last 40 | ForEach-Object {Write-Host $_.Substring(0,[Math]::Min(300,$_.Length))}
+   }
+ }
  if($cfg){try { & $cfg.hostPreparation.command --probe --exe $cfg.host.executable --sha256 $cfg.host.executableSha256 | Set-Content "$Evidence/failure-host-probe.json" }catch{}}
  try { & "$PSScriptRoot/capture-editor.ps1" -OutputDirectory $Evidence -Label 'failure' } catch { Write-Warning $_.Exception.Message }
  if($control -and $status.runtimePreparation -eq 'passed'){
