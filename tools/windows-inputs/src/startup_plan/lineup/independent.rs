@@ -210,11 +210,32 @@ fn view(exe: &Executable, id: usize, allocate: usize) -> Result<(usize, usize)> 
     for a in exe.locations(&name[..8]) {
         candidates.extend(exe.function(a).ok());
     }
+    let candidates: Vec<_> = candidates.into_iter().collect();
+    let primary = verify_views(exe, &candidates, id, allocate, false)?;
+    if !primary.is_empty() {
+        return unique(primary, "Plus view dispatch");
+    }
+    let proposed = crate::startup_plan::local_model::rank_views(exe, &candidates)?;
+    unique(
+        verify_views(exe, &proposed, id, allocate, true)?,
+        "Plus view dispatch",
+    )
+}
+
+fn verify_views(
+    exe: &Executable,
+    candidates: &[(usize, usize)],
+    id: usize,
+    allocate: usize,
+    compact: bool,
+) -> Result<Vec<(usize, usize)>> {
+    let name = exe.slice(id, 9)?;
     let mut views = Vec::new();
-    for (start, end) in candidates {
+    for &(start, end) in candidates {
         let body = &exe.image[start..end];
         if !body.starts_with(&hex("40534883ec40488bd14c8b4910488bc1"))
             && !body.starts_with(&hex("48895c24104889742418574883ec40"))
+            && !(compact && body.starts_with(&hex("48895c2410574883ec20488bd9488b7910")))
         {
             continue;
         }
@@ -258,7 +279,7 @@ fn view(exe: &Executable, id: usize, allocate: usize) -> Result<(usize, usize)> 
             }
         }
     }
-    unique(views, "Plus view dispatch")
+    Ok(views)
 }
 
 fn model_flag(code: impl Iterator<Item = Instruction>, store: &Instruction, model: usize) -> bool {
@@ -394,6 +415,42 @@ pub(in crate::startup_plan) fn size_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_proposals_require_the_original_view_relationships() -> Result<()> {
+        let Ok(root) = std::env::var("HELLGATO_CORPUS") else {
+            return Ok(());
+        };
+        for version in ["7.1.0.22321", "7.1.1.22340"] {
+            let bytes = std::fs::read(std::path::Path::new(&root).join(format!("{version}.exe")))?;
+            let mut exe = Executable::parse(&bytes)?;
+            let fields = resolve(&exe)?;
+            let (start, end) = exe.function(fields[5] as usize)?;
+            let id = fields[9] as usize;
+            let allocate = fields[7] as usize;
+            let candidates = [(start, end)];
+            assert!(verify_views(&exe, &candidates, id, allocate, false)?.is_empty());
+            assert_eq!(
+                verify_views(&exe, &candidates, id, allocate, true)?,
+                [(start, fields[6] as usize)]
+            );
+            let fixture: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../../tools/compatibility-model/fixture.json"
+            ))?;
+            if version == "7.1.0.22321" {
+                let tokens: Vec<String> = serde_json::from_value(fixture["tokens"].clone())?;
+                assert_eq!(
+                    &crate::startup_plan::local_model::tokens(&exe, start, end)[..tokens.len()],
+                    tokens
+                );
+            }
+            assert!(verify_views(&exe, &candidates, id, allocate + 1, true)?.is_empty());
+            assert!(verify_views(&exe, &candidates, id + 1, allocate, true)?.is_empty());
+            exe.image[start] = 0x90;
+            assert!(verify_views(&exe, &candidates, id, allocate, true)?.is_empty());
+        }
+        Ok(())
+    }
 
     fn fixture(width: u32, grid_field: u32, split: bool) -> Vec<u8> {
         let mut code = hex("488d05f90f0000");

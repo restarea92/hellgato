@@ -2,6 +2,7 @@ mod compatibility;
 mod executable;
 mod feedback;
 mod lineup;
+mod local_model;
 
 use anyhow::{ensure, Context, Result};
 use executable::Executable;

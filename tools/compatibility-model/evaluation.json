@@ -1,0 +1,120 @@
+{
+  "examples": 1260,
+  "uniqueExamples": 684,
+  "versions": 42,
+  "trainingExamples": 1128,
+  "excludedTrainingGroups": [
+    "7.1",
+    "8.0"
+  ],
+  "trainingSeconds": 1.3296365000005608,
+  "sourceDigest": "38b8752da056ec4dc9b05d07ecc22221733e5d0b9d1c6b82bc68a5e67628f1b4",
+  "modelBytes": 122906,
+  "cpu": "Intel Core i5-12400F",
+  "groupHoldout": {
+    "queries": 84,
+    "top1": 71,
+    "top8": 84
+  },
+  "deduplicatedHoldout": {
+    "queries": 84,
+    "top1": 54,
+    "top8": 84
+  },
+  "reservedBuilds": {
+    "queries": 12,
+    "top1": 10,
+    "top8": 12,
+    "milliseconds": 181.7611,
+    "millisecondsPerQuery": 15.146758333333333,
+    "memoryBytes": 24973504,
+    "results": [
+      {
+        "version": "7.1.0.22321",
+        "role": "physical_constructor",
+        "rank": 3,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.0.22321",
+        "role": "model_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.0.22321",
+        "role": "gui_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.0.22321",
+        "role": "view_factory",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.1.22340",
+        "role": "physical_constructor",
+        "rank": 3,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.1.22340",
+        "role": "model_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.1.22340",
+        "role": "gui_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "7.1.1.22340",
+        "role": "view_factory",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "8.0.0.24582",
+        "role": "physical_constructor",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "8.0.0.24582",
+        "role": "model_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "8.0.0.24582",
+        "role": "gui_registry",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      },
+      {
+        "version": "8.0.0.24582",
+        "role": "view_factory",
+        "rank": 1,
+        "candidates": 44,
+        "verified": false
+      }
+    ]
+  },
+  "scope": "Function-role ranking among same-image candidate pools. Scores do not establish compatibility.",
+  "conflictingNormalizedShapes": 2
+}

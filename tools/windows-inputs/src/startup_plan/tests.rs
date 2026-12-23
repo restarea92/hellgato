@@ -89,6 +89,7 @@ fn plus_corpus() -> Result<()> {
             "CORPUS {}",
             json!({
                 "version":version,"status":status,"physical":physical,"cora":cora,
+                "fields":selected.as_ref().ok().and_then(|(_,f)|f.as_ref()),
                 "legacy":legacy_error,"issue":selected.as_ref().err().map(ToString::to_string),
                 "feedback":feedback::resolve(&image).err().map(|e|e.to_string())
             })

@@ -67,7 +67,7 @@ struct Runtime {
     bool guiGateArmed = false;
     BYTE guiGateOriginal = 0;
     bool viewFactoryHooked = false;
-    std::array<BYTE, 16> viewFactoryOriginal{};
+    std::array<BYTE, 17> viewFactoryOriginal{};
     size_t viewFactoryLength = 0;
     BYTE* viewFactoryTrampoline = nullptr;
 #endif
@@ -242,11 +242,15 @@ void install_view_factory_hook(Runtime& runtime) {
     constexpr BYTE classic[]{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
                               0x57,0x48,0x83,0xec,0x40};
     constexpr BYTE optimized[]{0x40,0x53,0x48,0x83,0xec,0x40,0x48,0x8b,0xd1,0x4c,0x8b,0x49,0x10,0x48,0x8b,0xc1};
+    constexpr BYTE compact[]{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x48,0x8b,0x79,0x10};
+    const bool compactView = !runtime.plan.independentLayout.empty() &&
+        image_range(gLayout.viewFactoryRva, sizeof(compact)) &&
+        equal_memory(gImage + gLayout.viewFactoryRva, compact, sizeof(compact));
     const bool legacy = runtime.plan.independentLayout.empty() ||
         (image_range(gLayout.viewFactoryRva, sizeof(classic)) &&
          equal_memory(gImage + gLayout.viewFactoryRva, classic, sizeof(classic)));
-    const BYTE* expected = legacy ? classic : optimized;
-    const size_t length = legacy ? sizeof(classic) : sizeof(optimized);
+    const BYTE* expected = compactView ? compact : legacy ? classic : optimized;
+    const size_t length = compactView ? sizeof(compact) : legacy ? sizeof(classic) : sizeof(optimized);
     runtime.viewFactoryLength = length;
     require(image_range(gLayout.viewFactoryRva, length), CodeMismatch);
     auto* target = gImage + gLayout.viewFactoryRva;
@@ -265,7 +269,7 @@ void install_view_factory_hook(Runtime& runtime) {
     };
     absolute_jump(trampoline + length, target + length);
     require(FlushInstructionCache(GetCurrentProcess(), trampoline, 64) != FALSE, WriteFailed);
-    BYTE jump[sizeof(optimized)]{};
+    BYTE jump[sizeof(compact)]{};
     absolute_jump(jump, reinterpret_cast<void*>(&stream_dog_view_factory));
     std::fill(jump + 14, jump + length, BYTE{0x90});
     runtime.viewFactoryHooked = true;
