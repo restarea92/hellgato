@@ -1,4 +1,4 @@
-name: Installed Stream Deck Plus editors
+name: Diagnostic Plus registration
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         type: string
         required: true
   push:
-    branches: ['qa/plus-editors/*']
+    branches: ['qa/plus-diagnostics/*']
 
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['6.0.0.17703', '6.7.0.20977', '7.1.0.22321', '7.6.1.23033', '8.0.0.24582']
+        version: ['6.0.0.17703', '6.7.0.20977']
     env:
       EXPECTED_PRODUCT_SHA: ${{ needs.source.outputs.revision }}
       PLUS_BUILD: ${{ matrix.version }}
@@ -75,14 +75,29 @@ jobs:
           if ($manifest.releaseSha -ne $env:EXPECTED_PRODUCT_SHA -or $file.Count -ne 1 -or
               (Get-FileHash $installer.FullName).Hash -ne $file[0].sha256) { throw 'Installer provenance mismatch' }
           ./test/windows/capture-editor.ps1 -OutputDirectory evidence -Label desktop-preflight
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $src='host-integrations/streamdeck/windows/native/startup'
+          lib.exe /nologo /MACHINE:X64 "/DEF:$src/version.def" /OUT:HellgatoStartup.lib
+          if($LASTEXITCODE){throw 'Startup exports failed'}
+          cl.exe /nologo /MT /O2 /W4 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /utf-8 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /DHELLGATO_LINEUP_TRIAL /LD "$src/startup.cpp" HellgatoStartup.exp /link /Brepro /DYNAMICBASE /NXCOMPAT /OUT:version.dll /IMPLIB:HellgatoStartup.lib bcrypt.lib
+          if($LASTEXITCODE){throw 'Diagnostic build failed'}
           foreach ($phase in @('official','usbip','hellgato','launch','plus')) {
+            if($phase -eq 'launch'){
+              $proxy=@(Get-ChildItem "$env:ProgramFiles/Hellgato" -Recurse -File -Filter version.dll | Where-Object FullName -Like '*\native\startup\version.dll')
+              if($proxy.Count -ne 1){throw 'Expected one QA startup component'}
+              Copy-Item version.dll -Destination $proxy[0].FullName -Force
+            }
             Write-Host "Testing $env:PLUS_BUILD $phase"
             ./test/windows/installed-hga.ps1 -SourceRoot product -Evidence evidence -Phase $phase -PlusBuild $env:PLUS_BUILD
           }
+      - if: always()
+        run: Get-Content "$env:TEMP/hellgato-qa.log" -ErrorAction SilentlyContinue | Select-Object -Last 90
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: plus-${{ matrix.version }}-${{ github.run_attempt }}
+          name: diagnostic-${{ matrix.version }}-${{ github.run_attempt }}
           retention-days: 14
           path: |
             evidence/result.json

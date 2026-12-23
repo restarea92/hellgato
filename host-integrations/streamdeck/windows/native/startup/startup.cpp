@@ -86,7 +86,20 @@ Status* gStatus;
 Runtime* gRuntime;
 volatile LONG gEntryHandled;
 volatile LONG gGateHandled;
-void require(bool condition, Error error);
+void trace(const char* stage, uint64_t a = 0, uint64_t b = 0) {
+    wchar_t path[MAX_PATH + 32]{};
+    if (!GetTempPathW(MAX_PATH, path)) return;
+    wcscat_s(path, L"hellgato-qa.log");
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    char message[160]{};
+    const int length = sprintf_s(message, "PlusQA %lu %s %llu %llu\n",GetCurrentProcessId(),stage,a,b);
+    DWORD written = 0;
+    WriteFile(file, message, length, &written, nullptr);
+    CloseHandle(file);
+}
+void check_field(bool condition, Error error, int line);
+#define require(condition, error) check_field(condition, error, __LINE__)
 bool copy_memory(const void* source, void* destination, size_t length);
 bool image_range(DWORD rva, size_t size);
 bool equal_memory(const void* source, const void* expected, size_t length);
@@ -313,6 +326,7 @@ void* stream_dog_factory(void* descriptor, const LineupConfig* config) {
     using Factory = void* (*)(void*);
     auto factory = reinterpret_cast<Factory>(gImage +
         (key_only(*config) ? gLayout.keyFactoryRva : gLayout.plusFactoryRva));
+    trace("device");
     auto* device = static_cast<BYTE*>(factory(descriptor));
     if (device) {
         const DWORD grid[]{config->columns, config->rows};
@@ -442,6 +456,7 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
                                RegisteredModel& registered) {
     const auto& gLineup = registered.config;
     auto& gStreamDogModel = registered.model;
+    trace("model",gLayout.pairBytes,gLayout.modelBytes);
     check_lineup_collision(originalBegin, originalEnd, gLineup);
     using Insert = void (*)(void*, BYTE*, BYTE*);
     auto insert = reinterpret_cast<Insert>(gImage + gLayout.modelRegistryInsertRva);
@@ -455,6 +470,7 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
             factory == reinterpret_cast<uint64_t>(gImage + (keys ? gLayout.keyFactoryRva : gLayout.plusFactoryRva)) &&
             (!keys || !gLayout.vectorModel), ModelMismatch);
     const auto maps = model_maps(base);
+    uint64_t size = 0; if (!maps.empty()) copy_memory(maps[0]+16,&size,8); trace("maps",maps.size(),size);
     require(maps.size() == 1 && copy_memory(maps[0] + 8, &sentinel, 8) &&
             copy_memory(maps[0] + 16, &count, 8) && sentinel && (gLayout.vectorModel ? (count == 3 || count == 4) : count == (keys ? 2u : 4u)), ModelMismatch);
     std::vector<std::vector<BYTE>> pairs(static_cast<size_t>(count), std::vector<BYTE>(gLayout.pairBytes));
@@ -467,6 +483,7 @@ void register_stream_dog_model(void* context, const BYTE* originalBegin, const B
                 copy_memory(reinterpret_cast<void*>(node + 0x10), pair.data(), pair.size()), ModelMismatch);
         const DWORD key = pair_key(pair.data());
         BYTE* value = pair.data() + (gLayout.pairBytes == 64 ? 32 : 8);
+        trace("key",key);
         switch (key) {
         case 0: {
             require(!(seen & 1), ModelMismatch);
@@ -679,7 +696,8 @@ void register_stream_dog_gui(void* registry, const BYTE* stack) {
 INIT_ONCE gVersionOnce = INIT_ONCE_STATIC_INIT;
 HMODULE gSystemVersion;
 
-void require(bool condition, Error error) {
+void check_field(bool condition, Error error, int line) {
+    if (!condition) trace("reject", line, error);
     if (!condition) throw Failure{error};
 }
 
@@ -727,6 +745,7 @@ bool write_code(BYTE* destination, const BYTE* bytes, size_t length) {
 }
 
 void publish(DWORD state, Error error = None) {
+    trace("state",state,error);
     if (!gStatus) return;
     gStatus->error = error;
     MemoryBarrier();
@@ -1243,6 +1262,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
                 construct(originalContext, originalRange);
             }
             register_stream_dog_gui(gRuntime->plan.independentLayout.empty() ? nullptr : originalContext, stack);
+            trace("gui-ready");
             InterlockedExchange(&gGuiRegistered, 1);
             QueueUserWorkItem(initialize_native_controls, nullptr, WT_EXECUTEDEFAULT);
             if (gUsbRegistered) publish(kReady);
@@ -1281,6 +1301,7 @@ LONG CALLBACK exception_handler(EXCEPTION_POINTERS* exception) {
                 insert(originalContext, originalBegin, originalEnd);
                 register_stream_dog(originalContext, originalBegin, originalEnd);
             }
+            trace("usb-ready");
             InterlockedExchange(&gUsbRegistered, 1);
             if (gGuiRegistered) publish(kReady);
         } catch (const Failure& failure) {
