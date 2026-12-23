@@ -5,6 +5,7 @@ import { FrameAdapterProcess } from './frame-adapter-process.mjs';
 export class PersistentFrameAdapter extends EventEmitter {
   #create; #worker; #metadata; #device; #open; #frame; #power; #controls = new Map();
   #suspended = false;
+  #discovered;
   #restoring = false;
   #online = false; #closed = false; #retry; #connecting; #failure;
   constructor(options, { create = value => new FrameAdapterProcess(value), retryMs = 1500, keepConnected = true } = {}) {
@@ -63,11 +64,14 @@ export class PersistentFrameAdapter extends EventEmitter {
     if (method === 'discover') {
       const result = await this.#worker.request(method, params);
       const devices = Array.isArray(result) ? result : result.devices;
+      this.#discovered = new Set(devices.map(device => device.id));
       return { devices };
     }
     if (method === 'open') {
       this.#open = params; this.#device = params.virtualDevice ?? { id: params.deviceId };
       try {
+        if (this.keepConnected && this.#discovered && !this.#discovered.has(params.deviceId))
+          throw new Error('Waiting for the selected USB device');
         const result = await this.#worker.request(method, params);
         this.#online = true; this.#failure = null; this.#publish(result, this.#device); return result;
       } catch (error) {

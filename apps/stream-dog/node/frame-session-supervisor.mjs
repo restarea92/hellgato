@@ -37,7 +37,9 @@ export class FrameSessionSupervisor extends EventEmitter {
         this.#publish('waiting', error.message);
         await new Promise(resolveWait => {
           const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolveWait(); };
-          const timer = setTimeout(done, this.#retry(this.#attempt));
+          const delay = this.#retry(this.#attempt);
+          const timer = setTimeout(done, error.code === 'HOST_CHANGED' ? 0 :
+            error.code === 'USB_DEVICE_ABSENT' ? Math.min(delay, 1500) : delay);
           signal.addEventListener('abort', done, { once: true });
           if (signal.aborted) done();
         });

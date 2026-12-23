@@ -321,6 +321,21 @@ test('host registration detaches both USB readers and restores their identities 
   assert.equal(JSON.parse(readFileSync(retiredSettings)).identity.childSerial, previous[1]);
 });
 
+test('waiting for a paired USB device caps long backoff and cancellation stops discovery', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const supervisor = new FrameSessionSupervisor({ retryMs: () => 10000, start() {
+    throw Object.assign(new Error('Waiting for the selected USB device'), { code: 'USB_DEVICE_ABSENT' });
+  } });
+  supervisor.connect();
+  assert.equal(supervisor.status().state, 'waiting');
+  t.mock.timers.tick(1500);
+  await Promise.resolve();
+  assert.equal(supervisor.status().attempt, 2);
+  await supervisor.disconnect();
+  t.mock.timers.tick(10000);
+  assert.equal(supervisor.status().attempt, 2);
+});
+
 test('reconnecting during an active shutdown waits for the old session to release the device', async t => {
   const release = Promise.withResolvers();
   const sessions = [];
