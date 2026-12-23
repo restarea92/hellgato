@@ -218,7 +218,7 @@ pub fn prepare_bundled_layout_with_ui(
             result => result.map(|(bytes, _)| bytes),
         }
     };
-    let (discovered, resolved) = match startup_plan::select_plan(&image, legacy, key_only) {
+    let (discovered, resolved, route) = match startup_plan::select_plan(&image, legacy, key_only) {
         Ok(result) => result,
         Err(error) => {
             let issue = startup_plan::discovery_issue(&error);
@@ -241,7 +241,7 @@ pub fn prepare_bundled_layout_with_ui(
             Ok(bytes)
         })
         .transpose()?;
-    let result = prepare_bytes_with_assets(
+    let mut result = prepare_bytes_with_assets(
         executable,
         &host_digest,
         read(proxy)?,
@@ -255,6 +255,7 @@ pub fn prepare_bundled_layout_with_ui(
             result?;
         }
     }
+    result["discoveryRoute"] = json!(route);
     Ok(result)
 }
 
@@ -870,6 +871,7 @@ mod tests {
             let ready = matches!(route, "legacy" | "independent");
             assert_eq!(result["prepared"], ready, "{version}: {result}");
             if ready {
+                assert_eq!(result["discoveryRoute"], route, "{version}");
                 assert_eq!(install.receipt()["executableSha256"], hash);
                 assert_eq!(fs::read(install.folder.join(DLL)).unwrap(), PROXY);
                 assert!(install.folder.join(LINEUP).is_file());

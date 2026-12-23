@@ -26,11 +26,25 @@ The scheduling found in 8.0 already appears in 6.9 and 7.0. The later display of
 
 This is retrospective evidence. The original 8.0 fix was known, and verifier development eventually used all 42 inputs. It does not prove that a design developed without 8.0 would have been identical. The bounded claim is support for the observed contracts and their verified combinations. Reserve genuinely new builds before changing the rules again.
 
-## Local candidate model
+## Independent CPU retrieval
 
-The [CPU role ranker](../../tools/compatibility-model/README.md) is embedded in the worker and has no Python or GPU runtime dependency. It orders candidate functions for the missing role. Deterministic checks inspect the executable relationships, calling convention, container construction and UI identity before accepting a hint. All candidates are checked for ambiguity.
+The worker first tries deterministic discovery. A missing Plus registration triggers one independent search. An ambiguous or incompatible result stops preparation. Fresh preparations report `discoveryRoute` as `legacy`, `independent` or `assisted`. Cached preparations need no new search.
 
-The model is 122,821 bytes. Its training manifest contains 1,248 samples from 42 executables, with 683 unique role/token pairs. Eleven builds from five minor-version groups are excluded from fitting. In complete identity-related candidate pools, held-out first-place retrieval improves from 3/11 to 11/11. Withholding the entire early refresh family gives 0/16 first-place results, although the correct functions remain within three candidates. These are ordering results, not preparation or runtime success rates. Exhaustive checking of the same candidates gives the same accepted coverage. The additional preparation coverage comes from the new semantic verifiers and native handling.
+The [local model](../../tools/compatibility-model/README.md) scores executable function regions for four roles using 94 learned prototypes stored in 327,448 bytes. It masks displacements, branch targets and large immediates before comparing byte sequences. The four display constants raise the physical constructor score. An identity reference raises the view score. Each role contributes at most eight candidate owners. The worker uses no Python, GPU, network or per-version lookup. Scores cannot supply a registration field or override an ambiguous result.
+
+| Test | Observed outcome |
+| --- | --- |
+| Pinned originals, no model | All 42 prepare. Three use the legacy plan and 39 use independent discovery. |
+| All functions, fitted model | The four owners rank first in all 42 builds. All 168 labels are checked against the verified functions. No original needs recovery. |
+| Reordered model arguments | All 11 representative range-insertion contracts retain the same fields in deterministic discovery. Two single-insertion contracts lack this argument pair. |
+| Reordered model and GUI arguments together | Five representatives use the full-pair GUI path. The initial search and empty proposals fail. Model proposals plus verification recover all five plans with identical 31 fields and a fresh executable digest. |
+| Damaged combined fixtures | All five incorrect GUI identities and all five misaligned model ranges are rejected with the fallback enabled. |
+
+The [grouped evaluation](../../tools/compatibility-model/retrieval-evaluation.json) withholds each of the 13 contracts in turn. Byte similarity alone retrieves all four owners in the first eight candidates for 38 of 42 builds. Adding dimension and identity evidence to the respective scores brings that to 42 of 42 within four candidates. The result holds after removing training prototypes with an identical masked function anywhere in the withheld group. The view ranks second on three 7.0 builds and fourth on 8.0. A second evaluation fits only earlier builds in the pinned order. The first build has no predecessor. All four correct owners appear within the first eight candidates on 41 of 41 subsequent builds. Only the 6.7.0 view falls outside the first four, ranking sixth. Training on the 41 through 7.6.1 puts the 8.0 physical, model and GUI owners first and the view fourth. The eight-candidate limit retains these lower-ranked proposals without letting ranking decide acceptance.
+
+These are retrospective retrieval results. The ranking rule was revised after reviewing the misses. No unseen editor release was reserved for a final blind trial.
+
+The combined fixtures change only the scheduling of independent loads in memory. They never run as editor processes. A successful assisted plan depends on both the model finding the owner and the verifier proving the pair, array bounds, teardown, registry initialization and insertion. These experiments measure the combined path. They do not establish that exhaustive semantic analysis could never find the same owners.
 
 ## Reproduce
 
@@ -43,7 +57,7 @@ node test/windows/compatibility.mjs
 node test/windows/compatibility.mjs --full --output work/compat/verification-all
 ```
 
-The default uses the 13 representatives. `--full` uses all 42 binaries. Both run discovery, changed-registration-gate rejection, isolated host preparation, native execution fixtures, USB scenarios and candidate-model checks. Each stage writes its own log and updates `result.json`. A failed stage stops the run. The host preparation test uses an inert proxy and never launches the editor. Production executable parsing has no dependency on the case manifest.
+Install the offline training and test dependencies from [requirements.txt](../../tools/compatibility-model/requirements.txt). The default uses the 13 representatives. `--full` uses all 42 binaries. Both run discovery, changed-registration-gate rejection, isolated host preparation, native execution fixtures, USB scenarios and candidate-model checks. Each stage writes its own log and updates `result.json`. Its `discovery` section records per-build ranks, inference times and separate synthetic recovery counts. A failed stage stops the run. The host preparation test uses an inert proxy and never launches the editor. Production executable parsing has no dependency on the case manifest.
 
 Native execution fixtures cover all three map representations, vector/inline records, both grid offsets and GUI controller sizes, one/two-argument view delegation, original single-insertion results, direct GUI gate arguments, 400 concurrent identity comparisons and hook rollback. The USB suite repeats the same key, dial, touch, image and reconnect scenario over four geometries, totaling 248 steps. This layer uses a test USB/IP editor, without a Windows USB driver or official editor.
 
@@ -55,4 +69,4 @@ Use an isolated QA profile with known actions on an already-connected virtual de
 node test/windows/runtime-scenario.mjs --control <runtime-control.json> --package test/windows/fixtures/sixteen-key-three-dial.hga --output work/compat/captures
 ```
 
-It exercises every key, both dial directions, dial clicks and touch gestures. Each step saves the received composite as a correctly rotated PNG. `index.html` presents all captures together; `result.json` records inputs, frame sequences and decoded-pixel hashes. Pass `--baseline <previous-result.json>` to flag changed or matching frames. Missing updates remain explicit and never count as completed captures. Baseline changes require review; a new frame or matching screenshot alone does not prove that the editor handled the input. `inputHandlingVerified` therefore remains false without an independent action observation.
+It exercises every key, both dial directions, dial clicks and touch gestures. Each step saves the received composite as a correctly rotated PNG. `index.html` presents all captures together; `result.json` records inputs, frame sequences and decoded-pixel hashes. Pass `--baseline <previous-result.json>` to flag changed or matching frames. The runner rejects physical device IDs and incomplete baselines before sending any input. Missing updates remain explicit and never count as completed captures. Baseline changes require review; a new frame or matching screenshot alone does not prove that the editor handled the input. `inputHandlingVerified` therefore remains false without an independent action observation.

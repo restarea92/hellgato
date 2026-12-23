@@ -163,6 +163,10 @@ fn select<'a>(builds: &'a str, cases: &str, representative_only: bool) -> Result
         .collect())
 }
 
+pub(super) fn representatives() -> Result<Vec<Row<'static>>> {
+    select(BUILDS, CASES, true)
+}
+
 pub(crate) fn rows() -> Result<Vec<Row<'static>>> {
     let rows = select(
         BUILDS,

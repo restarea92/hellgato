@@ -3,6 +3,7 @@ mod executable;
 mod feedback;
 mod lineup;
 mod local_model;
+mod retrieval;
 
 use anyhow::{ensure, Context, Result};
 use executable::Executable;
@@ -49,13 +50,13 @@ pub fn select_plan(
     data: &[u8],
     legacy: Result<Vec<u8>>,
     key_only: Option<bool>,
-) -> Result<(Vec<u8>, Option<Registration>)> {
+) -> Result<(Vec<u8>, Option<Registration>, &'static str)> {
     let rebuilding = legacy.is_err();
     let primary = legacy.and_then(|plan| {
         let fields = key_only
             .map(|keys| discover_lineup(data, keys))
             .transpose()?;
-        Ok((plan, fields))
+        Ok((plan, fields, "legacy"))
     });
     // Never mix a legacy plan with fields from another discovery path.
     match primary {
@@ -65,7 +66,7 @@ pub fn select_plan(
                 && discovery_issue(&error) == DiscoveryIssue::Missing =>
         {
             independent_plan(data, false)
-                .map(|(plan, fields)| (plan, Some(fields)))
+                .map(|(plan, fields, route)| (plan, Some(fields), route))
                 .map_err(|detail| {
                     let message = format!("Device registry: {detail}. Legacy layout: {error}");
                     detail.context(message)
@@ -78,13 +79,38 @@ pub fn select_plan(
 pub fn independent_plan(
     data: &[u8],
     key_only: bool,
-) -> Result<(Vec<u8>, [u32; lineup::FIELD_COUNT])> {
+) -> Result<(Vec<u8>, Registration, &'static str)> {
     ensure!(
         !key_only,
         "Independent registry requires a verified key-only factory for XL"
     );
     let exe = Executable::parse(data)?;
-    let fields = lineup::independent::resolve(&exe)?;
+    let (fields, assisted) = resolve_plus(&exe)?;
+    let plan = encode_independent_plan(data, &exe, fields)?;
+    Ok((
+        plan,
+        fields,
+        if assisted { "assisted" } else { "independent" },
+    ))
+}
+
+fn resolve_plus(exe: &Executable) -> Result<(Registration, bool)> {
+    match lineup::independent::resolve(exe) {
+        Ok(fields) => Ok((fields, false)),
+        Err(error) if discovery_issue(&error) == DiscoveryIssue::Missing => {
+            let hints = retrieval::Hints::infer(exe)?;
+            lineup::independent::discover(exe, Some(&hints))
+                .map(|(fields, _)| (fields, true))
+                .map_err(|detail| {
+                    let message = format!("First search: {error}. Role hints: {detail}");
+                    detail.context(message)
+                })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn encode_independent_plan(data: &[u8], exe: &Executable, fields: Registration) -> Result<Vec<u8>> {
     let mut output = b"HGSTART1".to_vec();
     for value in [
         3,
@@ -136,7 +162,7 @@ pub fn independent_plan(
     for field in fields {
         output.extend(field.to_le_bytes());
     }
-    Ok((output, fields))
+    Ok(output)
 }
 
 pub fn normalized_function(data: &[u8], rva: usize) -> Result<Value> {
@@ -151,8 +177,8 @@ pub fn report(data: &[u8]) -> Result<Value> {
     let selected = select_plan(data, build(data).map(|(plan, _)| plan), Some(false));
     let physical = lineup::independent::size_evidence(&exe, b"ESDHW20GBD9901Imp").ok();
     let result = match selected {
-        Ok((plan, fields)) => {
-            json!({"ready":true,"fields":fields,"route":if plan.get(8)==Some(&1){"legacy"}else{"independent"}})
+        Ok((_, fields, route)) => {
+            json!({"ready":true,"fields":fields,"route":route})
         }
         Err(error) => {
             json!({"ready":false,"issue":discovery_issue(&error).to_string(),"reason":error.to_string()})

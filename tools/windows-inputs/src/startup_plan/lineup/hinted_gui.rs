@@ -2,23 +2,9 @@ use super::{
     flow::{self, Value},
     independent, Executable,
 };
-use crate::startup_plan::local_model;
+use crate::startup_plan::retrieval::{Hints, Role};
 use anyhow::Result;
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind, Register};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FunctionHint {
-    function_rva: usize,
-    need: Need,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Need {
-    GuiRegistration,
-}
 
 fn body(exe: &Executable, target: usize) -> Option<Vec<iced_x86::Instruction>> {
     let (start, end) = exe.function(target).ok()?;
@@ -182,16 +168,19 @@ fn insertion(exe: &Executable, target: usize, allocate: usize) -> Result<Option<
     )?))
 }
 
-pub(super) fn resolve(exe: &Executable, id: usize, allocate: usize) -> Result<([usize; 5], usize)> {
-    let functions = independent::identity_functions(exe, id)?;
-    let ranked = local_model::rank_functions(exe, &functions, "gui_registry")?;
+pub(super) fn resolve(
+    exe: &Executable,
+    id: usize,
+    allocate: usize,
+    hints: Option<&Hints>,
+) -> Result<([usize; 5], usize)> {
+    let mut functions = independent::identity_functions(exe, id)?;
+    if let Some(hints) = hints {
+        hints.extend(exe, Role::Gui, &mut functions)?;
+    }
     let mut matches = Vec::new();
-    for (start, end) in ranked {
-        let hint = FunctionHint {
-            function_rva: start,
-            need: Need::GuiRegistration,
-        };
-        let calls = flow::calls(exe, hint.function_rva, end)?;
+    for (start, end) in functions {
+        let calls = flow::calls(exe, start, end)?;
         for name in calls
             .iter()
             .filter(|c| c.args[1] == Some(Value::Address(id)))
@@ -267,4 +256,134 @@ pub(super) fn resolve(exe: &Executable, id: usize, allocate: usize) -> Result<([
         }
     }
     super::unique(matches, "Hinted GUI registration proof")
+}
+
+// The full-pair path takes a pointer to the model identifier and copies one
+// complete 128-byte pair. Validate the same array at construction and teardown.
+pub(super) fn full_pair(
+    exe: &Executable,
+    id: usize,
+    allocate: usize,
+    hints: &Hints,
+) -> Result<[usize; 5]> {
+    let pointers: std::collections::BTreeSet<_> = exe
+        .locations(&(exe.base + id as u64).to_le_bytes())
+        .filter(|&p| exe.section(p, false, false))
+        .collect();
+    let mut functions = Vec::new();
+    hints.extend(exe, Role::Gui, &mut functions)?;
+    let mut matches = prove_pairs(exe, &functions, &pointers, allocate)?;
+    if matches.is_empty() {
+        return super::unique(matches, "GUI array construction and teardown");
+    }
+    // Check other references for conflicts before accepting a proposal.
+    let mut others = std::collections::BTreeSet::new();
+    for at in super::hits(exe, r"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....") {
+        if exe.rel(at + 3).is_ok_and(|p| pointers.contains(&p)) {
+            others.extend(exe.function(at).ok());
+        }
+    }
+    let remaining: Vec<_> = others
+        .into_iter()
+        .filter(|range| !functions.contains(range))
+        .collect();
+    matches.extend(prove_pairs(exe, &remaining, &pointers, allocate)?);
+    super::unique(matches, "GUI array construction and teardown")
+}
+
+fn prove_pairs(
+    exe: &Executable,
+    functions: &[(usize, usize)],
+    pointers: &std::collections::BTreeSet<usize>,
+    allocate: usize,
+) -> Result<Vec<[usize; 5]>> {
+    let mut matches = Vec::new();
+    for &(start, end) in functions {
+        let calls = flow::calls(exe, start, end)?;
+        for pair in &calls {
+            let [Some(Value::Stack(slot)), Some(Value::Address(pointer)), Some(Value::Stack(_)), _] =
+                pair.args
+            else {
+                continue;
+            };
+            if !pointers.contains(&pointer)
+                || super::call(exe, pair.site).ok() != Some(pair.target)
+                || !exe
+                    .function(pair.target)
+                    .is_ok_and(|(s, _)| s == pair.target)
+            {
+                continue;
+            }
+            for window in calls.windows(2).filter(|w| w[0].site > pair.site) {
+                let gate = &window[0];
+                let [context, Some(Value::Stack(range)), _, _] = gate.args else {
+                    continue;
+                };
+                let (Some(&(Value::Stack(first), 8)), Some(&(Value::Stack(last), 8)), Some(sp)) = (
+                    gate.stack.get(&range),
+                    gate.stack.get(&(range + 8)),
+                    gate.sp,
+                ) else {
+                    continue;
+                };
+                if first > slot
+                    || slot + 128 > last
+                    || (slot - first) % 128 != 0
+                    || (last - first) % 128 != 0
+                    || first < sp + 32
+                    || last > 0
+                    || last - sp > 0x8000
+                    || !(0x100..0x8000).contains(&(slot - sp))
+                    || super::call(exe, gate.site).ok() != Some(gate.target)
+                    || window[1].args[..3]
+                        != [
+                            Some(Value::Stack(first)),
+                            Some(Value::Constant(128)),
+                            Some(Value::Constant(((last - first) / 128) as u64)),
+                        ]
+                {
+                    continue;
+                }
+                let (ctor, stop) = exe.function(gate.target)?;
+                if ctor != gate.target || independent::allocator(exe, ctor, stop, 144)? != allocate
+                {
+                    continue;
+                }
+                let report = flow::analyze(exe, ctor, stop)?;
+                if !matches!(context,Some(Value::Address(at)) if exe.section(at,false,true))
+                    && !static_registry(exe, &report)
+                {
+                    continue;
+                }
+                let insert = super::unique(
+                    report
+                        .calls
+                        .into_iter()
+                        .filter(|c| independent::range_insert(exe, c.target))
+                        .map(|c| c.target),
+                    "GUI array insertion",
+                )?;
+                matches.push([gate.site, ctor, insert, pair.target, (slot - sp) as usize]);
+            }
+        }
+    }
+    Ok(matches)
+}
+
+// Some constructors initialize a static map instead of taking it as an argument.
+fn static_registry(exe: &Executable, report: &flow::Report) -> bool {
+    report.writes.iter().any(|write| {
+        let Value::Address(base) = write.address else {
+            return false;
+        };
+        write.bytes == 4
+            && write.value == Value::Constant(0)
+            && exe.section(base, false, true)
+            && [8, 16, 24].into_iter().all(|offset| {
+                report
+                    .writes
+                    .iter()
+                    .any(|w| w.bytes == 8 && w.address == Value::Address(base + offset))
+            })
+    })
 }

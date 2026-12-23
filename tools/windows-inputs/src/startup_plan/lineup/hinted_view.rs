@@ -1,8 +1,7 @@
 use super::{
     flow::{self, Value},
-    independent, unique, Executable,
+    unique, Executable,
 };
-use crate::startup_plan::local_model;
 use anyhow::Result;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
@@ -161,13 +160,16 @@ fn immediate_edges(code: &[Instruction], report: &flow::Report, name: &[u8]) -> 
     result
 }
 
-pub(super) fn resolve(exe: &Executable, id: usize, allocate: usize) -> Result<(usize, usize, u32)> {
+pub(super) fn resolve(
+    exe: &Executable,
+    id: usize,
+    allocate: usize,
+    candidates: &[(usize, usize)],
+) -> Result<(usize, usize, u32)> {
     let table = crate::startup_plan::compatibility::vtable(exe, b"ESDDeviceSDPlus")?;
-    let candidates = independent::identity_functions(exe, id)?;
-    let ranked = local_model::rank_functions(exe, &candidates, "view_factory")?;
     let name = exe.slice(id, 9)?;
     let mut matches = Vec::new();
-    for (start, end) in ranked {
+    for &(start, end) in candidates {
         if !prologue(exe, start, end) {
             continue;
         }
@@ -232,12 +234,11 @@ pub(super) fn comparison(
     exe: &Executable,
     id: usize,
     allocate: usize,
+    candidates: &[(usize, usize)],
 ) -> Result<(usize, usize, usize, usize)> {
     let table = crate::startup_plan::compatibility::vtable(exe, b"ESDDeviceSDPlus")?;
-    let candidates = independent::identity_functions(exe, id)?;
-    let ranked = local_model::rank_functions(exe, &candidates, "view_factory")?;
     let mut matches = Vec::new();
-    for (start, end) in ranked {
+    for &(start, end) in candidates {
         let code: Vec<_> = Decoder::with_ip(
             64,
             &exe.image[start..end],

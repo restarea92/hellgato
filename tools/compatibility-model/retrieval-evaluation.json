@@ -1,0 +1,2779 @@
+{
+  "modelBytes": 327448,
+  "prototypeCount": 94,
+  "cases": 13,
+  "results": [
+    {
+      "version": "6.0.0.17703",
+      "case": "case-aecc9eea69e1a799",
+      "functions": 10306,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": null,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": null,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": null,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": null,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        }
+      ]
+    },
+    {
+      "version": "6.0.1.17722",
+      "case": "case-aecc9eea69e1a799",
+      "functions": 10289,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        }
+      ]
+    },
+    {
+      "version": "6.0.2.17735",
+      "case": "case-aecc9eea69e1a799",
+      "functions": 10338,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        }
+      ]
+    },
+    {
+      "version": "6.0.4.18165",
+      "case": "case-d31a0bd6e0dbd911",
+      "functions": 10617,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.0.5.18168",
+      "case": "case-d31a0bd6e0dbd911",
+      "functions": 10617,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.1.0.18521",
+      "case": "case-f927c12ba9824777",
+      "functions": 12010,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.2.0.18816",
+      "case": "case-f927c12ba9824777",
+      "functions": 12357,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.2.1.18825",
+      "case": "case-f927c12ba9824777",
+      "functions": 12352,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.3.0.18948",
+      "case": "case-f927c12ba9824777",
+      "functions": 14682,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.4.0.19687",
+      "case": "case-f927c12ba9824777",
+      "functions": 18060,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.4.1.19697",
+      "case": "case-f927c12ba9824777",
+      "functions": 18074,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.5.0.19904",
+      "case": "case-f927c12ba9824777",
+      "functions": 18136,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.5.1.19929",
+      "case": "case-f927c12ba9824777",
+      "functions": 18244,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.5.2.19936",
+      "case": "case-f927c12ba9824777",
+      "functions": 18245,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 33,
+          "strictPrototypes": 31
+        }
+      ]
+    },
+    {
+      "version": "6.6.0.20583",
+      "case": "case-7632c08d007ebcae",
+      "functions": 19391,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        }
+      ]
+    },
+    {
+      "version": "6.6.1.20596",
+      "case": "case-7632c08d007ebcae",
+      "functions": 19502,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        }
+      ]
+    },
+    {
+      "version": "6.7.0.20977",
+      "case": "case-81976a9f9942b43f",
+      "functions": 20267,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 2,
+          "strictBaselineRank": 2,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 2,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 6,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        }
+      ]
+    },
+    {
+      "version": "6.7.1.20984",
+      "case": "case-858c38471c959958",
+      "functions": 20200,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        }
+      ]
+    },
+    {
+      "version": "6.7.2.20986",
+      "case": "case-858c38471c959958",
+      "functions": 20206,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        }
+      ]
+    },
+    {
+      "version": "6.7.3.21005",
+      "case": "case-858c38471c959958",
+      "functions": 21122,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        }
+      ]
+    },
+    {
+      "version": "6.8.0.21252",
+      "case": "case-858c38471c959958",
+      "functions": 28506,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        }
+      ]
+    },
+    {
+      "version": "6.8.1.21263",
+      "case": "case-858c38471c959958",
+      "functions": 28517,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 37,
+          "strictPrototypes": 37
+        }
+      ]
+    },
+    {
+      "version": "6.9.0.21694",
+      "case": "case-44feb74aab8073b3",
+      "functions": 31018,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        }
+      ]
+    },
+    {
+      "version": "6.9.1.21711",
+      "case": "case-44feb74aab8073b3",
+      "functions": 30657,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 40
+        }
+      ]
+    },
+    {
+      "version": "7.0.0.22005",
+      "case": "case-e20a5fbc9489831d",
+      "functions": 32391,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 36
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.0.1.22055",
+      "case": "case-e20a5fbc9489831d",
+      "functions": 33136,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 2,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 36
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "view_factory",
+          "rank": 2,
+          "strictRank": 2,
+          "baselineRank": 4063,
+          "strictBaselineRank": 4063,
+          "forwardRank": 3,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.0.2.22062",
+      "case": "case-e20a5fbc9489831d",
+      "functions": 33145,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 2,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 36
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "view_factory",
+          "rank": 2,
+          "strictRank": 2,
+          "baselineRank": 4065,
+          "strictBaselineRank": 4065,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.0.3.22071",
+      "case": "case-e20a5fbc9489831d",
+      "functions": 33146,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 36
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        },
+        {
+          "role": "view_factory",
+          "rank": 2,
+          "strictRank": 2,
+          "baselineRank": 4064,
+          "strictBaselineRank": 4064,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 38,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.1.0.22321",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33106,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.1.1.22340",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33123,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.2.0.22454",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33339,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.2.1.22472",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33395,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.3.0.22599",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33448,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.3.1.22604",
+      "case": "case-00472a46fd7d0418",
+      "functions": 33455,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.4.0.22712",
+      "case": "case-00472a46fd7d0418",
+      "functions": 34278,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 34
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 33
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 35,
+          "strictPrototypes": 32
+        }
+      ]
+    },
+    {
+      "version": "7.4.1.22720",
+      "case": "case-1de1a75c93220292",
+      "functions": 34277,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.4.2.22730",
+      "case": "case-1de1a75c93220292",
+      "functions": 34275,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 2,
+          "strictRank": 1,
+          "baselineRank": 2,
+          "strictBaselineRank": 1,
+          "forwardRank": 2,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 40,
+          "strictPrototypes": 38
+        }
+      ]
+    },
+    {
+      "version": "7.5.0.22885",
+      "case": "case-862978193cd34255",
+      "functions": 34767,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 36
+        }
+      ]
+    },
+    {
+      "version": "7.5.1.22901",
+      "case": "case-6436ba11f4938c2f",
+      "functions": 34775,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        }
+      ]
+    },
+    {
+      "version": "7.6.0.23012",
+      "case": "case-862978193cd34255",
+      "functions": 35173,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 36
+        }
+      ]
+    },
+    {
+      "version": "7.6.1.23033",
+      "case": "case-862978193cd34255",
+      "functions": 34204,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 39
+        },
+        {
+          "role": "view_factory",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 39,
+          "strictPrototypes": 36
+        }
+      ]
+    },
+    {
+      "version": "8.0.0.24582",
+      "case": "case-d337c9d2ad8dfb70",
+      "functions": 39781,
+      "roles": [
+        {
+          "role": "physical_constructor",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "model_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": false,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "gui_registry",
+          "rank": 1,
+          "strictRank": 1,
+          "baselineRank": 1,
+          "strictBaselineRank": 1,
+          "forwardRank": 1,
+          "dimensionEvidencePresent": true,
+          "identityPresent": false,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        },
+        {
+          "role": "view_factory",
+          "rank": 4,
+          "strictRank": 4,
+          "baselineRank": 4560,
+          "strictBaselineRank": 4560,
+          "forwardRank": 4,
+          "dimensionEvidencePresent": false,
+          "identityPresent": true,
+          "trainingPrototypes": 41,
+          "strictPrototypes": 41
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "rank": {
+      "1": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 37
+      },
+      "2": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "4": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "8": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "16": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "32": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "64": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "128": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "256": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      }
+    },
+    "strictRank": {
+      "1": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "2": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "4": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "8": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "16": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "32": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "64": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "128": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      },
+      "256": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 42
+        },
+        "joint": 42
+      }
+    },
+    "baselineRank": {
+      "1": {
+        "roles": {
+          "physical_constructor": 40,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 36
+      },
+      "2": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "4": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "8": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "16": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "32": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "64": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "128": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "256": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      }
+    },
+    "strictBaselineRank": {
+      "1": {
+        "roles": {
+          "physical_constructor": 39,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 37
+      },
+      "2": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "4": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "8": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "16": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "32": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "64": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "128": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "256": {
+        "roles": {
+          "physical_constructor": 42,
+          "model_registry": 42,
+          "gui_registry": 42,
+          "view_factory": 38
+        },
+        "joint": 38
+      }
+    },
+    "forwardRank": {
+      "1": {
+        "roles": {
+          "physical_constructor": 40,
+          "model_registry": 40,
+          "gui_registry": 41,
+          "view_factory": 38
+        },
+        "joint": 37
+      },
+      "2": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 38
+        },
+        "joint": 38
+      },
+      "4": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 40
+        },
+        "joint": 40
+      },
+      "8": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "16": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "32": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "64": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "128": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      },
+      "256": {
+        "roles": {
+          "physical_constructor": 41,
+          "model_registry": 41,
+          "gui_registry": 41,
+          "view_factory": 41
+        },
+        "joint": 41
+      }
+    }
+  },
+  "benchmark": {
+    "modelSha256": "b8b349bc4be11a156c20ddc14938382cd8f1ca70edb1d62c6f88516777c8a763",
+    "modelBytes": 327448,
+    "prototypes": 94,
+    "prototypeFloat32Bytes": 770048,
+    "cpu": "Intel Core i5-12400F",
+    "fittingSeconds": 0.001946600001247134,
+    "normalizationSeconds": 0.6587327999986883,
+    "allFunctionScoringSeconds": [
+      0.0798703000000387,
+      0.11640790000092238,
+      0.14303749999817228,
+      0.14864350000061677,
+      0.16921050000019022
+    ],
+    "benchmarkFunctions": 39781,
+    "denseEvaluationMatrixBytes": 325885952,
+    "featureExtractionWallSeconds": 241.8056883,
+    "featureExtractionWorkers": 3
+  },
+  "provenance": {
+    "labels": "retrieval-labels.tsv",
+    "labelsSha256": "fffcefa98b80d8cc5380edad80677b8c2b3d490942ef282f31c8ff687e6b22a3",
+    "sourceReportsSha256": "33d6e2bd5a5e8addb7cece5b59ef8be0dfd763d5c347af062c692addb46494d6",
+    "casesSha256": "1efbd43163ad167c5289b9fbf13bf72365cf73b90d5e7f9e03c500bf3ae1494f",
+    "features": "masked-byte-ngrams-fnv1a-2048-v1",
+    "viewIdentityBonus": 1.0,
+    "rankTieBreak": "ascending canonical function start RVA",
+    "strictRemoval": "Remove training prototype if its masked-byte SHA256 occurs in ANY function of ANY build in the held-out contract",
+    "selectionLimitation": "These 42 development builds informed feature design. Prospective accuracy and compatibility with unseen ABIs remain unverified.",
+    "physicalDimensionBonus": {
+      "bonus": 1.0,
+      "allRawLittleEndianU32": [
+        800,
+        480,
+        120,
+        100
+      ]
+    },
+    "forwardSplit": "Only preceding builds in TSV order supply prototypes. The first build has no prior training examples."
+  },
+  "identityPresentViewCount": 42,
+  "dimensionPresentPhysicalCount": 42,
+  "allFunctionCount": 1046927,
+  "forwardEligibleBuilds": 41
+}

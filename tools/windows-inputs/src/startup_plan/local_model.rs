@@ -1,8 +1,9 @@
 use super::executable::Executable;
-use anyhow::{ensure, Result};
 use iced_x86::{Decoder, DecoderOptions, OpKind, Register};
+#[cfg(test)]
 use serde::Deserialize;
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Model {
     schema: u32,
@@ -11,6 +12,7 @@ struct Model {
     weights: Vec<Vec<f64>>,
 }
 
+#[cfg(test)]
 fn hash(text: &str) -> usize {
     text.bytes().fold(2166136261u32, |h, b| {
         (h ^ u32::from(b)).wrapping_mul(16777619)
@@ -63,6 +65,7 @@ pub(super) fn tokens(exe: &Executable, start: usize, end: usize) -> Vec<String> 
     .collect()
 }
 
+#[cfg(test)]
 fn score(weights: &[Vec<f64>], role: usize, tokens: &[String]) -> f64 {
     let mut counts = [0u32; 2048];
     let mut total = 0u32;
@@ -93,56 +96,6 @@ fn score(weights: &[Vec<f64>], role: usize, tokens: &[String]) -> f64 {
             .fold(f64::NEG_INFINITY, f64::max)
 }
 
-// A rank is a search hint. Callers must verify every accepted candidate independently.
-pub(super) fn rank_views(
-    exe: &Executable,
-    candidates: &[(usize, usize)],
-) -> Result<Vec<(usize, usize)>> {
-    rank_functions(exe, candidates, "view_factory")
-}
-
-pub(super) fn rank_functions(
-    exe: &Executable,
-    candidates: &[(usize, usize)],
-    role_name: &str,
-) -> Result<Vec<(usize, usize)>> {
-    ensure!(candidates.len() <= 4096, "Too many local model candidates");
-    let model: Model = serde_json::from_str(include_str!(
-        "../../../../tools/compatibility-model/model.json"
-    ))?;
-    ensure!(
-        model.schema == 1
-            && model.features == "instruction-shapes-fnv1a-2048-v1"
-            && model.roles.len() == 5
-            && model.weights.len() == 5
-            && model
-                .weights
-                .iter()
-                .all(|w| w.len() == 2048 && w.iter().all(|x| x.is_finite())),
-        "Invalid local role model"
-    );
-    let role = model
-        .roles
-        .iter()
-        .position(|r| r == role_name)
-        .ok_or_else(|| anyhow::anyhow!("Missing function role"))?;
-    let mut ranked: Vec<_> = candidates
-        .iter()
-        .map(|&(start, end)| {
-            (
-                score(&model.weights, role, &tokens(exe, start, end)),
-                start,
-                end,
-            )
-        })
-        .collect();
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    Ok(ranked
-        .into_iter()
-        .map(|(_, start, end)| (start, end))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +110,9 @@ mod tests {
             "../../../../tools/compatibility-model/model.json"
         ))
         .unwrap();
+        assert_eq!(model.schema, 1);
+        assert_eq!(model.features, "instruction-shapes-fnv1a-2048-v1");
+        assert_eq!(model.roles.len(), model.weights.len());
         assert_eq!(hash("call|imm"), fixture["hash"].as_u64().unwrap() as usize);
         let own = fixture["scores"][3]["score"].as_f64().unwrap();
         let other = fixture["scores"]

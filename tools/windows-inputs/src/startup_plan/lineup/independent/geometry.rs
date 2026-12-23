@@ -61,9 +61,9 @@ pub(super) fn observe(
     table: usize,
     size: usize,
 ) -> Result<Geometry> {
-    use Register::{EAX, EDX, R8D, RAX, RCX};
+    use Register::{EDX, R8D, RAX, RCX};
     let mut object = None;
-    let mut class = false;
+    let mut class = None;
     let mut width: Option<u32> = None;
     let mut height = None;
     let mut result = None;
@@ -82,7 +82,7 @@ pub(super) fn observe(
         let plain = i.memory_index() == Register::None;
         let base = i.memory_base();
         let offset = i.memory_displacement64();
-        if object.is_some() || class {
+        if object.is_some() || class.is_some() {
             ensure!(
                 matches!(
                     i.flow_control(),
@@ -102,8 +102,8 @@ pub(super) fn observe(
                 if loaded == Some(dest) {
                     bail!("Plus size value overwritten");
                 }
-                if dest == RAX {
-                    class = false;
+                if class == Some(dest) {
+                    class = None;
                 }
                 if dest == Register::RDX {
                     width = None;
@@ -114,13 +114,19 @@ pub(super) fn observe(
             }
         }
         match i.mnemonic() {
-            Mnemonic::Lea if i.op0_register() == RAX => {
-                class = i.is_ip_rel_memory_operand() && i.ip_rel_memory_address() as usize == table;
+            Mnemonic::Lea
+                if i.op0_register().is_gpr64()
+                    && i.op0_register() != Register::RSP
+                    && i.is_ip_rel_memory_operand()
+                    && i.ip_rel_memory_address() as usize == table =>
+            {
+                class = Some(i.op0_register());
             }
             Mnemonic::Mov if i.op0_kind() == OpKind::Memory && plain => {
-                if class
+                if class == Some(i.op1_register())
+                    && i.op1_kind() == OpKind::Register
+                    && i.op1_register() != base
                     && offset == 0
-                    && i.op1_register() == RAX
                     && matches!(
                         base,
                         Register::RDI
@@ -134,7 +140,7 @@ pub(super) fn observe(
                 {
                     ensure!(object.is_none(), "Repeated Plus object initialization");
                     object = Some(base);
-                    class = false;
+                    class = None;
                 } else if Some(base) == object
                     && result.is_some()
                     && loaded == Some(i.op1_register())
@@ -165,7 +171,7 @@ pub(super) fn observe(
                         height.context("Missing height")?,
                     ));
                 }
-                class = false;
+                class = None;
                 loaded = None;
                 width = None;
                 height = None;
@@ -201,21 +207,17 @@ pub(super) fn observe(
                         loaded = Some(RCX);
                     }
                 }
-                EAX | RAX => {
-                    class = false;
-                    if object.is_some()
-                        && i.op0_register() == RAX
-                        && i.mnemonic() == Mnemonic::Mov
-                        && i.op1_kind() == OpKind::Memory
-                        && base == Register::RSP
-                        && plain
-                    {
-                        if let Some(pair) = inline_pair(&previous, &i) {
-                            ensure!(result.is_none(), "Overlapping Plus size results");
-                            result = Some(pair);
-                            loaded = Some(RAX);
-                            inline += 1;
-                        }
+                RAX if object.is_some()
+                    && i.mnemonic() == Mnemonic::Mov
+                    && i.op1_kind() == OpKind::Memory
+                    && base == Register::RSP
+                    && plain =>
+                {
+                    if let Some(pair) = inline_pair(&previous, &i) {
+                        ensure!(result.is_none(), "Overlapping Plus size results");
+                        result = Some(pair);
+                        loaded = Some(RAX);
+                        inline += 1;
                     }
                 }
                 _ => {}

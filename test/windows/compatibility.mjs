@@ -40,6 +40,27 @@ for (const [name, command, parameters] of stages) {
     child.once('close', (code, signal) => resolveResult({ passed: code === 0, code, signal }));
   });
   await new Promise(resolveFinished => stream.end(resolveFinished));
+  if (name === 'host-preparation' && result.passed) {
+    const lines = (await readFile(log, 'utf8')).split(/\r?\n/);
+    const rows = lines.filter(line => line.startsWith('LAYERS ')).map(line => JSON.parse(line.slice(7)));
+    const recovery = lines.find(line => line.startsWith('RESCHEDULED '))?.match(/^RESCHEDULED model=(\d+) combined=(\d+)$/);
+    const expected = full ? cases.summary.pinnedBuilds : cases.summary.representativeCases;
+    if (!recovery || rows.length !== expected || new Set(rows.map(row => row.version)).size !== expected) {
+      result.passed = false;
+      result.error = 'Incomplete discovery and recovery evidence';
+    } else {
+      const times = rows.map(row => row.inferenceMs).sort((a, b) => a - b);
+      report.discovery = {
+        deterministicPrepared: rows.length,
+        roles: ['physical_constructor', 'model_registry', 'gui_registry', 'view_factory'],
+        allRolesFirst: rows.filter(row => row.ranks.every(rank => rank === 1)).length,
+        allRolesRetrieved: rows.filter(row => row.ranks.every(rank => rank > 0)).length,
+        inferenceMs: { min: times[0], max: times.at(-1) },
+        synthetic: { deterministicRescheduled: Number(recovery[1]), assistedCombined: Number(recovery[2]) },
+        rows,
+      };
+    }
+  }
   report.stages.push({ name, ...result, durationMs: Math.round(performance.now() - started), log });
   report.passed = report.stages.every(stage => stage.passed) && report.stages.length === stages.length;
   await writeFile(resolve(output, 'result.json'), JSON.stringify(report, null, 2) + '\n');

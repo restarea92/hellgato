@@ -127,13 +127,12 @@ pub(super) fn resolve(
 pub(super) fn descriptor(
     exe: &Executable,
     id: usize,
+    hints: Option<&crate::startup_plan::retrieval::Hints>,
 ) -> Result<(usize, usize, usize, usize, usize)> {
     let candidates = independent::identity_functions(exe, id)?;
-    let ranked =
-        crate::startup_plan::local_model::rank_functions(exe, &candidates, "model_registry")?;
     let mut matches = Vec::new();
     let mut last_error = None;
-    for (start, end) in ranked {
+    for (start, end) in candidates {
         let report = flow::analyze(exe, start, end)?;
         for write in report
             .writes
@@ -161,18 +160,23 @@ pub(super) fn descriptor(
                     }
                 })
                 .collect();
-            let Ok(factory) = unique(factories, "Hinted model factory") else {
-                continue;
-            };
-            if !report.writes.iter().any(|w| {
-                w.address == Value::Address(model + 16)
-                    && w.bytes == 4
-                    && w.value == Value::Constant(1)
-            }) {
+            if factories.is_empty()
+                || !report.writes.iter().any(|w| {
+                    w.address == Value::Address(model + 16)
+                        && w.bytes == 4
+                        && w.value == Value::Constant(1)
+                })
+            {
                 continue;
             }
-            let allocate = match independent::registry_for(exe, model, 48) {
+            let allocate = match independent::registry_for(exe, model, 48, hints) {
                 Ok((_, _, allocate)) => allocate,
+                Err(error)
+                    if crate::startup_plan::discovery_issue(&error)
+                        != crate::startup_plan::DiscoveryIssue::Missing =>
+                {
+                    return Err(error)
+                }
                 Err(error) => {
                     last_error = Some(error.context(format!("Descriptor {model:#x} registry")));
                     continue;
@@ -180,7 +184,14 @@ pub(super) fn descriptor(
             };
             match resolve(exe, start, end, model, allocate) {
                 Ok((vector, strings, payload)) => {
+                    let factory = unique(factories, "Hinted model factory")?;
                     matches.push((model, factory, vector, strings, payload))
+                }
+                Err(error)
+                    if crate::startup_plan::discovery_issue(&error)
+                        != crate::startup_plan::DiscoveryIssue::Missing =>
+                {
+                    return Err(error)
                 }
                 Err(error) => {
                     last_error = Some(error.context(format!("Descriptor {model:#x} container")))

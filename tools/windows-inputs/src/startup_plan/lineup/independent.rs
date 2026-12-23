@@ -1,5 +1,10 @@
 use super::{call, field, hits, pattern, unique, Executable, FIELD_COUNT};
-use crate::startup_plan::{compatibility::vtable, hex};
+use crate::startup_plan::{
+    compatibility::vtable,
+    discovery_issue, hex,
+    retrieval::{Hints, Role},
+    DiscoveryIssue,
+};
 use anyhow::{ensure, Context, Result};
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind, Register};
 use std::collections::BTreeSet;
@@ -55,7 +60,7 @@ pub(super) fn allocator(exe: &Executable, start: usize, end: usize, bytes: u32) 
 
 #[cfg(test)]
 fn registry(exe: &Executable, model: usize) -> Result<(usize, usize, usize)> {
-    registry_for(exe, model, 0x58)
+    registry_for(exe, model, 0x58, None)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -72,61 +77,10 @@ pub(super) fn registry_for(
     exe: &Executable,
     model: usize,
     stride: usize,
+    hints: Option<&Hints>,
 ) -> Result<(usize, usize, usize)> {
-    let proof = registry_evidence(exe, model, stride)?;
+    let proof = super::hinted_registry::resolve(exe, model, stride, hints)?;
     Ok((proof.gate, proof.insert, proof.allocate))
-}
-
-fn registry_evidence(exe: &Executable, model: usize, stride: usize) -> Result<RegistryProof> {
-    let mut matches = Vec::new();
-    for at in hits(exe, r"\x4c\x8d\x05....\x48\x8d\x15....") {
-        let begin = exe.rel(at + 10)?;
-        let end = exe.rel(at + 3)?;
-        if !(begin..end).contains(&model)
-            || !(model - begin).is_multiple_of(stride)
-            || !(end - begin).is_multiple_of(stride)
-            || end - begin > 128 * stride
-            || !exe.section(begin, false, true)
-            || !exe.section(end - 1, false, true)
-        {
-            continue;
-        }
-        let (start, stop) = exe.function(at)?;
-        if at + 14 > stop {
-            continue;
-        }
-        let mut gate = None;
-        for i in instructions(exe, at + 14, stop).take(5) {
-            if i.mnemonic() == Mnemonic::Nop {
-                continue;
-            }
-            if i.mnemonic() == Mnemonic::Lea
-                && i.op0_register() == Register::RCX
-                && i.is_ip_rel_memory_operand()
-                && exe.section(i.ip_rel_memory_address() as usize, false, true)
-            {
-                continue;
-            }
-            if let Some(t) = direct(&i).filter(|&t| range_insert(exe, t)) {
-                gate = Some((i.ip() as usize, t));
-            }
-            break;
-        }
-        if let Some((site, insert)) = gate {
-            matches.push(RegistryProof {
-                gate: site,
-                insert,
-                allocate: allocator(exe, start, at, u32::try_from(stride + 40)?)?,
-                kind: 0,
-                begin,
-                end,
-            });
-        }
-    }
-    if matches.is_empty() {
-        return super::hinted_registry::resolve(exe, model, stride);
-    }
-    unique(matches, "Model registry containing Plus")
 }
 
 mod geometry;
@@ -136,7 +90,12 @@ fn dimensions(code: impl Iterator<Item = Instruction>, table: usize, size: usize
     geometry::observe(code, table, size)?.validate()
 }
 
-fn verify_device(exe: &Executable, factory: usize, allocate: usize) -> Result<[u64; 4]> {
+fn verify_device(
+    exe: &Executable,
+    factory: usize,
+    allocate: usize,
+    hints: Option<&Hints>,
+) -> Result<(usize, [u64; 4])> {
     let (start, end) = exe.function(factory)?;
     ensure!(start == factory, "Invalid Plus factory");
     let table = vtable(exe, b"ESDHW20GBD9901Imp")?;
@@ -151,7 +110,19 @@ fn verify_device(exe: &Executable, factory: usize, allocate: usize) -> Result<[u
         .context("Device allocator mismatch")?;
     let ctor = instructions(exe, allocated.next_ip() as usize, end).find_map(|i| direct(&i));
     let mut matches = Vec::new();
-    for candidate in std::iter::once(factory).chain(ctor) {
+    let mut candidates = BTreeSet::from([factory]);
+    candidates.extend(ctor);
+    if let Some(hints) = hints {
+        // Extra callees must receive the exact object allocated by this factory.
+        for call in super::flow::calls(exe, start, end)? {
+            if hints.contains(Role::Physical, call.target)
+                && call.args[0] == Some(super::flow::Value::Returned(allocated.ip() as usize))
+            {
+                candidates.insert(call.target);
+            }
+        }
+    }
+    for candidate in candidates {
         let (s, e) = exe.function(candidate)?;
         if s == candidate {
             if let Ok(observation) = geometry::observe(instructions(exe, s, e), table, size) {
@@ -160,11 +131,10 @@ fn verify_device(exe: &Executable, factory: usize, allocate: usize) -> Result<[u
             }
         }
     }
-    Ok(unique(
+    unique(
         matches,
         "Plus class and grid, display, key and strip dimensions",
-    )?
-    .1)
+    )
 }
 fn entry(exe: &Executable, site: usize) -> Result<usize> {
     let target = call(exe, site)?;
@@ -244,7 +214,7 @@ fn gui(exe: &Executable, id: usize, allocate: usize) -> Result<[usize; 5]> {
 
 pub(super) fn identity_functions(exe: &Executable, id: usize) -> Result<Vec<(usize, usize)>> {
     let mut candidates = BTreeSet::new();
-    for a in hits(exe, r"\x48\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....") {
+    for a in hits(exe, r"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....") {
         if exe.rel(a + 3).ok() == Some(id) {
             candidates.extend(exe.function(a).ok());
         }
@@ -256,24 +226,31 @@ pub(super) fn identity_functions(exe: &Executable, id: usize) -> Result<Vec<(usi
     Ok(candidates.into_iter().collect())
 }
 
-fn view(exe: &Executable, id: usize, allocate: usize) -> Result<(usize, usize, u32, usize, usize)> {
-    let candidates = identity_functions(exe, id)?;
+fn view(
+    exe: &Executable,
+    id: usize,
+    allocate: usize,
+    hints: Option<&Hints>,
+) -> Result<(usize, usize, u32, usize, usize)> {
+    let mut candidates = identity_functions(exe, id)?;
+    if let Some(hints) = hints {
+        hints.extend(exe, Role::View, &mut candidates)?;
+    }
     let primary = verify_views(exe, &candidates, id, allocate, false)?;
     if !primary.is_empty() {
         return unique(primary, "Plus view dispatch").map(|(f, c)| (f, c, 1, 0, 0));
     }
-    let proposed = crate::startup_plan::local_model::rank_views(exe, &candidates)?;
-    let compact = verify_views(exe, &proposed, id, allocate, true)?;
+    let compact = verify_views(exe, &candidates, id, allocate, true)?;
     if !compact.is_empty() {
         return unique(compact, "Plus view dispatch").map(|(f, c)| (f, c, 1, 0, 0));
     }
-    match super::hinted_view::resolve(exe, id, allocate) {
+    match super::hinted_view::resolve(exe, id, allocate, &candidates) {
         Ok((f, c, arity)) => Ok((f, c, arity, 0, 0)),
         Err(e)
             if crate::startup_plan::discovery_issue(&e)
                 == crate::startup_plan::DiscoveryIssue::Missing =>
         {
-            super::hinted_view::comparison(exe, id, allocate)
+            super::hinted_view::comparison(exe, id, allocate, &candidates)
                 .map(|(f, c, site, target)| (f, c, 0, site, target))
         }
         Err(e) => Err(e),
@@ -392,6 +369,13 @@ fn model_flag(code: impl Iterator<Item = Instruction>, store: &Instruction, mode
 }
 
 pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
+    Ok(discover(exe, None)?.0)
+}
+
+pub(in crate::startup_plan) fn discover(
+    exe: &Executable,
+    hints: Option<&Hints>,
+) -> Result<([u32; FIELD_COUNT], usize)> {
     let id = unique(exe.locations(b"20GBD9901\0"), "Plus model identifier")?;
     let mut models = Vec::new();
     for a in hits(
@@ -429,39 +413,53 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
                 models.push((model, factory, entry(exe, site)?, 0, 80));
             }
         }
-        if let Ok((_, _, allocate)) = registry_for(exe, model, 0x30) {
-            if let Ok((vector, strings, payload)) =
-                super::hinted_model::resolve(exe, begin, end, model, allocate)
-            {
-                models.push((model, factory, vector, strings, payload));
+        match registry_for(exe, model, 0x30, hints).and_then(|(_, _, allocate)| {
+            super::hinted_model::resolve(exe, begin, end, model, allocate)
+        }) {
+            Ok((vector, strings, payload)) => {
+                models.push((model, factory, vector, strings, payload))
             }
+            Err(error) if discovery_issue(&error) == DiscoveryIssue::Missing => {}
+            Err(error) => return Err(error),
         }
     }
     let (model, factory, map, strings, payload) = if models.is_empty() {
-        super::hinted_model::descriptor(exe, id)?
+        super::hinted_model::descriptor(exe, id, hints)?
     } else {
         unique(models, "Plus model descriptor")?
     };
-    let registration = registry_evidence(exe, model, if strings == 0 { 0x58 } else { 0x30 })?;
+    let registration =
+        super::hinted_registry::resolve(exe, model, if strings == 0 { 0x58 } else { 0x30 }, hints)?;
     let (gate, insert, allocate) = (
         registration.gate,
         registration.insert,
         registration.allocate,
     );
-    let offsets = verify_device(exe, factory, allocate)?;
+    let (physical, offsets) = verify_device(exe, factory, allocate, hints)?;
     let (gui_fields, split, controller_bytes) = match gui(exe, id, allocate) {
         Ok(fields) => (fields, false, 80),
         Err(error)
             if crate::startup_plan::discovery_issue(&error)
                 == crate::startup_plan::DiscoveryIssue::Missing =>
         {
-            let (fields, bytes) = super::hinted_gui::resolve(exe, id, allocate)?;
-            (fields, true, bytes)
+            match super::hinted_gui::resolve(exe, id, allocate, hints) {
+                Ok((fields, bytes)) => (fields, true, bytes),
+                Err(error)
+                    if hints.is_some() && discovery_issue(&error) == DiscoveryIssue::Missing =>
+                {
+                    (
+                        super::hinted_gui::full_pair(exe, id, allocate, hints.unwrap())?,
+                        false,
+                        80,
+                    )
+                }
+                Err(error) => return Err(error),
+            }
         }
         Err(error) => return Err(error),
     };
     let [gui_gate, ctor, gui_insert, pair, stack] = gui_fields;
-    let (view, view_ctor, arity, compare, comparison) = view(exe, id, allocate)?;
+    let (view, view_ctor, arity, compare, comparison) = view(exe, id, allocate, hints)?;
     let mut fields = [0; FIELD_COUNT];
     super::profile(&mut fields);
     fields[18] = u32::from(split);
@@ -485,7 +483,7 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
     ]) {
         *out = u32::try_from(value)?;
     }
-    Ok(fields)
+    Ok((fields, physical))
 }
 
 // A class observation may explain a rejection. It cannot select a factory.
@@ -501,7 +499,7 @@ pub(in crate::startup_plan) fn size_evidence(
         "QSize import",
     )?;
     let mut results = Vec::new();
-    for site in hits(exe, r"\x48\x8d\x05....") {
+    for site in hits(exe, r"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....") {
         if exe.rel(site + 3).ok() != Some(table) {
             continue;
         }
@@ -590,6 +588,23 @@ mod tests {
             0x2000,
         )
         .is_ok()
+    }
+
+    #[test]
+    fn class_pointer_must_reach_the_same_object_intact() {
+        let mut code = fixture(4, 0x94, false);
+        code[..10].copy_from_slice(&hex("4c8d15f90f00004c8916"));
+        assert!(verify(&code));
+        code[9] = 0x0e;
+        assert!(!verify(&code));
+        code[9] = 0x16;
+        code.splice(7..7, hex("4531d2"));
+        assert!(geometry::observe(
+            Decoder::new(64, &code, DecoderOptions::NONE).into_iter(),
+            0x1000,
+            0x2003
+        )
+        .is_err());
     }
 
     #[test]
@@ -719,7 +734,7 @@ mod tests {
                 continue;
             };
             let data = std::fs::read(path)?;
-            let (plan, fields) = crate::startup_plan::independent_plan(&data, false)?;
+            let (plan, fields, _) = crate::startup_plan::independent_plan(&data, false)?;
             assert_eq!(fields[..14], expected);
             assert_eq!(fields[14..18], [0; 4]);
             assert_eq!(&plan[..12], b"HGSTART1\x03\0\0\0");
