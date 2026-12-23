@@ -233,7 +233,7 @@ pub fn prepare_bundled_layout_with_ui(
         .map(|mut bytes| {
             let fields = resolved
                 .ok_or_else(|| HostError::new("HOST_LAYOUT", "Missing device registration"))?;
-            bytes.extend_from_slice(b"HGLAYT2\0");
+            bytes.extend_from_slice(b"HGLAYT3\0");
             bytes.extend_from_slice(&Sha256::digest(&image));
             for field in fields {
                 bytes.extend_from_slice(&field.to_le_bytes());
@@ -388,8 +388,8 @@ fn prepare_bytes_with_assets(
 ) -> Result<Value> {
     validate_host_file(executable, expected)?;
     if let Some(bytes) = &lineup {
-        let end = lineup_end(bytes, 112)?;
-        if &bytes[end..end + 8] != b"HGLAYT2\0"
+        let end = lineup_end(bytes, 164)?;
+        if &bytes[end..end + 8] != b"HGLAYT3\0"
             || bytes[end + 8..end + 40] != Sha256::digest(&read(executable)?)[..]
         {
             return Err(HostError::new(
@@ -848,12 +848,10 @@ mod tests {
         let expected = digest(&reference);
         let mut records = lineup(1);
         records[12 + 86] = 4;
-        let manifest = include_str!("../../../../../test/windows/plus-builds.tsv");
-        for row in manifest.lines().skip(1) {
-            let mut columns = row.split('\t');
-            let version = columns.next().unwrap();
-            let hash = columns.next().unwrap();
-            let route = columns.next().unwrap();
+        for row in crate::startup_plan::corpus_rows().unwrap() {
+            let version = row.version;
+            let hash = row.sha256;
+            let route = row.route;
             let install = Installation::new();
             let plan = install.root.0.join("plan");
             let config = install.root.0.join("lineup");
@@ -917,9 +915,9 @@ mod tests {
         install.prepare().unwrap();
         let path = install.root.0.join("lineup");
         let mut reviewed = lineup(0);
-        reviewed.extend(b"HGLAYT2\0");
+        reviewed.extend(b"HGLAYT3\0");
         reviewed.extend(Sha256::digest(EDITOR));
-        reviewed.resize(reviewed.len() + 72, 0);
+        reviewed.resize(reviewed.len() + 124, 0);
         let prepare = || {
             prepare_with_lineup(
                 &install.executable,

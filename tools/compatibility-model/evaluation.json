@@ -1,120 +1,105 @@
 {
-  "examples": 1260,
-  "uniqueExamples": 684,
+  "conflictingNormalizedShapes": 2,
+  "examples": 1248,
+  "uniqueExamples": 683,
   "versions": 42,
-  "trainingExamples": 1128,
+  "trainingExamples": 930,
   "excludedTrainingGroups": [
+    "6.0",
+    "6.3",
+    "6.6",
     "7.1",
     "8.0"
   ],
-  "trainingSeconds": 1.3296365000005608,
-  "sourceDigest": "38b8752da056ec4dc9b05d07ecc22221733e5d0b9d1c6b82bc68a5e67628f1b4",
-  "modelBytes": 122906,
+  "trainingSeconds": 0.8775578000004316,
+  "sourceDigest": "91cded5e40acdc74a4d7b4fbe1e0b648dc7f725105ac254722b296f579412fc1",
+  "modelBytes": 122821,
   "cpu": "Intel Core i5-12400F",
-  "groupHoldout": {
-    "queries": 84,
-    "top1": 71,
-    "top8": 84
+  "modelSha256": "98aed941a1743153c3c49d63da0710a1110493ba3c6397a8fa1b6fedf3ebd7aa",
+  "labelsSha256": "0c4c29dc43cf6ffec156e3c2537d18d4d76b5500abb6e09987715755c567177b",
+  "evaluationLabelsSha256": "52a5c1b3857a133c7088a507498a72761c3e69930ed90a6d9dc50b52ab9502cf",
+  "fullIdentityPools": {
+    "reservedGroups": [
+      "6.0",
+      "6.3",
+      "6.6",
+      "7.1",
+      "8.0"
+    ],
+    "allPools": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "reservedBefore": {
+      "queries": 11,
+      "top1": 3,
+      "top3": 11,
+      "meanRank": 2
+    },
+    "reservedAfter": {
+      "queries": 11,
+      "top1": 11,
+      "top3": 11,
+      "meanRank": 1
+    },
+    "reservedAfterDeduplicated": {
+      "queries": 11,
+      "top1": 3,
+      "top3": 11,
+      "meanRank": 2
+    },
+    "baselineMinorHoldout": {
+      "queries": 42,
+      "top1": 26,
+      "top3": 42,
+      "meanRank": 1.6428571428571428
+    },
+    "baselineMinorHoldoutDeduplicated": {
+      "queries": 42,
+      "top1": 26,
+      "top3": 42,
+      "meanRank": 1.6428571428571428
+    },
+    "baselineOldRefreshFamilyHoldout": {
+      "queries": 16,
+      "top1": 0,
+      "top3": 16,
+      "meanRank": 2.6875
+    },
+    "enhancedMinorHoldout": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "enhancedMinorHoldoutDeduplicated": {
+      "queries": 42,
+      "top1": 42,
+      "top3": 42,
+      "meanRank": 1
+    },
+    "enhancedOldRefreshFamilyHoldout": {
+      "queries": 16,
+      "top1": 0,
+      "top3": 16,
+      "meanRank": 2.6875
+    }
   },
-  "deduplicatedHoldout": {
-    "queries": 84,
-    "top1": 54,
-    "top8": 84
+  "portableInference": {
+    "queries": 42,
+    "top1": 42,
+    "top3": 42,
+    "milliseconds": 139.2167,
+    "millisecondsPerQuery": 3.3146833333333334,
+    "heapBytes": 32599640
   },
-  "reservedBuilds": {
-    "queries": 12,
-    "top1": 10,
-    "top8": 12,
-    "milliseconds": 181.7611,
-    "millisecondsPerQuery": 15.146758333333333,
-    "memoryBytes": 24973504,
-    "results": [
-      {
-        "version": "7.1.0.22321",
-        "role": "physical_constructor",
-        "rank": 3,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.0.22321",
-        "role": "model_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.0.22321",
-        "role": "gui_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.0.22321",
-        "role": "view_factory",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.1.22340",
-        "role": "physical_constructor",
-        "rank": 3,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.1.22340",
-        "role": "model_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.1.22340",
-        "role": "gui_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "7.1.1.22340",
-        "role": "view_factory",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "8.0.0.24582",
-        "role": "physical_constructor",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "8.0.0.24582",
-        "role": "model_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "8.0.0.24582",
-        "role": "gui_registry",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      },
-      {
-        "version": "8.0.0.24582",
-        "role": "view_factory",
-        "rank": 1,
-        "candidates": 44,
-        "verified": false
-      }
-    ]
+  "rustParity": {
+    "executables": 42,
+    "canonicalMetadataMatches": 42,
+    "completeViewTokenMatches": 42
   },
-  "scope": "Function-role ranking among same-image candidate pools. Scores do not establish compatibility.",
-  "conflictingNormalizedShapes": 2
+  "scope": "Function candidate ordering only. Semantic validation and native preparation establish compatibility.",
+  "fixtureSha256": "8c2959971a6fc6ede0908433dadfed14050f0cb1d02c09880572e6f8b291d838"
 }

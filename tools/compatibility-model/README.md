@@ -2,13 +2,15 @@
 
 This supervised multinomial classifier ranks executable functions by role. It runs on the CPU and proposes physical constructors, model registries, GUI registries and view factories. The caller must independently validate every proposal against the actual executable before using it. A rank score grants no permission to modify or activate a host.
 
-The training set contains 1,260 functions from 42 SHA-256-pinned executables, including 684 unique role/token pairs. Physical constructor identities are obtained from unique physical Plus RTTI references. Other positive roles come from successful Rust discovery results for 14 builds. Neighbors and sampled functions in the same image provide negatives. A missing discovery result never becomes a negative compatibility label.
+The [training manifest](verified-functions.tsv) pins 1,248 function samples from 42 SHA-256-identified executables, with 683 unique role/token pairs. It includes physical constructors, successfully discovered registry/view functions, sixteen frontend refresh functions proven to contain the exact Plus view selection, and fixed same-image negative samples. The role named `view_factory` includes functions containing an inline view selection. Every sampled RVA and role is explicit so the training run can be reproduced without a private discovery log or cache.
 
-The shipped weights exclude both 7.1.x and 8.0.x. These three reserved builds produce 12 role queries. The correct function ranked first in 10 queries and within the first eight in all 12. Each query searches a limited pool of 23 to 44 functions. This result does not measure recall over every function in a complete executable. The corpus provides few independent compiler transformations. It cannot establish reliability for a future structural family or make the currently unresolved builds compatible.
+The shipped model excludes entire minor-version groups 6.0, 6.3, 6.6, 7.1 and 8.0 from fitting. Its 930 training samples contain no examples from those eleven reserved builds. Versions and hashes identify inputs and splits, and never enter the feature vector.
 
-Leave-one-minor-version-out evaluation produced 71 first-place results in 84 queries. Removing exact normalized test functions from each training fold reduced that to 54 of 84. Both evaluations placed the correct function within the first eight in every sampled query. The difference exposes substantial similarity between releases. The full metrics, reserved query results and measured CPU timing are in [evaluation.json](evaluation.json).
+The [evaluation manifest](view-functions.tsv) identifies the actual view owner in all 42 executables. Evaluation searches every function in each image that references the Plus identity or contains its first eight literal bytes. These complete identity-related pools contain four to eight functions. The shipped model ranks the actual owner first in all 42 pools. Compared with fitting the prior labels under the same eleven-build reservation, the added refresh examples improve reserved-build first-place results from 3/11 to 11/11.
 
-The model file is 122,906 bytes. Fitting the model from extracted examples took about 1.33 seconds on an Intel Core i5-12400F. Loading PE files and extracting the dataset takes substantially longer and uses Python development dependencies. Production inference uses the serialized weights and normalized instruction tokens.
+The stress tests expose the limit of this result. Leave-one-minor-version-out evaluation improves first-place results from 26/42 to 42/42, including removal of exact normalized test shapes within each fold. Removing all normalized shapes from the combined reserved set reduces the enhanced model to 3/11. Withholding the entire 6.0 through 6.6 refresh family produces **0/16 first-place results** for both models, although the correct owner remains within three candidates. The model improves ordering for represented structural families and cannot establish recognition of an unseen family. It provides no additional compatibility guarantee or activation authority.
+
+The model is 122,821 bytes. Cached fitting took about 0.88 seconds on an Intel Core i5-12400F. Portable JavaScript inference averaged about 3.3 ms per identity-related pool in the measured 42-pool run. The Node process used about 33 MB of heap including all loaded evaluation inputs. These timings exclude executable extraction and preparation. Python/Rust comparison matched canonical function-region counts and hashes for all 42 executables and complete instruction tokens for all 42 actual view owners. Full metrics and provenance are in [evaluation.json](evaluation.json).
 
 ## Feature contract
 
@@ -26,11 +28,24 @@ Install the pinned Python development dependencies and use the 42 executables na
 
 ```powershell
 python -m pip install -r tools/compatibility-model/requirements.txt
-$env:HELLGATO_CORPUS = (Resolve-Path work/compat).Path
-cargo test --release --locked --manifest-path tools/windows-inputs/Cargo.toml plus_corpus -- --ignored --nocapture *> work/compat/role-rvas.log
-python tools/compatibility-model/train.py
+python tools/compatibility-model/train.py --output work/compat/reproduced-model.json
+python -m unittest discover -s tools/compatibility-model -p test_unwind.py
+python tools/compatibility-model/evaluate_full_pool.py
 node --test tools/compatibility-model/inference.test.mjs
 node tools/compatibility-model/evaluate.mjs
 ```
 
-Extraction caches are kept under the ignored `work/compat/model` directory and bound to the source manifest and role log. The trainer deduplicates exact normalized role/function pairs before fitting. The trained artifact is deterministic for the same extraction output. The JavaScript evaluator tests the reserved builds using their function identities from the extraction output.
+The reproduced model must have SHA-256 `98aed941a1743153c3c49d63da0710a1110493ba3c6397a8fa1b6fedf3ebd7aa`. The trainer's default samples and split reproduce the shipped model. Explicit `--roles <Rust-corpus-log>` regenerates a different sampled training set for experiments.
+
+Extraction combines function regions only when Windows chained-unwind metadata links contiguous parts. Missing parents, cycles and invalid handler combinations are rejected. Development caches under the ignored `work/compat/model` directory are bound to the executable and sample manifests plus the extraction feature version. The trainer deduplicates exact normalized role/function pairs before fitting. Evaluation tests complete identity-related pools, grouped holdouts, exact-shape removal and the whole refresh-family holdout. The JavaScript evaluator measures the portable scorer on those same pools.
+
+## Compare equivalent build cases
+
+Run `cases.py` on JSONL emitted by the compatibility-report helper. Each report must identify a pinned executable by its SHA-256. Ready builds merge only when their complete runtime fields, explicit discovery route and physical constructor observations match. Concrete function addresses do not distinguish cases. GUI wrapper mode, payload representation, register protocol, geometry and comparison mode remain part of the key. Failed proofs, missing contract metadata and unreported builds each retain an individual case. Representatives follow pinned manifest order.
+
+```powershell
+python tools/compatibility-model/cases.py --reports work/compat/reports.jsonl --output work/compat/cases.json --markdown work/compat/cases.md
+python -m unittest discover -s tools/compatibility-model -p test_cases.py
+```
+
+The shared Rust corpus selector checks every case member hash against the 42-build catalog and rejects missing or duplicate coverage before choosing rows. Corpus tests run all 42 builds by default. Set `HELLGATO_REPRESENTATIVE_CASES=1` to test the thirteen selected representatives in both discovery and isolated host preparation. The selected executable files are still checked against their pins. The checked-in [case manifest](../../test/windows/plus-cases.json) and [table](../../test/windows/plus-cases.md) record the exact member lists.

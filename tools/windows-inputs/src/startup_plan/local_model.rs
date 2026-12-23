@@ -31,6 +31,15 @@ pub(super) fn tokens(exe: &Executable, start: usize, end: usize) -> Vec<String> 
         let operands: Vec<_> = (0..i.op_count())
             .map(|n| match i.op_kind(n) {
                 OpKind::Register => format!("r{}", i.op_register(n).size() * 8),
+                OpKind::MemorySegSI
+                | OpKind::MemorySegESI
+                | OpKind::MemorySegRSI
+                | OpKind::MemorySegDI
+                | OpKind::MemorySegEDI
+                | OpKind::MemorySegRDI
+                | OpKind::MemoryESDI
+                | OpKind::MemoryESEDI
+                | OpKind::MemoryESRDI => format!("m{}_other", i.memory_size().size() * 8),
                 OpKind::Memory => {
                     let base = match i.memory_base() {
                         Register::RSP | Register::RBP => "stack",
@@ -89,6 +98,14 @@ pub(super) fn rank_views(
     exe: &Executable,
     candidates: &[(usize, usize)],
 ) -> Result<Vec<(usize, usize)>> {
+    rank_functions(exe, candidates, "view_factory")
+}
+
+pub(super) fn rank_functions(
+    exe: &Executable,
+    candidates: &[(usize, usize)],
+    role_name: &str,
+) -> Result<Vec<(usize, usize)>> {
     ensure!(candidates.len() <= 4096, "Too many local model candidates");
     let model: Model = serde_json::from_str(include_str!(
         "../../../../tools/compatibility-model/model.json"
@@ -107,8 +124,8 @@ pub(super) fn rank_views(
     let role = model
         .roles
         .iter()
-        .position(|r| r == "view_factory")
-        .ok_or_else(|| anyhow::anyhow!("Missing view role"))?;
+        .position(|r| r == role_name)
+        .ok_or_else(|| anyhow::anyhow!("Missing function role"))?;
     let mut ranked: Vec<_> = candidates
         .iter()
         .map(|&(start, end)| {

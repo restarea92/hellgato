@@ -15,17 +15,21 @@ pub(in crate::startup_plan) struct Geometry {
 
 impl Geometry {
     pub fn validate(&self) -> Result<()> {
-        // stream_dog_factory writes the grid directly. Other field positions corroborate identity.
-        if self.offsets[0] != 0x94 {
+        let valid = self
+            .offsets
+            .iter()
+            .all(|&n| n >= 8 && n <= u32::MAX as u64 - 8 && n % 4 == 0)
+            && self.offsets.iter().enumerate().all(|(n, &offset)| {
+                self.offsets[n + 1..]
+                    .iter()
+                    .all(|&other| offset + 8 <= other || other + 8 <= offset)
+            });
+        if !valid {
             return Err(
                 anyhow::Error::new(crate::startup_plan::DiscoveryIssue::Incompatible)
-                    .context("Plus grid conflicts with the native writer"),
+                    .context("Invalid or overlapping device dimension fields"),
             );
         }
-        ensure!(
-            matches!(self.offsets, [0x94, 0xa4 | 0xa8, 0xc4, 0xcc]),
-            "Unverified Plus field layout"
-        );
         Ok(())
     }
 }
@@ -132,10 +136,8 @@ pub(super) fn observe(
                     object = Some(base);
                     class = false;
                 } else if Some(base) == object
-                    && matches!(
-                        offset,
-                        0x94 | 0x9c | 0xa4 | 0xa8 | 0xac | 0xc4 | 0xcc | 0xd4
-                    )
+                    && result.is_some()
+                    && loaded == Some(i.op1_register())
                 {
                     ensure!(
                         loaded == Some(i.op1_register()),
@@ -222,13 +224,16 @@ pub(super) fn observe(
     }
 
     ensure!(fields.len() == 4, "Incomplete Plus dimensions");
-    ensure!(
-        fields.values().copied().eq(VALUES),
-        "Unexpected Plus device dimensions"
-    );
     let mut offsets = [0; 4];
-    for (slot, offset) in offsets.iter_mut().zip(fields.into_keys()) {
-        *slot = offset;
+    for (slot, pair) in offsets.iter_mut().zip(VALUES) {
+        let found: Vec<_> = fields
+            .iter()
+            .filter_map(|(&offset, &value)| (value == pair).then_some(offset))
+            .collect();
+        let [only] = found.as_slice() else {
+            bail!("Unexpected or duplicate Plus dimensions");
+        };
+        *slot = *only;
     }
     Ok(Geometry {
         offsets,

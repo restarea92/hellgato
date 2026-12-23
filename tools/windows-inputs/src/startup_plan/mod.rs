@@ -75,16 +75,6 @@ pub fn select_plan(
     }
 }
 
-fn grid_conflict(exe: &Executable) -> Option<anyhow::Error> {
-    let observations = lineup::independent::size_evidence(exe, b"ESDHW20GBD9901Imp").ok()?;
-    let [only] = observations.as_slice() else {
-        return None;
-    };
-    only.validate()
-        .err()
-        .filter(|e| discovery_issue(e) == DiscoveryIssue::Incompatible)
-}
-
 pub fn independent_plan(
     data: &[u8],
     key_only: bool,
@@ -94,17 +84,10 @@ pub fn independent_plan(
         "Independent registry requires a verified key-only factory for XL"
     );
     let exe = Executable::parse(data)?;
-    let fields = lineup::independent::resolve(&exe).map_err(|error| {
-        if discovery_issue(&error) == DiscoveryIssue::Missing {
-            if let Some(conflict) = grid_conflict(&exe) {
-                return conflict.context(format!("Native grid location differs. {error}"));
-            }
-        }
-        error
-    })?;
+    let fields = lineup::independent::resolve(&exe)?;
     let mut output = b"HGSTART1".to_vec();
     for value in [
-        2,
+        3,
         exe.image_size,
         exe.timestamp,
         exe.entrypoint,
@@ -125,6 +108,21 @@ pub fn independent_plan(
         );
         guards.insert((start, end));
     }
+    for index in [24, 27] {
+        let at = fields[index] as usize;
+        if at == 0 {
+            continue;
+        }
+        if let Ok(range) = exe.function(at) {
+            guards.insert(range);
+        } else {
+            ensure!(
+                exe.section(at, true, false) && exe.section(at + 15, true, false),
+                "Hint target outside executable code"
+            );
+            guards.insert((at, at + 16));
+        }
+    }
     number(&mut output, guards.len())?;
     for (start, end) in guards {
         number(&mut output, start)?;
@@ -139,6 +137,32 @@ pub fn independent_plan(
         output.extend(field.to_le_bytes());
     }
     Ok((output, fields))
+}
+
+pub fn normalized_function(data: &[u8], rva: usize) -> Result<Value> {
+    let exe = Executable::parse(data)?;
+    let (start, end) = exe.function(rva)?;
+    ensure!(start == rva, "Candidate is not a function entry");
+    Ok(json!({"start":start,"end":end,"tokens":local_model::tokens(&exe,start,end)}))
+}
+
+pub fn report(data: &[u8]) -> Result<Value> {
+    let exe = Executable::parse(data)?;
+    let selected = select_plan(data, build(data).map(|(plan, _)| plan), Some(false));
+    let physical = lineup::independent::size_evidence(&exe, b"ESDHW20GBD9901Imp").ok();
+    let result = match selected {
+        Ok((plan, fields)) => {
+            json!({"ready":true,"fields":fields,"route":if plan.get(8)==Some(&1){"legacy"}else{"independent"}})
+        }
+        Err(error) => {
+            json!({"ready":false,"issue":discovery_issue(&error).to_string(),"reason":error.to_string()})
+        }
+    };
+    Ok(
+        json!({"result":result,"physical":physical,"sha256":format!("{:x}",Sha256::digest(data)),
+        "functionRangesCount":exe.functions.len(),
+        "functionRangesHash":format!("{:x}",Sha256::digest(exe.functions.iter().flat_map(|&(a,b)|[a as u32,b as u32]).flat_map(u32::to_le_bytes).collect::<Vec<_>>()))}),
+    )
 }
 
 struct Guard {
@@ -361,5 +385,9 @@ pub fn fixture(data: &[u8]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+#[cfg(test)]
+mod corpus;
+#[cfg(test)]
+pub(crate) use corpus::rows as corpus_rows;
 #[cfg(test)]
 mod tests;

@@ -230,6 +230,16 @@ fn main() -> Result<()> {
         [flag, executable, output] if flag == "--startup-plan" => {
             return startup_plan::generate(Path::new(executable), &std::path::absolute(output)?, atomic_write);
         }
+        [flag, executable, rva] if flag == "--normalized-function" => {
+            let text = rva.to_str().context("Invalid function RVA")?;
+            let rva = usize::from_str_radix(text.strip_prefix("0x").unwrap_or(text), 16)?;
+            println!("{}", startup_plan::normalized_function(&fs::read(executable)?, rva)?);
+            return Ok(());
+        }
+        [flag, executable] if flag == "--compatibility-report" => {
+            println!("{}", startup_plan::report(&fs::read(executable)?)?);
+            return Ok(());
+        }
         [flag, folder] if flag == "--verify-bundle" => return artifacts::verify_bundle(Path::new(folder)),
         [flag, file] if flag == "--sha256" => {
             println!("{}", artifacts::sha256(Path::new(file))?);
@@ -239,7 +249,7 @@ fn main() -> Result<()> {
             return qt::prepare(&root.join("work/toolchain/qt-6.5.3"), fetch)
         }
         [flag, folder] if flag == "--qt" => return qt::prepare(Path::new(folder), fetch),
-        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host] | --native-startup [--output path] [--test] | --startup-plan exe output | --verify-bundle folder | --sha256 file]"),
+        _ => bail!("Usage: hellgato-windows-inputs [--qt [cache-directory] | --native-ui [--qt path] [--output path] [--test-host] | --native-startup [--output path] [--test] | --startup-plan exe output | --normalized-function exe rva | --compatibility-report exe | --verify-bundle folder | --sha256 file]"),
     }
     let manifest = fs::read(root.join("vendor/mirabox-sdk/manifest.json"))?;
     let inventory = Inventory::parse(&manifest)?;

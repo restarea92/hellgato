@@ -109,6 +109,55 @@ pub fn build(root: &Path, options: &[OsString]) -> Result<()> {
                 "version.lib",
             ]))?;
         verify_fixture(&folder)?;
+        if lineup_trial {
+            let folder = output.join("abi-fixture");
+            fs::create_dir_all(&folder)?;
+            run(command("ml64.exe", &folder)?
+                .args(["/nologo", "/c", "/Foabi-fixture-asm.obj"])
+                .arg(source.join("abi-fixture.asm")))?;
+            run(command("cl.exe", &folder)?
+                .args([
+                    "/nologo",
+                    "/MT",
+                    "/O2",
+                    "/W4",
+                    "/EHsc",
+                    "/std:c++17",
+                    "/DWIN32_LEAN_AND_MEAN",
+                    "/DNOMINMAX",
+                    "/DUNICODE",
+                    "/D_UNICODE",
+                ])
+                .arg(source.join("abi-fixture.cpp"))
+                .args([
+                    "abi-fixture-asm.obj",
+                    "/Foabi-fixture.obj",
+                    "/link",
+                    "/Brepro",
+                    "/OUT:HellgatoStartupAbiFixture.exe",
+                    "bcrypt.lib",
+                ]))?;
+            let result = Command::new(folder.join("HellgatoStartupAbiFixture.exe"))
+                .current_dir(&folder)
+                .creation_flags(0x08000000)
+                .output()?;
+            ensure!(
+                result.status.success(),
+                "Native ABI fixture failed: {} {}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let result: Value = serde_json::from_slice(&result.stdout)?;
+            ensure!(
+                result["passed"] == true,
+                "Native ABI fixture did not confirm success"
+            );
+            fs::write(
+                folder.join("fixture-results.json"),
+                serde_json::to_vec(&result)?,
+            )?;
+            println!("{result}");
+        }
     }
     let artifact = output.join("version.dll");
     println!(

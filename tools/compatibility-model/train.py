@@ -20,6 +20,47 @@ DIMENSIONS = 2048
 ROLES = ["physical_constructor", "model_registry", "gui_registry", "view_factory", "other"]
 
 
+def canonical_functions(image, records):
+    """Match the runtime decoder's metadata-linked contiguous unwind regions."""
+    entries = set(records)
+    groups = collections.defaultdict(list)
+    for record in records:
+        if not 0 < record[0] < record[1] <= len(image):
+            raise ValueError("Invalid unwind function range")
+        root = record
+        visited = set()
+        while True:
+            if root in visited:
+                raise ValueError("Cyclic chained unwind information")
+            visited.add(root)
+            if root[2] == 0:
+                break
+            if not 0 <= root[2] <= len(image) - 4:
+                raise ValueError("Unwind information outside image")
+            flags = image[root[2]] >> 3
+            if not flags & 4:
+                break
+            if flags & 3:
+                raise ValueError("Chained unwind information has a handler")
+            count = image[root[2] + 2]
+            offset = root[2] + 4 + ((count + 1) & ~1) * 2
+            if offset + 12 > len(image):
+                raise ValueError("Truncated chained unwind parent")
+            parent = struct.unpack_from("<3I", image, offset)
+            if parent not in entries:
+                raise ValueError("Missing chained unwind parent")
+            root = parent
+        groups[root].append(record[:2])
+    result = []
+    for root, parts in groups.items():
+        parts.sort()
+        if parts[0][0] == root[0] and all(left[1] == right[0] for left, right in zip(parts, parts[1:])):
+            result.append((parts[0][0], parts[-1][1]))
+        else:
+            result.extend(parts)
+    return sorted(result)
+
+
 def feature_hash(text):
     result = 2166136261
     for character in text:
@@ -102,9 +143,10 @@ def extract(corpus, manifest, log):
         data = (corpus / (version + ".exe")).read_bytes()
         if hashlib.sha256(data).hexdigest() != row["exe_sha256"]:
             raise ValueError("Unexpected executable " + version)
-        pe = pefile.PE(data=data)
+        pe = pefile.PE(data=data, fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXCEPTION"]])
         image = pe.get_memory_mapped_image()
-        functions = sorted((entry.struct.BeginAddress, entry.struct.EndAddress) for entry in pe.DIRECTORY_ENTRY_EXCEPTION)
+        functions = canonical_functions(image, [(entry.struct.BeginAddress, entry.struct.EndAddress, entry.struct.UnwindData) for entry in pe.DIRECTORY_ENTRY_EXCEPTION])
         starts = [start for start, end in functions]
 
         def owner(address):
@@ -145,6 +187,43 @@ def extract(corpus, manifest, log):
     return examples
 
 
+def extract_verified_samples(corpus, manifest, samples):
+    catalog = {row["version"]: row["exe_sha256"] for row in csv.DictReader(manifest.open(), delimiter="\t")}
+    result = []
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    decoder.detail = True
+    seen_versions = set()
+    for row in csv.DictReader(samples.open(), delimiter="\t"):
+        version = row["version"]
+        if version in seen_versions or catalog.get(version) != row["exe_sha256"]:
+            raise ValueError("Unexpected sample manifest entry " + version)
+        seen_versions.add(version)
+        data = (corpus / (version + ".exe")).read_bytes()
+        if hashlib.sha256(data).hexdigest() != row["exe_sha256"]:
+            raise ValueError("Unexpected executable " + version)
+        pe = pefile.PE(data=data, fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXCEPTION"]])
+        image = pe.get_memory_mapped_image()
+        functions = dict(canonical_functions(image, [(entry.struct.BeginAddress, entry.struct.EndAddress,
+                         entry.struct.UnwindData) for entry in pe.DIRECTORY_ENTRY_EXCEPTION]))
+        seen_addresses = set()
+        for sample in row["samples"].split(";"):
+            role, address = sample.split("@")
+            start = int(address, 16)
+            if role not in ROLES or start not in functions or start in seen_addresses:
+                raise ValueError("Invalid canonical sample in " + version)
+            seen_addresses.add(start)
+            tokens = [normalized(item) for item in decoder.disasm(image[start:functions[start]], start)]
+            if not tokens or len(tokens) > 32768:
+                raise ValueError("Invalid instruction count in " + version)
+            result.append({"version": version, "group": ".".join(version.split(".")[:2]), "role": role,
+                           "rva": start, "tokens": tokens})
+        print(version, len(seen_addresses), flush=True)
+    if seen_versions != set(catalog):
+        raise ValueError("Sample manifest must cover the executable catalog")
+    return result
+
+
 def fit(examples):
     counts = [[0.001] * DIMENSIONS for role in ROLES]
     seen = set()
@@ -164,67 +243,44 @@ def scores(weights, example):
     return [sum(row[index] * value for index, value in features.items()) for row in weights]
 
 
-def evaluate(examples, remove_duplicates=False):
-    results = []
-    for group in sorted({example["group"] for example in examples}):
-        held = [example for example in examples if example["group"] == group]
-        signatures = {tuple(example["tokens"]) for example in held}
-        training = [example for example in examples if example["group"] != group and
-                    (not remove_duplicates or tuple(example["tokens"]) not in signatures)]
-        weights = fit(training)
-        for version in sorted({example["version"] for example in held}):
-            candidates = [example for example in held if example["version"] == version]
-            for role in ROLES[:-1]:
-                positive = [example for example in candidates if example["role"] == role]
-                if not positive:
-                    continue
-                index = ROLES.index(role)
-                ranked = sorted(candidates, key=lambda example: scores(weights, example)[index] - max(
-                    value for other, value in enumerate(scores(weights, example)) if other != index), reverse=True)
-                rank = next(number + 1 for number, example in enumerate(ranked) if example["role"] == role)
-                results.append({"version": version, "role": role, "rank": rank, "candidates": len(candidates)})
-    return {"queries": len(results), "top1": sum(result["rank"] == 1 for result in results),
-            "top8": sum(result["rank"] <= 8 for result in results), "results": results}
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--corpus", type=Path, default=Path("work/compat"))
     parser.add_argument("--manifest", type=Path, default=Path("test/windows/plus-builds.tsv"))
-    parser.add_argument("--roles", type=Path, default=Path("work/compat/role-rvas.log"))
+    parser.add_argument("--roles", type=Path, help="Explicitly regenerate sampling from a Rust discovery log")
+    parser.add_argument("--samples", type=Path, default=Path(__file__).with_name("verified-functions.tsv"))
     parser.add_argument("--output", type=Path, default=Path("tools/compatibility-model/model.json"))
     arguments = parser.parse_args()
     scratch = arguments.corpus / "model"
     scratch.mkdir(exist_ok=True)
     cache = scratch / "examples.json"
     source = scratch / "examples-source.json"
-    source_digest = hashlib.sha256(arguments.manifest.read_bytes() + arguments.roles.read_bytes() + b"instruction-shapes-v1").hexdigest()
+    source_labels = arguments.roles if arguments.roles else arguments.samples
+    source_digest = hashlib.sha256(arguments.manifest.read_bytes() + source_labels.read_bytes() + b"instruction-shapes-v1-chained-unwind-v1").hexdigest()
     if cache.exists() and source.exists() and json.loads(source.read_text()).get("digest") == source_digest:
         examples = json.loads(cache.read_text())
     else:
-        examples = extract(arguments.corpus, arguments.manifest, arguments.roles)
+        examples = (extract(arguments.corpus, arguments.manifest, arguments.roles) if arguments.roles else
+                    extract_verified_samples(arguments.corpus, arguments.manifest, arguments.samples))
         cache.write_text(json.dumps(examples))
         source.write_text(json.dumps({"digest": source_digest}))
     start = time.perf_counter()
-    training = [example for example in examples if example["group"] not in ("7.1", "8.0")]
+    training = [example for example in examples if example["group"] not in ("6.0", "6.3", "6.6", "7.1", "8.0")]
     weights = fit(training)
     seconds = time.perf_counter() - start
     model = {"schema": 1, "features": "instruction-shapes-fnv1a-2048-v1", "roles": ROLES,
              "weights": [[round(value, 8) for value in row] for row in weights]}
-    arguments.output.write_text(json.dumps(model, separators=(",", ":")) + "\n")
+    arguments.output.write_text(json.dumps(model, separators=(",", ":")) + "\n", newline="\n")
     shapes = collections.defaultdict(set)
     for example in examples:
         shapes[tuple(example["tokens"])].add(example["role"])
     report = {"conflictingNormalizedShapes": sum(len(roles) > 1 for roles in shapes.values()), "examples": len(examples), "uniqueExamples": len({(example["role"], tuple(example["tokens"])) for example in examples}),
               "versions": len({example["version"] for example in examples}), "trainingExamples": len(training),
-              "excludedTrainingGroups": ["7.1", "8.0"], "trainingSeconds": seconds,
+              "excludedTrainingGroups": ["6.0", "6.3", "6.6", "7.1", "8.0"], "trainingSeconds": seconds,
               "sourceDigest": source_digest,
-              "modelBytes": arguments.output.stat().st_size,
-              "groupHoldout": evaluate(examples), "deduplicatedHoldout": evaluate(examples, True)}
-    (scratch / "evaluation.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps({key: value for key, value in report.items() if not key.endswith("Holdout")}))
-    for name in ("groupHoldout", "deduplicatedHoldout"):
-        print(name, {key: value for key, value in report[name].items() if key != "results"})
+              "modelBytes": arguments.output.stat().st_size}
+    (scratch / "training.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report))
 
 
 if __name__ == "__main__":

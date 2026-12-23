@@ -57,12 +57,10 @@ fn relocation_round_trips_unaligned_operands() -> Result<()> {
 #[ignore = "requires local Windows release files"]
 fn plus_corpus() -> Result<()> {
     let root = std::env::var("HELLGATO_CORPUS")?;
-    let manifest = include_str!("../../../../test/windows/plus-builds.tsv");
-    for row in manifest.lines().skip(1) {
-        let mut columns = row.split('\t');
-        let version = columns.next().unwrap();
-        let digest = columns.next().unwrap();
-        let expected = columns.next().unwrap();
+    for row in corpus_rows()? {
+        let version = row.version;
+        let digest = row.sha256;
+        let expected = row.route;
         let data = fs::read(Path::new(&root).join(format!("{version}.exe")))
             .with_context(|| format!("Missing {version}"))?;
         ensure!(
@@ -75,7 +73,7 @@ fn plus_corpus() -> Result<()> {
         let selected = select_plan(&data, legacy.map(|(bytes, _)| bytes), Some(false));
         let status = match &selected {
             Ok((plan, Some(_))) if plan.get(8) == Some(&1) => "legacy",
-            Ok((plan, Some(_))) if plan.get(8) == Some(&2) => "independent",
+            Ok((plan, Some(_))) if plan.get(8) == Some(&3) => "independent",
             Ok(_) => anyhow::bail!("Incomplete plan for {version}"),
             Err(e) => match discovery_issue(e) {
                 DiscoveryIssue::Missing => "insufficient",
@@ -89,6 +87,8 @@ fn plus_corpus() -> Result<()> {
             "CORPUS {}",
             json!({
                 "version":version,"status":status,"physical":physical,"cora":cora,
+                "functionRangesCount":image.functions.len(),
+                "functionRangesHash":format!("{:x}",Sha256::digest(image.functions.iter().flat_map(|&(a,b)|[a as u32,b as u32]).flat_map(u32::to_le_bytes).collect::<Vec<_>>())),
                 "fields":selected.as_ref().ok().and_then(|(_,f)|f.as_ref()),
                 "legacy":legacy_error,"issue":selected.as_ref().err().map(ToString::to_string),
                 "feedback":feedback::resolve(&image).err().map(|e|e.to_string())
@@ -96,6 +96,9 @@ fn plus_corpus() -> Result<()> {
         );
         assert_eq!(status, expected, "{version}");
         assert_eq!(physical.len(), 1, "{version}");
+        if let Ok((_, Some(fields))) = &selected {
+            corpus::verify_contract(version, fields, serde_json::to_value(&physical)?, status)?;
+        }
         let observed = &physical[0];
         let layout = match observed.offsets {
             [156, 172, 204, 212] => "shifted-grid",
@@ -110,8 +113,8 @@ fn plus_corpus() -> Result<()> {
             (0, false, false) => "sequential",
             _ => anyhow::bail!("Unknown size form in {version}"),
         };
-        assert_eq!(columns.next(), Some(layout), "{version}");
-        assert_eq!(columns.next(), Some(form), "{version}");
+        assert_eq!(row.layout, layout, "{version}");
+        assert_eq!(row.form, form, "{version}");
         if let Some(other) = cora {
             assert_eq!(other.len(), 1, "{version}");
             assert_eq!(other[0].offsets, observed.offsets, "{version}");
@@ -122,6 +125,41 @@ fn plus_corpus() -> Result<()> {
                 assert_eq!(fields, independent_plan(&data, false)?.1, "{version}");
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local Windows release files"]
+fn plus_corpus_rejects_changed_registration_gates() -> Result<()> {
+    let root = std::env::var("HELLGATO_CORPUS")?;
+    for row in corpus_rows()? {
+        let data = fs::read(Path::new(&root).join(format!("{}.exe", row.version)))?;
+        ensure!(
+            format!("{:x}", Sha256::digest(&data)) == row.sha256,
+            "Unexpected corpus binary"
+        );
+        let mut image = Executable::parse(&data)?;
+        let fields = lineup::independent::resolve(&image)?;
+        for index in [0, 1] {
+            let at = fields[index] as usize;
+            let original = image.image[at];
+            assert_eq!(original, 0xe8, "{} gate {index}", row.version);
+            image.image[at] = 0xcc;
+            assert!(
+                lineup::independent::resolve(&image).is_err(),
+                "{} changed gate {index}",
+                row.version
+            );
+            image.image[at] = original;
+        }
+        let at = fields[6] as usize;
+        image.image[at] = 0xc3;
+        assert!(
+            lineup::independent::resolve(&image).is_err(),
+            "{} missing Plus UI constructor",
+            row.version
+        );
     }
     Ok(())
 }
