@@ -62,4 +62,14 @@ test('the capture command uses the authenticated runtime API and preserves incom
   assert.deepEqual(result.frames.map(frame => frame.sequence), [1, 3]);
   assert.ok((await readFile(join(output, 'index.html'), 'utf8')).includes('key-0.png'));
   assert.ok(!(await readFile(join(output, 'result.json'), 'utf8')).includes(token));
+  const args = ['--control', control, '--package', profile, '--output', output];
+  await assert.rejects(runRuntimeScenario([...args, '--device', 'physical']), /Only the virtual device/);
+  const baseline = join(directory, 'baseline.json');
+  await writeFile(baseline, JSON.stringify({ ...result, frames: result.frames.slice(0, 1) }));
+  await assert.rejects(runRuntimeScenario([...args, '--baseline', baseline]), /complete capture/);
+  assert.equal(inputs.length, 2);
+  await writeFile(baseline, JSON.stringify(result));
+  const compared = await runRuntimeScenario([...args, '--baseline', baseline]);
+  assert.equal(compared.baselineCompared, true);
+  assert.deepEqual(compared.frames.map(frame => frame.comparison), ['match', 'match']);
 });

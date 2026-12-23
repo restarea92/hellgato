@@ -68,6 +68,7 @@ export async function runRuntimeScenario(args) {
   const profile = JSON.parse(profileBytes.toString('utf8'));
   const steps = runtimeSteps(profile.geometry);
   const selection = { adapterId: profile.id, deviceId: options.device ?? `virtual:${profile.id}` };
+  if (selection.deviceId !== `virtual:${profile.id}`) throw new Error('Only the virtual device for this package can receive scenario inputs');
   const output = resolve(options.output);
   const baseline = options.baseline ? JSON.parse(await readFile(options.baseline, 'utf8')) : null;
   const result = { schema: 1, adapterId: profile.id, deviceId: selection.deviceId, layer: 'live-editor-capture',
@@ -75,6 +76,12 @@ export async function runRuntimeScenario(args) {
     packageSha256: createHash('sha256').update(profileBytes).digest('hex'), inputHandlingVerified: false, frames: [] };
   if (baseline && (baseline.adapterId !== result.adapterId || baseline.deviceId !== result.deviceId || baseline.packageSha256 !== result.packageSha256))
     throw new Error('Baseline belongs to a different virtual device');
+  if (baseline) {
+    const ids = ['initial', ...steps.map(step => step.id)];
+    if (!Array.isArray(baseline.frames) || baseline.frames.length !== ids.length ||
+        ids.some((id, index) => baseline.frames[index]?.id !== id || !/^[0-9a-f]{64}$/.test(baseline.frames[index]?.visualHash)))
+      throw new Error('Baseline must contain a complete capture for every scenario step');
+  }
   async function request(path, body) {
     const response = await fetch(new URL(path, endpoint), { method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(3000),
       headers: { Authorization: `Bearer ${control.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -127,7 +134,7 @@ export async function runRuntimeScenario(args) {
     console.log(`${step.id}: ${result.frames.at(-1).comparison ?? result.frames.at(-1).status}`);
   }
   result.captureCompleted = result.frames.every(frame => frame.file);
-  result.baselineCompared = Boolean(baseline);
+  result.baselineCompared = Boolean(baseline) && result.captureCompleted;
   result.finishedAt = new Date().toISOString();
   await persist();
   console.log(JSON.stringify({ output, captureCompleted: result.captureCompleted, inputHandlingVerified: false }));
