@@ -7,9 +7,9 @@ export class PersistentFrameAdapter extends EventEmitter {
   #suspended = false;
   #discovered;
   #restoring = false;
-  #online = false; #closed = false; #retry; #connecting; #failure;
-  constructor(options, { create = value => new FrameAdapterProcess(value), retryMs = 1500, keepConnected = true } = {}) {
-    super(); this.#create = () => create(options); this.retryMs = retryMs; this.keepConnected = keepConnected;
+  #online = false; #closed = false; #arrivalPending = false; #connecting; #failure;
+  constructor(options, { create = value => new FrameAdapterProcess(value), keepConnected = true } = {}) {
+    super(); this.#create = () => create(options); this.keepConnected = keepConnected;
   }
   status() { return { ...this.#worker?.status(), physicalConnected: this.#online, error: this.#failure ?? null }; }
   async #launch() {
@@ -28,13 +28,15 @@ export class PersistentFrameAdapter extends EventEmitter {
   async #offline(error) {
     if (this.#closed || this.#suspended) return;
     if (!this.keepConnected) { this.emit('failure', error); return; }
+    const lostWorker = this.#online;
     this.#online = false; this.#failure = error?.message ?? 'USB device unavailable'; this.#publish();
-    this.#schedule();
+    // A failed worker can leave the device attached. Check once, then wait for Windows.
+    if (lostWorker) this.usbArrival();
   }
-  #schedule() {
-    if (this.#closed || this.#suspended || this.#online || this.#retry || this.#connecting || !this.#open) return;
-    this.#retry = setTimeout(() => { this.#retry = null; void this.#reconnect(); }, this.retryMs);
-    this.#retry.unref?.();
+  usbArrival() {
+    if (this.#closed || this.#suspended || this.#online || !this.#open) return;
+    if (this.#connecting) this.#arrivalPending = true;
+    else void this.#reconnect();
   }
   async #reconnect() {
     if (this.#closed || this.#suspended || this.#online || this.#connecting) return;
@@ -55,7 +57,13 @@ export class PersistentFrameAdapter extends EventEmitter {
       if (this.#power?.control === 'sleep') await this.#worker.request('control', this.#power);
       if (this.#closed || this.#suspended) return;
       this.#online = true; this.#failure = null; this.#publish(opened, device);
-    })().catch(error => this.#offline(error)).finally(() => { this.#restoring = false; this.#connecting = null; this.#schedule(); });
+    })().catch(error => this.#offline(error)).finally(() => {
+      this.#restoring = false; this.#connecting = null;
+      if (this.#arrivalPending) {
+        this.#arrivalPending = false;
+        this.usbArrival();
+      }
+    });
     await this.#connecting;
   }
   async request(method, params = {}) {
@@ -108,14 +116,13 @@ export class PersistentFrameAdapter extends EventEmitter {
       await this.#reconnect();
       return;
     }
-    clearTimeout(this.#retry); this.#retry = null;
     this.#online = false; this.#failure = null; this.#publish();
     await this.#connecting;
     await this.#worker?.close();
     this.#worker = undefined;
   }
   async close() {
-    this.#closed = true; clearTimeout(this.#retry); this.#retry = null;
+    this.#closed = true;
     await this.#connecting; await this.#worker?.close().catch(() => {}); this.#online = false;
   }
 }

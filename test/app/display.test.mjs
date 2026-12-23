@@ -340,6 +340,7 @@ test('a missing registered device waits for its own ID without opening another d
   assert.equal(session.getState().usbError, 'Waiting for the selected USB device');
   assert.ok(!adapter.requests.entries.some(r => r.method === 'open'));
   present = true;
+  session.usbArrival();
   await states.waitFor(value => value.physicalDeviceId === 'physical-display' && value.deviceConnected);
   assert.deepEqual(adapter.requests.entries.filter(r => r.method === 'open').map(r => r.params.deviceId), ['physical-display']);
 });
@@ -418,6 +419,7 @@ test('an offline pairing applies vibration only after its physical device is dis
   assert.equal(session.getState().deviceConnected, false);
   assert.equal(adapter.requests.entries.some(value => value.params.control === 'vibration'), false);
   available = true;
+  session.usbArrival();
   const restored = await states.waitFor(value => value.vibrationEnabled === false);
   assert.equal(restored.physicalDeviceId, 'physical-display');
   const writes = adapter.requests.entries.filter(value => value.params.control === 'vibration');

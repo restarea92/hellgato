@@ -365,7 +365,14 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
       config = { ...config, host: { ...config.host, pid: report.pid ?? config.host.pid, created: report.created, activeSha256: report.executableSha256 } };
       log('host-ready', { pid: config.host.pid });
     }
-    const discovered = await adapter.request('discover');
+    const discoveryFailure = error => {
+      if (usb && !fake && config.deviceId && config.adapter.driver !== 'virtual-usb') {
+        state.usbError = error.message;
+        error.waitForUsb = true;
+      }
+      throw error;
+    };
+    const discovered = await adapter.request('discover').catch(discoveryFailure);
     checkpoint();
     const devices = Array.isArray(discovered) ? discovered : discovered.devices;
     let device = config.deviceId ? devices.find(item => item.id === config.deviceId) : devices.length === 1 ? devices[0] : null;
@@ -378,7 +385,7 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     if (!device) throw new Error('Select exactly one discovered device');
     const opened = await adapter.request('open', { deviceId: device.id, brightness: config.brightness ?? 52, generation, sessionId,
-      ...(config.keepConnected ? { virtualDevice: device } : {}) });
+      ...(config.keepConnected ? { virtualDevice: device } : {}) }).catch(discoveryFailure);
     checkpoint();
     if (opened.firmware) device.firmware = opened.firmware;
     state.firmware = device.firmware;
@@ -522,7 +529,8 @@ async function runFrameSession(config, { fake = false, sharedPreview: preview,
     }
     scheduler.request();
     publish(); log('ready', { previewUrl: preview?.url ?? null, mode: state.mode, layout, sessionId });
-    onReady({ stop, streamLatency, getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
+    onReady({ stop, streamLatency, usbArrival: () => adapter.usbArrival?.(),
+      getState: () => structuredClone(state), input(event) { return forwardInput({ ...event, event: 'input' }, true); }, configure(settings) {
       if (state.stopping) return Promise.reject(new Error('Session is stopping'));
       const operation = sourceOps.then(async () => {
         if (settings.brightness !== undefined) await control({ control: 'brightness', value: settings.brightness });

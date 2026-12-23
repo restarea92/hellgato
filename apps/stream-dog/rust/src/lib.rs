@@ -8,6 +8,8 @@ pub mod tray;
 pub mod chrome;
 pub mod process;
 pub mod backend;
+#[cfg(windows)]
+mod hid_arrival;
 mod update;
 pub mod ui;
 pub mod smoke;

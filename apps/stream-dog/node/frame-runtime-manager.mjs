@@ -530,6 +530,11 @@ export class FrameRuntimeManager {
   async #command(action, params) {
     if (this.#closing) throw new Error('Runtime is closing');
     switch (action) {
+      case 'usb-arrival':
+        if (this.#config.hostTransport === 'usb') {
+          for (const owner of [this, ...this.#children.values()]) owner.#supervisor.usbArrival();
+        }
+        return {};
       case 'prepare-host':
         if (!this.#config.hostPreparation) throw new Error('Stream Deck preparation is unavailable');
         return { changed: await this.#syncHost(this.#registry.availableAdapters()) };

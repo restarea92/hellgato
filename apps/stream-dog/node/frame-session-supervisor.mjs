@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 
 export class FrameSessionSupervisor extends EventEmitter {
   #start; #desired = false; #session; #task; #abort; #retry; #state = 'stopped'; #attempt = 0; #error = null;
+  #arrivalPending = false;
+  #wakeUsb;
   constructor({ start, retryMs = attempt => Math.min(10000, 500 * 2 ** Math.min(attempt - 1, 5)) }) {
     super(); this.#start = start; this.#retry = retryMs;
   }
@@ -11,9 +13,20 @@ export class FrameSessionSupervisor extends EventEmitter {
     return this.#session.streamLatency?.(active) ?? null;
   }
   #publish(state, error = null) { this.#state = state; this.#error = error; this.emit('state', this.status()); }
+  usbArrival() {
+    if (!this.#desired) return;
+    if (this.#state === 'running' && !this.#session.getState?.().stopping) this.#session.usbArrival?.();
+    else {
+      this.#arrivalPending = true;
+      this.#wakeUsb?.();
+    }
+  }
   connect() {
     this.#desired = true;
-    if (this.#task) return;
+    if (this.#task) {
+      if (this.#wakeUsb || this.#state === 'running') this.usbArrival();
+      return;
+    }
     this.#abort = new AbortController();
     const signal = this.#abort.signal;
     this.#task = this.#run(signal).finally(() => {
@@ -23,6 +36,7 @@ export class FrameSessionSupervisor extends EventEmitter {
   }
   async #run(signal) {
     while (this.#desired && !signal.aborted) {
+      this.#arrivalPending = false;
       this.#attempt++;
       this.#publish('connecting');
       try {
@@ -30,19 +44,24 @@ export class FrameSessionSupervisor extends EventEmitter {
         this.#session = session;
         if (!this.#desired || signal.aborted) { await session.stop(); await session.completion.catch(() => {}); break; }
         this.#publish('running');
+        if (this.#arrivalPending) {
+          this.#arrivalPending = false;
+          session.usbArrival?.();
+        }
         await session.completion;
         if (this.#desired && !signal.aborted) throw new Error('Device session ended');
       } catch (error) {
         if (!this.#desired || signal.aborted) break;
         this.#publish('waiting', error.message);
+        const waitForUsb = error.code === 'USB_DEVICE_ABSENT' || error.waitForUsb;
         await new Promise(resolveWait => {
           const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolveWait(); };
-          const delay = this.#retry(this.#attempt);
-          const timer = setTimeout(done, error.code === 'HOST_CHANGED' ? 0 :
-            error.code === 'USB_DEVICE_ABSENT' ? Math.min(delay, 1500) : delay);
+          const timer = waitForUsb ? undefined : setTimeout(done, error.code === 'HOST_CHANGED' ? 0 : this.#retry(this.#attempt));
+          if (waitForUsb || this.#session) this.#wakeUsb = done;
           signal.addEventListener('abort', done, { once: true });
-          if (signal.aborted) done();
+          if (signal.aborted || (this.#wakeUsb && this.#arrivalPending)) done();
         });
+        this.#wakeUsb = undefined;
       } finally { this.#session = null; }
     }
   }
