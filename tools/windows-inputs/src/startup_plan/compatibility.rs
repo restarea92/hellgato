@@ -1,5 +1,5 @@
 use super::{executable::Executable, hex, Guard, Patch};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use regex::bytes::{Regex, RegexBuilder};
 use std::collections::BTreeSet;
 
@@ -11,11 +11,17 @@ pub struct Layout {
 
 pub fn unique<T: Ord>(values: impl IntoIterator<Item = T>, description: &str) -> Result<T> {
     let mut values: BTreeSet<_> = values.into_iter().collect();
-    ensure!(
-        values.len() == 1,
-        "{description}: expected one match, found {}",
-        values.len()
-    );
+    if values.len() != 1 {
+        let issue = if values.is_empty() {
+            super::DiscoveryIssue::Missing
+        } else {
+            super::DiscoveryIssue::Ambiguous
+        };
+        return Err(anyhow::Error::new(issue).context(format!(
+            "{description}: expected one match, found {}",
+            values.len()
+        )));
+    }
     Ok(values.pop_first().unwrap())
 }
 

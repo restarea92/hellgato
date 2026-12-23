@@ -12,8 +12,76 @@ use std::{fs, path::Path};
 const IMAGE_SENTINEL: u64 = 0x111100000000;
 const ALLOCATION_SENTINEL: u64 = 0x222200000000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveryIssue {
+    Missing,
+    Ambiguous,
+    Incompatible,
+}
+
+impl std::fmt::Display for DiscoveryIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "Insufficient evidence",
+            Self::Ambiguous => "Ambiguous matches",
+            Self::Incompatible => "Incompatible layout",
+        })
+    }
+}
+
+impl std::error::Error for DiscoveryIssue {}
+
+pub fn discovery_issue(error: &anyhow::Error) -> DiscoveryIssue {
+    error
+        .downcast_ref::<DiscoveryIssue>()
+        .copied()
+        .unwrap_or(DiscoveryIssue::Missing)
+}
+
 pub fn discover_lineup(data: &[u8], key_only: bool) -> Result<[u32; lineup::FIELD_COUNT]> {
     lineup::resolve(&Executable::parse(data)?, key_only)
+}
+
+pub type Registration = [u32; lineup::FIELD_COUNT];
+
+pub fn select_plan(
+    data: &[u8],
+    legacy: Result<Vec<u8>>,
+    key_only: Option<bool>,
+) -> Result<(Vec<u8>, Option<Registration>)> {
+    let rebuilding = legacy.is_err();
+    let primary = legacy.and_then(|plan| {
+        let fields = key_only
+            .map(|keys| discover_lineup(data, keys))
+            .transpose()?;
+        Ok((plan, fields))
+    });
+    // Never mix a legacy plan with fields from another discovery path.
+    match primary {
+        Err(error)
+            if key_only == Some(false)
+                && (rebuilding || error.is::<DiscoveryIssue>())
+                && discovery_issue(&error) == DiscoveryIssue::Missing =>
+        {
+            independent_plan(data, false)
+                .map(|(plan, fields)| (plan, Some(fields)))
+                .map_err(|detail| {
+                    let message = format!("Device registry: {detail}. Legacy layout: {error}");
+                    detail.context(message)
+                })
+        }
+        other => other,
+    }
+}
+
+fn grid_conflict(exe: &Executable) -> Option<anyhow::Error> {
+    let observations = lineup::independent::size_evidence(exe, b"ESDHW20GBD9901Imp").ok()?;
+    let [only] = observations.as_slice() else {
+        return None;
+    };
+    only.validate()
+        .err()
+        .filter(|e| discovery_issue(e) == DiscoveryIssue::Incompatible)
 }
 
 pub fn independent_plan(
@@ -25,7 +93,14 @@ pub fn independent_plan(
         "Independent registry requires a verified key-only factory for XL"
     );
     let exe = Executable::parse(data)?;
-    let fields = lineup::independent::resolve(&exe)?;
+    let fields = lineup::independent::resolve(&exe).map_err(|error| {
+        if discovery_issue(&error) == DiscoveryIssue::Missing {
+            if let Some(conflict) = grid_conflict(&exe) {
+                return conflict.context(format!("Native grid location differs. {error}"));
+            }
+        }
+        error
+    })?;
     let mut output = b"HGSTART1".to_vec();
     for value in [
         2,

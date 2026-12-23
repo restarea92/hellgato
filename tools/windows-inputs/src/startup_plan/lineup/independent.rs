@@ -86,103 +86,11 @@ fn registry(exe: &Executable, model: usize) -> Result<(usize, usize, usize)> {
     unique(matches, "Model registry containing Plus")
 }
 
+mod geometry;
+
+#[cfg(test)]
 fn dimensions(code: impl Iterator<Item = Instruction>, table: usize, size: usize) -> Result<()> {
-    use Register::{EAX, EDX, R8D, RAX, RCX};
-    let mut object = None;
-    let mut class = false;
-    let mut width = None;
-    let mut height = None;
-    let mut result = None;
-    let mut loaded = false;
-    let mut fields = BTreeSet::new();
-    for i in code {
-        if i.is_invalid() {
-            break;
-        }
-        match i.mnemonic() {
-            Mnemonic::Lea if i.op0_register() == RAX => {
-                class = i.is_ip_rel_memory_operand() && i.ip_rel_memory_address() as usize == table;
-            }
-            Mnemonic::Mov
-                if i.op0_kind() == OpKind::Memory && i.memory_index() == Register::None =>
-            {
-                let offset = i.memory_displacement64();
-                if class
-                    && offset == 0
-                    && i.op1_register() == RAX
-                    && matches!(
-                        i.memory_base(),
-                        Register::RDI | Register::RBX | Register::RSI
-                    )
-                {
-                    object = Some(i.memory_base());
-                    class = false;
-                } else if Some(i.memory_base()) == object
-                    && matches!(offset, 0x94 | 0xa8 | 0xc4 | 0xcc)
-                {
-                    ensure!(
-                        loaded
-                            && i.op1_register() == RCX
-                            && fields
-                                .insert((offset, result.take().context("Missing QSize result")?)),
-                        "Unexpected device field write"
-                    );
-                    loaded = false;
-                    if fields.len() == 4 {
-                        break;
-                    }
-                }
-            }
-            Mnemonic::Call => {
-                ensure!(result.is_none(), "Unconsumed device dimension");
-                if i.is_ip_rel_memory_operand() && i.ip_rel_memory_address() as usize == size {
-                    ensure!(object.is_some() && result.is_none(), "Unexpected size call");
-                    result = Some((
-                        width.context("Missing width")?,
-                        height.context("Missing height")?,
-                    ));
-                }
-                class = false;
-                loaded = false;
-                width = None;
-                height = None;
-            }
-            _ => match i.op0_register() {
-                EDX | Register::RDX => {
-                    width = (i.mnemonic() == Mnemonic::Mov && i.op1_kind() == OpKind::Immediate32)
-                        .then(|| i.immediate32())
-                }
-                R8D | Register::R8 => {
-                    height = match (i.mnemonic(), i.op1_kind()) {
-                        (Mnemonic::Mov, OpKind::Immediate32) => Some(i.immediate32()),
-                        (Mnemonic::Mov, OpKind::Register) if i.op1_register() == EDX => width,
-                        _ => None,
-                    }
-                }
-                RCX => {
-                    loaded = i.mnemonic() == Mnemonic::Mov
-                        && i.op1_kind() == OpKind::Memory
-                        && i.memory_base() == RAX
-                        && i.memory_displacement64() == 0
-                        && i.memory_index() == Register::None
-                        && result.is_some()
-                }
-                EAX | RAX => class = false,
-                _ => {}
-            },
-        }
-    }
-    ensure!(
-        fields
-            == BTreeSet::from([
-                (0x94, (4, 2)),
-                (0xa8, (800, 480)),
-                (0xc4, (120, 120)),
-                (0xcc, (100, 100))
-            ]),
-        "Unexpected Plus device dimensions"
-    );
-    Ok(())
+    geometry::observe(code, table, size)?.validate()
 }
 
 fn verify_device(exe: &Executable, factory: usize, allocate: usize) -> Result<()> {
@@ -198,14 +106,15 @@ fn verify_device(exe: &Executable, factory: usize, allocate: usize) -> Result<()
     let allocated = instructions(exe, start, end)
         .find(|i| direct(i) == Some(allocate))
         .context("Device allocator mismatch")?;
-    let ctor = instructions(exe, allocated.next_ip() as usize, end)
-        .find_map(|i| direct(&i))
-        .context("Missing device construction")?;
+    let ctor = instructions(exe, allocated.next_ip() as usize, end).find_map(|i| direct(&i));
     let mut matches = Vec::new();
-    for candidate in [factory, ctor] {
+    for candidate in std::iter::once(factory).chain(ctor) {
         let (s, e) = exe.function(candidate)?;
-        if s == candidate && dimensions(instructions(exe, s, e), table, size).is_ok() {
-            matches.push(candidate);
+        if s == candidate {
+            if let Ok(observation) = geometry::observe(instructions(exe, s, e), table, size) {
+                observation.validate()?;
+                matches.push(candidate);
+            }
         }
     }
     unique(
@@ -351,12 +260,63 @@ fn view(exe: &Executable, id: usize, allocate: usize) -> Result<(usize, usize)> 
     }
     unique(views, "Plus view dispatch")
 }
+
+fn model_flag(code: impl Iterator<Item = Instruction>, store: &Instruction, model: usize) -> bool {
+    if store.mnemonic() != Mnemonic::Mov
+        || store.op0_kind() != OpKind::Memory
+        || !store.is_ip_rel_memory_operand()
+        || Some(store.ip_rel_memory_address()) != (model as u64).checked_add(16)
+    {
+        return false;
+    }
+    if store.op1_kind() == OpKind::Immediate32 {
+        return store.immediate32() == 1;
+    }
+    if !store.op1_register().is_gpr32() {
+        return false;
+    }
+    // Only nonvolatile registers can preserve the enabled flag across constructor calls.
+    let mut ones = BTreeSet::new();
+    let mut info = iced_x86::InstructionInfoFactory::new();
+    for i in code {
+        let dst = i.op0_register().full_register();
+        let one = i.mnemonic() == Mnemonic::Mov
+            && i.op0_register().is_gpr32()
+            && matches!(
+                dst,
+                Register::RBX
+                    | Register::RBP
+                    | Register::RSI
+                    | Register::RDI
+                    | Register::R12
+                    | Register::R13
+                    | Register::R14
+                    | Register::R15
+            )
+            && match i.op1_kind() {
+                OpKind::Immediate32 => i.immediate32() == 1,
+                OpKind::Register => ones.contains(&i.op1_register().full_register()),
+                _ => false,
+            };
+        for r in info.info(&i).used_registers() {
+            use iced_x86::OpAccess::*;
+            if matches!(r.access(), Write | CondWrite | ReadWrite | ReadCondWrite) {
+                ones.remove(&r.register().full_register());
+            }
+        }
+        if one {
+            ones.insert(dst);
+        }
+    }
+    ones.contains(&store.op1_register().full_register())
+}
+
 pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
     let id = unique(exe.locations(b"20GBD9901\0"), "Plus model identifier")?;
     let mut models = Vec::new();
     for a in hits(
         exe,
-        r"\x48\x8d\x05....\x48\x89\x05....\x48\x8d\x05....\x48\x89\x05....\x89\x35....",
+        r"\x48\x8d\x05....\x48\x89\x05....\x48\x8d\x05....\x48\x89\x05....",
     ) {
         if exe.rel(a + 3)? != id {
             continue;
@@ -364,13 +324,21 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
         let model = exe.rel(a + 10)?;
         let factory = exe.rel(a + 17)?;
         if exe.rel(a + 24)? != model + 8
-            || exe.rel(a + 30)? != model + 16
             || !exe.section(model, false, true)
             || !exe.section(factory, true, false)
         {
             continue;
         }
-        let end = exe.function(a)?.1.min(a + 1024);
+        let Ok((begin, end)) = exe.function(a) else {
+            continue;
+        };
+        if a + 28 >= end
+            || !instructions(exe, a + 28, end)
+                .next()
+                .is_some_and(|i| model_flag(instructions(exe, begin, a), &i, model))
+        {
+            continue;
+        }
         let map_init = pattern(concat!(
             r"\x48\x8d\x54\x24.\x48\x8d\x0d....\xe8....\x90",
             r"\x4c\x8d\x0d....\xba\x50\x00{3}\x41\xb8\x04\x00{3}"
@@ -395,6 +363,32 @@ pub fn resolve(exe: &Executable) -> Result<[u32; FIELD_COUNT]> {
         *out = u32::try_from(value)?;
     }
     Ok(fields)
+}
+
+// A class observation may explain a rejection. It cannot select a factory.
+pub(in crate::startup_plan) fn size_evidence(
+    exe: &Executable,
+    class: &[u8],
+) -> Result<Vec<geometry::Geometry>> {
+    let table = vtable(exe, class)?;
+    let size = unique(
+        exe.imports
+            .iter()
+            .filter_map(|(&r, n)| (n == b"??0QSize@@QEAA@HH@Z").then_some(r)),
+        "QSize import",
+    )?;
+    let mut results = Vec::new();
+    for site in hits(exe, r"\x48\x8d\x05....") {
+        if exe.rel(site + 3).ok() != Some(table) {
+            continue;
+        }
+        if let Ok((start, end)) = exe.function(site) {
+            if let Ok(evidence) = geometry::observe(instructions(exe, start, end), table, size) {
+                results.push(evidence);
+            }
+        }
+    }
+    Ok(results)
 }
 
 #[cfg(test)]
@@ -437,6 +431,97 @@ mod tests {
             0x2000,
         )
         .is_ok()
+    }
+
+    #[test]
+    fn mixed_inline_and_called_sizes_preserve_field_identity() {
+        for mask in 0..16 {
+            for reverse in [false, true] {
+                for display in [0xa4u32, 0xa8] {
+                    let mut code = hex("488d05f90f0000488906");
+                    for (index, (x, y, offset)) in [
+                        (4u32, 2u32, 0x94),
+                        (800, 480, display),
+                        (120, 120, 0xc4),
+                        (100, 100, 0xcc),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if mask & (1 << index) != 0 {
+                            let mut words = [(0x58, x), (0x5c, y)];
+                            if reverse {
+                                words.reverse();
+                            }
+                            for (slot, n) in words {
+                                code.extend(hex("c74424"));
+                                code.push(slot);
+                                code.extend(n.to_le_bytes());
+                            }
+                            code.extend(hex("488b442458488986"));
+                        } else {
+                            code.push(0xba);
+                            code.extend(x.to_le_bytes());
+                            if index == 0 {
+                                code.extend(hex("448d42fe"));
+                            } else {
+                                code.extend(hex("41b8"));
+                                code.extend(y.to_le_bytes());
+                            }
+                            code.extend(hex("488d4c2440ff15"));
+                            code.extend((0x2000u32 - code.len() as u32 - 4).to_le_bytes());
+                            code.extend(hex("488b0848898e"));
+                        }
+                        code.extend(offset.to_le_bytes());
+                    }
+                    assert!(
+                        verify(&code),
+                        "mask={mask} reverse={reverse} display={display}"
+                    );
+                    if mask == 15 {
+                        let mut unrelated = code.clone();
+                        unrelated[21] = 0x70;
+                        assert!(!verify(&unrelated));
+                    }
+                    let end = code.len();
+                    code[end - 4..].copy_from_slice(&0xc4u32.to_le_bytes());
+                    assert!(!verify(&code));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_stale_dimension_sources() {
+        for change in ["31c0", "b001", "eb00", "4889fe"] {
+            let mut code = fixture(4, 0x94, false);
+            let read = code
+                .windows(3)
+                .position(|w| w == [0x48, 0x8b, 0x08])
+                .unwrap();
+            code.splice(read..read, hex(change));
+            assert!(!verify(&code));
+        }
+    }
+
+    #[test]
+    fn enabled_flag_requires_the_right_field_and_an_established_value() {
+        let check = |before: &str, store: &str| {
+            let bytes = hex(before);
+            let write = hex(store);
+            let flag = Decoder::new(64, &write, DecoderOptions::NONE).decode();
+            model_flag(
+                Decoder::new(64, &bytes, DecoderOptions::NONE).into_iter(),
+                &flag,
+                0x1000,
+            )
+        };
+        assert!(check("", "c7050610000001000000"));
+        assert!(check("41bf01000000", "44893d09100000"));
+        assert!(check("41bf010000004489fe", "89350a100000"));
+        assert!(!check("41bf010000004531ff", "44893d09100000"));
+        assert!(!check("41bf01000000", "44893d0a100000"));
+        assert!(!check("", "c7050610000000000000"));
     }
 
     #[test]

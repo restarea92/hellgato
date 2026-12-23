@@ -33,7 +33,7 @@ old worker cannot supply an incomplete plan to the new proxy. GUI changes apply
 to cloned descriptors and coordinates; the key-only path verifies that those
 allocations do not alias the original XL model.
 
-When the reference plan cannot be rebuilt, Plus-only lineups can use an independent registry plan. The worker follows model identifiers, checks the device class and the four size assignments, and verifies the USB and GUI registration ranges. It rejects ambiguous candidates. The native loader checks the host hash, guarded functions and matching lineup fields before registration. Schema 2 contains no legacy feedback patches. Key-only layouts still need their own verified factory.
+Plus-only lineups can use an independent registry plan when the reference plan or its registration lacks evidence. The worker follows model identifiers, checks the device class and four size assignments (called or inline), and verifies the USB and GUI registration ranges. It rejects ambiguous candidates. The native loader checks the host hash, guarded functions and matching lineup fields before registration. Schema 2 contains no legacy feedback patches. Key-only layouts still need their own verified factory. See the [Windows build comparison](../../../../../docs/compatibility/stream-deck-plus.md).
 
 Set `HELLGATO_TEST_EXE_760` and `HELLGATO_TEST_EXE_800` to local copies of the official executables before running `cargo test --locked --manifest-path tools/windows-inputs/Cargo.toml` to compare both builds. Changes to object layout, calling conventions or the view factory entry may still require an update.
 

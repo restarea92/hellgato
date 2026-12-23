@@ -116,12 +116,16 @@ pub fn resolve(exe: &Executable, key_only: bool) -> Result<[u32; FIELD_COUNT]> {
         .first()
         .context("GUI registry insert missing")?;
     ensure!(
-        gui_insert - gui_ctor < 0x1000
-            && gui_insert_candidates
-                .get(1)
-                .is_none_or(|&next| next - gui_insert >= 0x200),
-        "GUI registry insert is ambiguous"
+        gui_insert - gui_ctor < 0x1000,
+        "GUI registry insert outside verified range"
     );
+    if gui_insert_candidates
+        .get(1)
+        .is_some_and(|&next| next - gui_insert < 0x200)
+    {
+        return Err(anyhow::Error::new(super::DiscoveryIssue::Ambiguous)
+            .context("GUI registry insert is ambiguous"));
+    }
     let model_map_ctor = unique(
         exe.locations(&hex("48894c2408534883ec300f29742420"))
             .filter(|&at| exe.function(at).is_ok_and(|(start, _)| start == at)),
