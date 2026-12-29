@@ -1,5 +1,11 @@
 # @hellgato/windows-release
 
+## 0.8.4
+
+### Patch Changes
+
+- 8687acd: Recognize `V4.N4 Pro E_HJDF.02.015` without a firmware warning. Show the vibration control for N4 Pro E_HJDF firmware 02.006 or later when the device connection supports configuration.
+
 ## 0.8.3
 
 ### Patch Changes
