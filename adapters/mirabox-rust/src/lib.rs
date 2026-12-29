@@ -9,7 +9,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const EXPECTED_FIRMWARE: &str = "V4.N4 Pro E.02.010";
-pub const VERIFIED_PRO_FIRMWARE: &[&str] = &[EXPECTED_FIRMWARE, "V4.N4 Pro_HJDF.02.015"];
+pub const VERIFIED_PRO_FIRMWARE: &[&str] = &[
+    EXPECTED_FIRMWARE,
+    "V4.N4 Pro_HJDF.02.015",
+    "V4.N4 Pro E_HJDF.02.015",
+];
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 pub const MAX_MESSAGE_BYTES: usize = 1_500_000;
 
