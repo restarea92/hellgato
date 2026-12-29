@@ -24,9 +24,10 @@ Upgrades preserve profiles, settings, device identities and backups. For an olde
 | Model | Verified firmware | Physical checks |
 | --- | --- | --- |
 | MiraBox N4 Pro E | `V4.N4 Pro E.02.010` | Display, keys, dials, touch and screensaver restoration on 7.6.0. On 8.0.0, ten key displays, touch updates, input forwarding, sleep, 4 ms mode and the dial brightness and vibration controls were checked. |
+| MiraBox N4 Pro E (E_HJDF) | `V4.N4 Pro E_HJDF.02.015` | Owner reported basic operation. Physical vibration remains unverified. |
 | MiraBox N4 Pro CN | `V4.N4 Pro_HJDF.02.015` | Owner confirmed detection and operation with the bundled adapter |
 
-The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`5548:1008`, `5548:1023`), XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`) still need physical verification with matching adapters. Standard N4 CN (`6602:1001`) produced a black screen in the full-frame JPEG test. Hellgato offers vibration controls on N4 Pro E and CN (HJDF) firmware 02.006 or later when the transport supports device configuration. Vibration on CN hardware still needs confirmation. Physical dial holds, RGB effects and standby-image uploads are unsupported. The 7.6.1 editor tests covered five simultaneous virtual devices. Multiple physical devices remain unverified.
+The bundled adapter looks for USB ID `5548:1021`. Other SDK-listed N4 Pro IDs (`5548:1008`, `5548:1023`), XL (`5548:1028`, `5548:1031`) and M3 (`5548:1020`, `5548:1032`) still need physical verification with matching adapters. Standard N4 CN (`6602:1001`) produced a black screen in the full-frame JPEG test. Hellgato offers vibration controls for the firmware families above from 02.006 onward when the transport supports device configuration. Vibration on CN hardware still needs confirmation. Physical dial holds, RGB effects and standby-image uploads are unsupported. The 7.6.1 editor tests covered five simultaneous virtual devices. Multiple physical devices remain unverified.
 
 ## Backups and troubleshooting
 

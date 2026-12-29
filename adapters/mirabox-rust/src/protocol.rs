@@ -657,6 +657,12 @@ mod tests {
     fn firmware_recognition_and_vibration_support_use_distinct_versions() {
         for (firmware, verified, vibration) in [
             ("V4.N4 Pro E.02.010", true, true),
+            ("V4.N4 Pro E_HJDF.02.015", true, true),
+            ("V4.N4 Pro E_HJDF.02.005", false, false),
+            ("V4.N4 Pro E_HJDF.02.006", false, true),
+            ("V4.N4 Pro E_HJDF.02.016", false, true),
+            ("V4.N4 Pro E_HJDF.02.015.beta", false, false),
+            ("V4.N4 Pro E_HJDF2.02.015", false, false),
             ("V4.N4 Pro_HJDF.02.015", true, true),
             ("V4.N4 Pro_HJDF.02.005", false, false),
             ("V4.N4 Pro_HJDF.02.006", false, true),

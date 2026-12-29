@@ -91,7 +91,9 @@ jobs:
             }
           }
           $descriptor = & "$installed/adapters/mirabox/HellgatoMiraboxRustWorker.exe" --describe | ConvertFrom-Json
-          if ($descriptor.verifiedFirmware -notcontains 'V4.N4 Pro_HJDF.02.015') { throw 'Installed worker did not report the candidate firmware list' }
+          foreach ($firmware in @('V4.N4 Pro E.02.010', 'V4.N4 Pro_HJDF.02.015', 'V4.N4 Pro E_HJDF.02.015')) {
+            if ($descriptor.verifiedFirmware -cnotcontains $firmware) { throw "Installed worker did not report $firmware" }
+          }
 
       - name: Report installation diagnostics
         if: failure()
